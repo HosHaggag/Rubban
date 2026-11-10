@@ -7,7 +7,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // "Can I?" per cluster: README §6 as a live check. Every feature Rubban offers needs a few Kubernetes
@@ -159,7 +161,7 @@ func (b *Backend) askAccess(ctx context.Context, kubeContext string, c accessChe
 			} `json:"status"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return false, "", problem("Kubernetes returned an invalid access review", 502)
+			return false, "", apierr.New("Kubernetes returned an invalid access review", 502)
 		}
 		reason := doc.Status.Reason
 		if reason == "" {
@@ -237,7 +239,7 @@ func (b *Backend) prometheusNamespace(kubeContext string) string {
 	}
 	configured := objOf(objOf(prefs["prometheusByContext"])[kubeContext])
 	if configured != nil && configured["mode"] == "service" {
-		if ns, err := validateNamespace(configured["namespace"], false); err == nil && ns != "" {
+		if ns, err := validate.Namespace(configured["namespace"], false); err == nil && ns != "" {
 			return ns
 		}
 	}
@@ -274,7 +276,7 @@ func (b *Backend) accessCheckAll(ctx context.Context, kubeContext, namespace str
 			results[i] = accessResult{ID: c.ID, Feature: c.Feature, Verb: c.Verb, Resource: c.Resource, Subresource: c.Subresource, Group: c.Group, Namespace: c.Namespace, Allowed: allowed, Reason: reason}
 			if err != nil {
 				errs[i] = err
-				results[i].Error = shortError(err)
+				results[i].Error = apierr.ShortError(err)
 			}
 		}()
 	}
@@ -300,11 +302,11 @@ func (b *Backend) accessCheckAll(ctx context.Context, kubeContext, namespace str
 }
 
 func (b *Backend) routeAccessCheck(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.body["context"], "context")
+	kubeContext, err := validate.Text(q.body["context"], "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validateNamespace(q.body["namespace"], true)
+	namespace, err := validate.Namespace(q.body["namespace"], true)
 	if err != nil {
 		return nil, 0, err
 	}

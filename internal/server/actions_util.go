@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
 // Helpers shared by the metrics, Helm, actions, Prometheus and extras routes.
@@ -222,5 +224,5 @@ func liveFailure(raw json.RawMessage, status int, err error) error {
 	if json.Unmarshal(raw, &doc) == nil && doc.Message != "" {
 		msg = doc.Message
 	}
-	return problem(msg, status)
+	return apierr.New(msg, status)
 }

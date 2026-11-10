@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 var (
@@ -42,7 +44,7 @@ func parseJSON(res Result, label string) (any, error) {
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return nil, problem(label+" returned invalid JSON", 502)
+		return nil, apierr.New(label+" returned invalid JSON", 502)
 	}
 	return v, nil
 }
@@ -54,7 +56,7 @@ func parseObject(res Result, label string) (obj, error) {
 	}
 	m, ok := v.(obj)
 	if !ok {
-		return nil, problem(label+" returned invalid JSON", 502)
+		return nil, apierr.New(label+" returned invalid JSON", 502)
 	}
 	return m, nil
 }
@@ -224,7 +226,7 @@ func (b *Backend) routeKubeconfigAdd(q *request) (any, int, error) {
 }
 
 func (b *Backend) routeNamespaces(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -245,12 +247,12 @@ func selectorValues(q *request) (ListOptions, error) {
 	var o ListOptions
 	var err error
 	if s := q.query["labelSelector"]; s != "" {
-		if o.LabelSelector, err = validateSelector(s, "label selector"); err != nil {
+		if o.LabelSelector, err = validate.Selector(s, "label selector"); err != nil {
 			return o, err
 		}
 	}
 	if s := q.query["fieldSelector"]; s != "" {
-		if o.FieldSelector, err = validateSelector(s, "field selector"); err != nil {
+		if o.FieldSelector, err = validate.Selector(s, "field selector"); err != nil {
 			return o, err
 		}
 	}
@@ -267,15 +269,15 @@ func (b *Backend) routeResources(q *request) (any, int, error) {
 	resource := "events"
 	if q.route != "/api/events" {
 		var err error
-		if resource, err = validateResource(q.q("resource")); err != nil {
+		if resource, err = validate.Resource(q.q("resource")); err != nil {
 			return nil, 0, err
 		}
 	}
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.q("namespace"), true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -287,7 +289,7 @@ func (b *Backend) routeResources(q *request) (any, int, error) {
 		doc, err := l.List(q.ctx, kubeContext, resource, namespace, live.ListOptions{LabelSelector: sel.LabelSelector, FieldSelector: sel.FieldSelector})
 		return listed{doc: doc}, err
 	}, func() (listed, error) {
-		nsArgs, err := namespaceArgs(namespace, true)
+		nsArgs, err := validate.NamespaceArgs(namespace, true)
 		if err != nil {
 			return listed{}, err
 		}
@@ -320,23 +322,23 @@ func rawOrEmpty(s string) string {
 }
 
 func (b *Backend) routeResource(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), false)
+	namespace, err := validate.Namespace(q.q("namespace"), false)
 	if err != nil {
 		return nil, 0, err
 	}
-	resource, err := validateResource(q.q("resource"))
+	resource, err := validate.Resource(q.q("resource"))
 	if err != nil {
 		return nil, 0, err
 	}
-	name, err := validateName(q.q("name"), "name")
+	name, err := validate.Name(q.q("name"), "name")
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := namespaceArgs(namespace, false)
+	nsArgs, err := validate.NamespaceArgs(namespace, false)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -382,15 +384,15 @@ func (b *Backend) routeResource(q *request) (any, int, error) {
 }
 
 func (b *Backend) routeDiffApply(q *request) (any, int, error) {
-	input, err := validateYAML(q.body["yaml"])
+	input, err := validate.YAML(q.body["yaml"])
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := contextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := namespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -402,10 +404,10 @@ func (b *Backend) routeDiffApply(q *request) (any, int, error) {
 		// Only the manifest the user reviewed is applied.
 		hash, _ := q.body["previewHash"].(string)
 		if hash == "" {
-			return nil, 0, bad("Review the changes before applying")
+			return nil, 0, apierr.Bad("Review the changes before applying")
 		}
 		if hash != manifestHash(q.body["context"].(string), nsOf(q), input) {
-			return nil, 0, problem("The manifest changed since the preview", 409)
+			return nil, 0, apierr.New("The manifest changed since the preview", 409)
 		}
 	}
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), verb, fieldManager, "--filename=-")
@@ -420,19 +422,19 @@ func (b *Backend) routeDiffApply(q *request) (any, int, error) {
 }
 
 func (b *Backend) routeMutate(q *request) (any, int, error) {
-	resource, err := validateResource(q.body["resource"])
+	resource, err := validate.Resource(q.body["resource"])
 	if err != nil {
 		return nil, 0, err
 	}
-	name, err := validateName(q.body["name"], "name")
+	name, err := validate.Name(q.body["name"], "name")
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := contextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := namespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -441,14 +443,14 @@ func (b *Backend) routeMutate(q *request) (any, int, error) {
 	case "/api/delete":
 		args = append(args, "delete", resource, name, "--wait=false")
 	case "/api/scale":
-		n, err := integer(q.body["replicas"], "replicas", 0, 1000000, nil)
+		n, err := validate.Integer(q.body["replicas"], "replicas", 0, 1000000, nil)
 		if err != nil {
 			return nil, 0, err
 		}
 		args = append(args, "scale", resource, name, fmt.Sprintf("--replicas=%d", n))
 	default:
 		if !restartRE.MatchString(resource) {
-			return nil, 0, bad("Restart supports Deployments, DaemonSets and StatefulSets")
+			return nil, 0, apierr.Bad("Restart supports Deployments, DaemonSets and StatefulSets")
 		}
 		args = append(args, "rollout", "restart", resource+"/"+name)
 	}
@@ -472,7 +474,7 @@ type discoveredResource struct {
 }
 
 func (b *Backend) routeDiscovery(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -537,7 +539,7 @@ func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, i
 		}
 		add(doc, "", "v1")
 	} else {
-		warnings = append(warnings, "Core discovery: "+shortError(results[0].err))
+		warnings = append(warnings, "Core discovery: "+apierr.ShortError(results[0].err))
 	}
 	var versions []string
 	if results[1].err == nil {
@@ -551,7 +553,7 @@ func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, i
 			}
 		}
 	} else {
-		warnings = append(warnings, "API group discovery: "+shortError(results[1].err))
+		warnings = append(warnings, "API group discovery: "+apierr.ShortError(results[1].err))
 	}
 	var mu sync.Mutex
 	sem := make(chan struct{}, 6)
@@ -572,12 +574,12 @@ func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, i
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				warnings = append(warnings, gv+": "+shortError(err))
+				warnings = append(warnings, gv+": "+apierr.ShortError(err))
 				return
 			}
 			doc, err := parseObject(res, "Kubernetes discovery")
 			if err != nil {
-				warnings = append(warnings, gv+": "+shortError(err))
+				warnings = append(warnings, gv+": "+apierr.ShortError(err))
 				return
 			}
 			parts := strings.SplitN(gv, "/", 2)
@@ -586,7 +588,7 @@ func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, i
 	}
 	wg.Wait()
 	if len(resources) == 0 && len(warnings) > 0 {
-		return nil, 0, problem("Kubernetes discovery unavailable: "+strings.Join(warnings, "; "), 502)
+		return nil, 0, apierr.New("Kubernetes discovery unavailable: "+strings.Join(warnings, "; "), 502)
 	}
 	sort.SliceStable(resources, func(i, j int) bool {
 		return resources[i].Group+"/"+resources[i].Name < resources[j].Group+"/"+resources[j].Name

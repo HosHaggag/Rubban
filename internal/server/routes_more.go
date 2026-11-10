@@ -1,5 +1,7 @@
 package server
 
+import "github.com/HosHaggag/rubban/internal/apierr"
+
 // A route handler claims a request by returning handled=true. Handlers are registered from init()
 // functions in the file that owns the feature, so independent files never need to edit a shared switch.
 type routeHandler func(b *Backend, q *request) (result any, status int, handled bool, err error)
@@ -21,5 +23,5 @@ func (b *Backend) dispatchMore(q *request) (any, int, error) {
 			return result, status, nil
 		}
 	}
-	return nil, 0, problem("API route not found", 404)
+	return nil, 0, apierr.New("API route not found", 404)
 }

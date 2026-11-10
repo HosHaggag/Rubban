@@ -6,6 +6,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // The change timeline (ui/timeline.js) builds most of its entries from the live feeds the UI already
@@ -88,11 +91,11 @@ func configEntries(kind string, list any) []configEntry {
 }
 
 func (b *Backend) routeTimelineConfig(q *request) (any, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.q("namespace"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +120,7 @@ func (b *Backend) routeTimelineConfig(q *request) (any, error) {
 	for i, k := range kinds {
 		if errs[i] != nil {
 			// A user who may not list Secrets still gets the ConfigMaps, and the reason.
-			warnings = append(warnings, k.kind+"s: "+shortError(errs[i]))
+			warnings = append(warnings, k.kind+"s: "+apierr.ShortError(errs[i]))
 			continue
 		}
 		items = append(items, configEntries(k.kind, lists[i])...)
@@ -156,11 +159,11 @@ type helmTimelineRelease struct {
 }
 
 func (b *Backend) routeTimelineHelm(q *request) (any, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	nsArgs, err := namespaceArgs(q.q("namespace"), true)
+	nsArgs, err := validate.NamespaceArgs(q.q("namespace"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +175,7 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 	}
 	res, err := b.helm(q.ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), RunOptions{})
 	if err != nil {
-		return empty("Helm releases: " + shortError(err)), nil
+		return empty("Helm releases: " + apierr.ShortError(err)), nil
 	}
 	parsed, err := parseJSON(res, "Helm")
 	if err != nil {
@@ -182,10 +185,10 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 	for _, it := range listOf(parsed) {
 		r := objOf(it)
 		name, namespace := strOf(r["name"]), strOf(r["namespace"])
-		if _, err := validateName(name, "release name"); err != nil {
+		if _, err := validate.Name(name, "release name"); err != nil {
 			continue
 		}
-		if ns, err := validateNamespace(namespace, false); err != nil || ns == "" {
+		if ns, err := validate.Namespace(namespace, false); err != nil || ns == "" {
 			continue
 		}
 		releases = append(releases, helmTimelineRelease{Name: name, Namespace: namespace, Chart: strOf(r["chart"]), Status: strOf(r["status"]), Updated: strOf(r["updated"]), History: []helmRevision{}})
@@ -208,12 +211,12 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 			rel := &releases[i]
 			res, err := b.helm(q.ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + itoa(timelineHelmRevisions), "--output=json"}, RunOptions{})
 			if err != nil {
-				rel.Error = shortError(err)
+				rel.Error = apierr.ShortError(err)
 				return
 			}
 			history, err := parseJSON(res, "Helm")
 			if err != nil {
-				rel.Error = shortError(err)
+				rel.Error = apierr.ShortError(err)
 				return
 			}
 			for _, h := range listOf(history) {

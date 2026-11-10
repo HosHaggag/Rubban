@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 func init() {
@@ -105,18 +109,18 @@ func servicePort(ports []any) (name string, number int, ok bool) {
 func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string, prefs map[string]any, refresh bool) (*prometheusProvider, error) {
 	configured := objOf(objOf(prefs["prometheusByContext"])[kubeContext])
 	if configured != nil && configured["mode"] == "off" {
-		return nil, problem("Prometheus is turned off for this cluster in Settings", 404)
+		return nil, apierr.New("Prometheus is turned off for this cluster in Settings", 404)
 	}
 	if configured != nil && configured["mode"] == "service" {
-		namespace, err := validateNamespace(configured["namespace"], false)
+		namespace, err := validate.Namespace(configured["namespace"], false)
 		if err != nil {
 			return nil, err
 		}
-		service, err := validateName(configured["service"], "Prometheus service")
+		service, err := validate.Name(configured["service"], "Prometheus service")
 		if err != nil {
 			return nil, err
 		}
-		port, err := integer(configured["port"], "Prometheus port", 1, 65535, nil)
+		port, err := validate.Integer(configured["port"], "Prometheus port", 1, 65535, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +129,7 @@ func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string,
 			prefix = strings.TrimRight(jsString(configured["prefix"]), "/")
 		}
 		if prefix != "" && !prometheusPrefixRE.MatchString(prefix) {
-			return nil, bad("Invalid Prometheus path prefix")
+			return nil, apierr.Bad("Invalid Prometheus path prefix")
 		}
 		scheme := "http"
 		if configured["scheme"] == "https" {
@@ -202,11 +206,11 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 			return &provider, nil
 		}
 	}
-	return nil, problem("No Prometheus or Thanos query service was found in this cluster. Set one in Settings › Metrics.", 404)
+	return nil, apierr.New("No Prometheus or Thanos query service was found in this cluster. Set one in Settings › Metrics.", 404)
 }
 
 func (b *Backend) routePrometheusProvider(q *request) (any, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
@@ -215,23 +219,23 @@ func (b *Backend) routePrometheusProvider(q *request) (any, error) {
 	}
 	prefs, err := b.readPreferences()
 	if err != nil {
-		return obj{"provider": nil, "error": shortError(err)}, nil
+		return obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
 	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, q.query["refresh"] == "1")
 	if err != nil {
-		return obj{"provider": nil, "error": shortError(err)}, nil
+		return obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
 	return obj{"provider": provider}, nil
 }
 
 func (b *Backend) routePrometheusRange(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
 	if !liveReady(b) {
-		return nil, problem("Prometheus queries need the live cluster connection", 503)
+		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
 	prefs, err := b.readPreferences()
 	if err != nil {
@@ -239,26 +243,26 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 	}
 	queries, ok := body["queries"].(map[string]any)
 	if !ok || len(queries) == 0 || len(queries) > 16 {
-		return nil, bad("Provide between 1 and 16 named queries")
+		return nil, apierr.Bad("Provide between 1 and 16 named queries")
 	}
 	end := time.Now().Unix()
 	if _, present := body["end"]; present {
-		if end, err = integer(body["end"], "end", 0, 4e9, nil); err != nil {
+		if end, err = validate.Integer(body["end"], "end", 0, 4e9, nil); err != nil {
 			return nil, err
 		}
 	}
 	start := end - 3600
 	if _, present := body["start"]; present {
-		if start, err = integer(body["start"], "start", 0, 4e9, nil); err != nil {
+		if start, err = validate.Integer(body["start"], "start", 0, 4e9, nil); err != nil {
 			return nil, err
 		}
 	}
-	step, err := integer(body["step"], "step", 5, 86400, fb(60))
+	step, err := validate.Integer(body["step"], "step", 5, 86400, validate.Fallback(60))
 	if err != nil {
 		return nil, err
 	}
 	if end <= start || float64(end-start)/float64(step) > 11000 {
-		return nil, bad("Invalid time range")
+		return nil, apierr.Bad("Invalid time range")
 	}
 	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, body["refresh"] == true)
 	if err != nil {
@@ -283,7 +287,7 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				errs[key] = shortError(err)
+				errs[key] = apierr.ShortError(err)
 				return
 			}
 			series[key] = result
@@ -302,9 +306,9 @@ func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, 
 	response := objOf(raw)
 	if response["status"] != "success" {
 		if msg := strOf(response["error"]); msg != "" {
-			return nil, errf("%s", msg)
+			return nil, fmt.Errorf("%s", msg)
 		}
-		return nil, errf("Prometheus query failed")
+		return nil, fmt.Errorf("Prometheus query failed")
 	}
 	out := []any{}
 	for i, r := range listOf(objOf(response["data"])["result"]) {

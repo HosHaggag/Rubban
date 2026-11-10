@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 func init() {
@@ -56,11 +59,11 @@ func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, 
 }
 
 func (b *Backend) routeMetrics(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.q("namespace"), true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -99,7 +102,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 		if rerr == nil {
 			doc, ok := value.(obj)
 			if !ok {
-				rerr = problem("Kubernetes metrics API returned invalid JSON", 502)
+				rerr = apierr.New("Kubernetes metrics API returned invalid JSON", 502)
 			} else if i == 0 {
 				resp.nodes = doc
 			} else {
@@ -107,7 +110,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 			}
 		}
 		if rerr != nil {
-			resp.warnings = append(resp.warnings, label+" metrics unavailable: "+shortError(rerr))
+			resp.warnings = append(resp.warnings, label+" metrics unavailable: "+apierr.ShortError(rerr))
 		}
 	}
 	// metrics-server leaves out nodes it failed to scrape (and their pods). Read those from the
@@ -188,7 +191,7 @@ func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []
 					results[i].skipped = true
 					return
 				}
-				reason := "metrics-server has no sample for this node, and its kubelet could not be read: " + firstChars(firstLine(shortError(err)), 300)
+				reason := "metrics-server has no sample for this node, and its kubelet could not be read: " + firstChars(apierr.FirstLine(apierr.ShortError(err)), 300)
 				st.mu.Lock()
 				st.kubelet[key] = kubeletFailure{until: now.Add(kubeletFailureTTL), reason: reason}
 				st.mu.Unlock()
@@ -238,7 +241,7 @@ func (b *Backend) readKubeletSummary(ctx context.Context, kubeContext, name, api
 	cpu, memory := objOf(node["cpu"]), objOf(node["memory"])
 	cpuN, memN := sampleNumber(cpu, "usageNanoCores"), sampleNumber(memory, "workingSetBytes")
 	if math.IsNaN(cpuN) || math.IsInf(cpuN, 0) || math.IsNaN(memN) || math.IsInf(memN, 0) {
-		return nil, nil, problem("the kubelet summary has no CPU or memory sample", 502)
+		return nil, nil, apierr.New("the kubelet summary has no CPU or memory sample", 502)
 	}
 	nodeItem := obj{"metadata": obj{"name": name}, "usage": obj{"cpu": roundedUnits(cpu["usageNanoCores"], "n"), "memory": roundedUnits(memory["workingSetBytes"], "")}, "source": "kubelet"}
 	if truthy(cpu["time"]) {

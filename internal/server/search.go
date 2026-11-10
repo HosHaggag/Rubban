@@ -8,6 +8,9 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Global search: GET /api/search finds resources by name (and the app labels) in one cluster. The UI asks
@@ -278,18 +281,18 @@ func searchEntries(entries [][]searchEntry, query string, limit int) ([]searchEn
 }
 
 func (b *Backend) routeSearch(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	query, err := validateText(q.q("q"), "search text")
+	query, err := validate.Text(q.q("q"), "search text")
 	if err != nil {
 		return nil, 0, err
 	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(query)); n < searchMinLen || n > searchMaxLen {
-		return nil, 0, bad(fmt.Sprintf("Search text must be %d to %d characters", searchMinLen, searchMaxLen))
+		return nil, 0, apierr.Bad(fmt.Sprintf("Search text must be %d to %d characters", searchMinLen, searchMaxLen))
 	}
-	limit, err := integer(q.q("limit"), "limit", 1, searchMaxLimit, fb(searchDefault))
+	limit, err := validate.Integer(q.q("limit"), "limit", 1, searchMaxLimit, validate.Fallback(searchDefault))
 	if err != nil {
 		return nil, 0, err
 	}

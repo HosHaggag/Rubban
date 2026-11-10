@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
 // findExecutable resolves a program like the Node backend did: an explicit path, or PATH with
@@ -102,7 +104,7 @@ func resolveTool(opts Options, name string) (string, ToolInfo) {
 func (b *Backend) requireTool(name string) (string, error) {
 	info := b.tools[name]
 	if !info.Available {
-		return "", problem(name+" is not installed or configured. Set its executable path and restart Rubban.", 503)
+		return "", apierr.New(name+" is not installed or configured. Set its executable path and restart Rubban.", 503)
 	}
 	return b.toolPath[name], nil
 }

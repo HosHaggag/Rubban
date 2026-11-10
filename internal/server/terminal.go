@@ -19,6 +19,9 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // terminalProcess is one running interactive command: a PTY-backed process or a pair of pipes.
@@ -97,7 +100,7 @@ func (b *Backend) closeTerminals() {
 
 func (b *Backend) startTerminalProcess(spec terminalSpec) (terminalProcess, error) {
 	if b.isClosed() {
-		return nil, problem("Backend is closed", 503)
+		return nil, apierr.New("Backend is closed", 503)
 	}
 	if b.term.start != nil {
 		return b.term.start(spec)
@@ -172,7 +175,7 @@ func fileExists(p string) bool {
 // scopedKubeconfig writes a minified kubeconfig for one context (and the selected namespace) so
 // kubectl and helm in a local shell target the cluster on screen.
 func (b *Backend) scopedKubeconfig(ctx context.Context, kubeContext, namespace string) (string, error) {
-	name, err := validateText(kubeContext, "context")
+	name, err := validate.Text(kubeContext, "context")
 	if err != nil {
 		return "", err
 	}
@@ -185,7 +188,7 @@ func (b *Backend) scopedKubeconfig(ctx context.Context, kubeContext, namespace s
 		return "", errors.New("kubectl returned an invalid kubeconfig")
 	}
 	if namespace != "" && namespace != "*" {
-		ns, err := validateNamespace(namespace, false)
+		ns, err := validate.Namespace(namespace, false)
 		if err != nil {
 			return "", err
 		}
@@ -252,7 +255,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 	}
 	plan := &terminalPlan{mode: "local", remote: query["pod"] != "" || query["node"] != ""}
 	if query["run"] != "" && plan.remote {
-		return nil, bad("A sign-in command cannot run inside a pod or node")
+		return nil, apierr.Bad("A sign-in command cannot run inside a pod or node")
 	}
 	switch {
 	case query["node"] != "":
@@ -266,17 +269,17 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 		if image == "" {
 			image = "busybox:1.36"
 		}
-		if image, err = validateTextOpt(image, "node shell image", true, 300); err != nil {
+		if image, err = validate.TextOpt(image, "node shell image", true, 300); err != nil {
 			return nil, err
 		}
 		if !nodeImageRE.MatchString(image) {
-			return nil, bad("Invalid node shell image")
+			return nil, apierr.Bad("Invalid node shell image")
 		}
-		ctxArgs, err := contextArgs(get("context"))
+		ctxArgs, err := validate.ContextArgs(get("context"))
 		if err != nil {
 			return nil, err
 		}
-		node, err := validateName(get("node"), "node")
+		node, err := validate.Name(get("node"), "node")
 		if err != nil {
 			return nil, err
 		}
@@ -297,21 +300,21 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 		if err != nil {
 			return nil, err
 		}
-		ctxArgs, err := contextArgs(get("context"))
+		ctxArgs, err := validate.ContextArgs(get("context"))
 		if err != nil {
 			return nil, err
 		}
-		nsArgs, err := namespaceArgs(get("namespace"), false)
+		nsArgs, err := validate.NamespaceArgs(get("namespace"), false)
 		if err != nil {
 			return nil, err
 		}
-		pod, err := validateName(get("pod"), "pod")
+		pod, err := validate.Name(get("pod"), "pod")
 		if err != nil {
 			return nil, err
 		}
 		var container string
 		if query["container"] != "" {
-			if container, err = validateName(get("container"), "container"); err != nil {
+			if container, err = validate.Name(get("container"), "container"); err != nil {
 				return nil, err
 			}
 		}
@@ -339,9 +342,9 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 			// A sign-in preset replaces the shell: the session ends with the command, and its exit
 			// code tells the UI whether the login worked.
 			if !scoped {
-				return nil, bad("A sign-in command needs a cluster context")
+				return nil, apierr.Bad("A sign-in command needs a cluster context")
 			}
-			kubeContext, err := validateText(get("context"), "context")
+			kubeContext, err := validate.Text(get("context"), "context")
 			if err != nil {
 				return nil, err
 			}
@@ -355,7 +358,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 			// Fail closed: never open a "cluster" shell that would silently use another context.
 			file, err := b.scopedKubeconfig(ctx, query["context"], query["namespace"])
 			if err != nil {
-				return nil, problem(fmt.Sprintf("Could not prepare a kubeconfig for %s: %s", query["context"], shortError(err)), 502)
+				return nil, apierr.New(fmt.Sprintf("Could not prepare a kubeconfig for %s: %s", query["context"], apierr.ShortError(err)), 502)
 			}
 			plan.kubeconfig = file
 		}

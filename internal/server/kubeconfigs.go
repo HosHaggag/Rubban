@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -43,27 +44,27 @@ type kubeconfigNames struct{ Contexts, Clusters, Users []string }
 func parseKubeconfig(content string) (kubeconfigNames, error) {
 	var names kubeconfigNames
 	if strings.TrimSpace(content) == "" {
-		return names, bad("The kubeconfig is empty")
+		return names, apierr.Bad("The kubeconfig is empty")
 	}
 	if len(content) > maxKubeconfigBytes {
-		return names, problem("The kubeconfig is larger than 1 MB", 413)
+		return names, apierr.New("The kubeconfig is larger than 1 MB", 413)
 	}
 	var doc any
 	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
-		return names, bad("The kubeconfig is not valid YAML: " + firstLine(err.Error()))
+		return names, apierr.Bad("The kubeconfig is not valid YAML: " + apierr.FirstLine(err.Error()))
 	}
 	m, ok := doc.(map[string]any)
 	if !ok {
-		return names, bad("The kubeconfig must be a YAML mapping")
+		return names, apierr.Bad("The kubeconfig must be a YAML mapping")
 	}
 	if m["apiVersion"] != "v1" || m["kind"] != "Config" {
-		return names, bad(`Not a kubeconfig: expected "apiVersion: v1" and "kind: Config"`)
+		return names, apierr.Bad(`Not a kubeconfig: expected "apiVersion: v1" and "kind: Config"`)
 	}
 	lists := map[string][]any{}
 	for _, key := range []string{"clusters", "contexts", "users"} {
 		l, ok := m[key].([]any)
 		if !ok {
-			return names, bad(fmt.Sprintf(`The kubeconfig has no "%s" list`, key))
+			return names, apierr.Bad(fmt.Sprintf(`The kubeconfig has no "%s" list`, key))
 		}
 		lists[key] = l
 	}
@@ -78,11 +79,11 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 	}
 	ctxs := collect(lists["contexts"])
 	if len(ctxs) == 0 {
-		return names, bad("The kubeconfig needs at least one context, and every context needs a name")
+		return names, apierr.Bad("The kubeconfig needs at least one context, and every context needs a name")
 	}
 	for _, n := range ctxs {
 		if n == "" || utf8.RuneCountInString(n) > 253 {
-			return names, bad("The kubeconfig needs at least one context, and every context needs a name")
+			return names, apierr.Bad("The kubeconfig needs at least one context, and every context needs a name")
 		}
 	}
 	names.Contexts = dedupe(ctxs)
@@ -245,15 +246,15 @@ func (s *kubeconfigStore) add(name, content, source, fileName string, existing k
 		return KubeconfigEntry{}, err
 	}
 	if clashes := intersect(names.Contexts, existing.Contexts); len(clashes) > 0 {
-		return KubeconfigEntry{}, problem(fmt.Sprintf("These contexts already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These contexts already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
 	}
 	// kubectl merges KUBECONFIG files first-file-wins for clusters and users too, so a shared name
 	// would silently point the imported context at another file's server or credentials.
 	if clashes := intersect(names.Clusters, existing.Clusters); len(clashes) > 0 {
-		return KubeconfigEntry{}, problem(fmt.Sprintf("These clusters already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These clusters already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
 	}
 	if clashes := intersect(names.Users, existing.Users); len(clashes) > 0 {
-		return KubeconfigEntry{}, problem(fmt.Sprintf("These users already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These users already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
 	}
 	label := clip(strings.TrimSpace(name), 80)
 	if label == "" {
@@ -299,7 +300,7 @@ func (s *kubeconfigStore) remove(id string) error {
 		}
 	}
 	if idx < 0 {
-		return problem("Imported kubeconfig not found", 404)
+		return apierr.New("Imported kubeconfig not found", 404)
 	}
 	_ = os.Remove(s.fileFor(id))
 	rest := append(append([]KubeconfigEntry{}, entries[:idx]...), entries[idx+1:]...)
@@ -313,10 +314,10 @@ func validateClusters(value any, present bool) error {
 	}
 	m, ok := value.(map[string]any)
 	if !ok {
-		return bad("Invalid clusters preference")
+		return apierr.Bad("Invalid clusters preference")
 	}
 	if len(m) > 500 {
-		return bad("Too many cluster entries")
+		return apierr.Bad("Too many cluster entries")
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -326,29 +327,29 @@ func validateClusters(value any, present bool) error {
 	for _, name := range keys {
 		entry, ok := m[name].(map[string]any)
 		if name == "" || utf8.RuneCountInString(name) > 253 || !ok {
-			return bad("Invalid cluster entry")
+			return apierr.Bad("Invalid cluster entry")
 		}
 		if v, has := entry["label"]; has {
 			if s, ok := v.(string); !ok || utf8.RuneCountInString(s) > 80 {
-				return bad("Invalid cluster label")
+				return apierr.Bad("Invalid cluster label")
 			}
 		}
 		if v, has := entry["icon"]; has {
 			s, ok := v.(string)
 			if !ok || (s != "" && !contains(ClusterIcons, s)) {
-				return bad("Invalid cluster icon")
+				return apierr.Bad("Invalid cluster icon")
 			}
 		}
 		if v, has := entry["color"]; has {
 			s, ok := v.(string)
 			if !ok || (s != "" && !colorRE.MatchString(s)) {
-				return bad("Invalid cluster colour")
+				return apierr.Bad("Invalid cluster colour")
 			}
 		}
 		if v, has := entry["env"]; has {
 			s, ok := v.(string)
 			if !ok || !contains(ClusterEnvs, s) {
-				return bad("Invalid cluster environment")
+				return apierr.Bad("Invalid cluster environment")
 			}
 		}
 	}

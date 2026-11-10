@@ -4,6 +4,9 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Bounded log reads for the incident snapshot (/api/logs/tail): the last N lines of one container,
@@ -28,16 +31,16 @@ func init() {
 // logTailArgs builds the kubectl command for one container's bounded tail.
 func logTailArgs(query map[string]string) ([]string, error) {
 	if query["selector"] != "" {
-		return nil, bad("A log tail reads one pod; selectors are not supported")
+		return nil, apierr.Bad("A log tail reads one pod; selectors are not supported")
 	}
 	if query["container"] == "" || query["container"] == "*" {
-		return nil, bad("Name the container to read")
+		return nil, apierr.Bad("Name the container to read")
 	}
 	var tail any
 	if v, ok := query["tail"]; ok {
 		tail = v
 	}
-	if _, err := integer(tail, "tail lines", 1, 5000, fb(100)); err != nil {
+	if _, err := validate.Integer(tail, "tail lines", 1, 5000, validate.Fallback(100)); err != nil {
 		return nil, err
 	}
 	params := map[string]string{}
@@ -67,7 +70,7 @@ func (b *Backend) routeLogTail(q *request) (any, error) {
 		var re *runError
 		if errors.As(err, &re) {
 			if detail := strings.TrimSpace(re.Result.Stderr); logsUnavailable(detail) {
-				return obj{"text": "", "unavailable": firstLine(detail), "previous": previous}, nil
+				return obj{"text": "", "unavailable": apierr.FirstLine(detail), "previous": previous}, nil
 			}
 		}
 		return nil, err

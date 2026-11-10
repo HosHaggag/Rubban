@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Port forwards are `kubectl port-forward` children. An embedded console (see embedproxy.go) sits
@@ -50,11 +53,11 @@ func (c *execChild) kill() { c.once.Do(func() { killProcess(c.proc) }) }
 // spawnChild is the real spawner: no shell, own process group, tracked so Backend.Close kills it.
 func (b *Backend) spawnChild(command string, args, env []string, hooks childHooks) (childProc, error) {
 	if b.isClosed() {
-		return nil, problem("Backend is closed", 503)
+		return nil, apierr.New("Backend is closed", 503)
 	}
 	for _, a := range append([]string{command}, args...) {
 		if strings.ContainsRune(a, 0) {
-			return nil, bad("Invalid process arguments")
+			return nil, apierr.Bad("Invalid process arguments")
 		}
 	}
 	cmd := exec.Command(command, args...)
@@ -315,7 +318,7 @@ func forwardArgs(spec fwdSpec, localPort int) []string {
 func (s *fwdState) start(spec fwdSpec, localPort int, keep bool) (*portForward, error) {
 	b := s.b
 	if b.isClosed() {
-		return nil, problem("Backend is closed", 503)
+		return nil, apierr.New("Backend is closed", 503)
 	}
 	if _, err := b.requireTool("kubectl"); err != nil {
 		return nil, err
@@ -324,12 +327,12 @@ func (s *fwdState) start(spec fwdSpec, localPort int, keep bool) (*portForward, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, problem("Backend is closed", 503)
+		return nil, apierr.New("Backend is closed", 503)
 	}
 	if localPort != 0 {
 		for _, other := range s.list {
 			if other.localPort == localPort && other.holdsPort() {
-				return nil, problem("This local port already has a Rubban forward", 409)
+				return nil, apierr.New("This local port already has a Rubban forward", 409)
 			}
 		}
 	}
@@ -361,7 +364,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 	}
 	tool, err := b.requireTool("kubectl")
 	if err != nil {
-		fail(shortError(err))
+		fail(apierr.ShortError(err))
 		return
 	}
 	if f.localPort != 0 && (f.restarts > 0 || f.probe) && !s.portIsFree(f.localPort) {
@@ -378,7 +381,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 	}
 	child, err := spawn(tool, forwardArgs(f.spec, f.localPort), b.kubeEnv(), hooks)
 	if err != nil {
-		fail(shortError(err))
+		fail(apierr.ShortError(err))
 		return
 	}
 	f.child = child
@@ -482,23 +485,23 @@ func (s *fwdState) autoRestart(f *portForward, gen int) {
 func (s *fwdState) create(body map[string]any) (fwdView, error) {
 	var spec fwdSpec
 	var err error
-	if spec.context, err = validateText(body["context"], "context"); err != nil {
+	if spec.context, err = validate.Text(body["context"], "context"); err != nil {
 		return fwdView{}, err
 	}
-	if spec.namespace, err = validateNamespace(body["namespace"], false); err != nil {
+	if spec.namespace, err = validate.Namespace(body["namespace"], false); err != nil {
 		return fwdView{}, err
 	}
-	if spec.resource, err = validateResource(body["resource"]); err != nil {
+	if spec.resource, err = validate.Resource(body["resource"]); err != nil {
 		return fwdView{}, err
 	}
-	if spec.name, err = validateName(body["name"], "name"); err != nil {
+	if spec.name, err = validate.Name(body["name"], "name"); err != nil {
 		return fwdView{}, err
 	}
-	local, err := integer(body["localPort"], "local port", 0, 65535, fb(0))
+	local, err := validate.Integer(body["localPort"], "local port", 0, 65535, validate.Fallback(0))
 	if err != nil {
 		return fwdView{}, err
 	}
-	remote, err := integer(body["remotePort"], "remote port", 1, 65535, nil)
+	remote, err := validate.Integer(body["remotePort"], "remote port", 1, 65535, nil)
 	if err != nil {
 		return fwdView{}, err
 	}
@@ -519,7 +522,7 @@ func (s *fwdState) stop(ctx context.Context, id string) error {
 	f := s.findLocked(id)
 	if f == nil {
 		s.mu.Unlock()
-		return problem("Port forward not found", 404)
+		return apierr.New("Port forward not found", 404)
 	}
 	f.status, f.retrying = "stopped", false
 	f.gen++
@@ -552,7 +555,7 @@ func (s *fwdState) restartNow(ctx context.Context, id string) (fwdView, error) {
 	f := s.findLocked(id)
 	if f == nil {
 		s.mu.Unlock()
-		return fwdView{}, problem("Port forward not found", 404)
+		return fwdView{}, apierr.New("Port forward not found", 404)
 	}
 	if f.restarting {
 		// Another restart of this forward is already under way: it answers for both.
@@ -584,7 +587,7 @@ func (s *fwdState) restartNow(ctx context.Context, id string) (fwdView, error) {
 	defer s.mu.Unlock()
 	f.restarting = false
 	if s.closed || s.findLocked(id) != f {
-		return fwdView{}, problem("Port forward not found", 404)
+		return fwdView{}, apierr.New("Port forward not found", 404)
 	}
 	f.fails = 0
 	f.restarts++
@@ -665,22 +668,22 @@ func (s *fwdState) restore() {
 // validFwdSaved applies the API's validation to a saved forward: the file is the user's, but it is
 // still input to kubectl.
 func validFwdSaved(item fwdSaved) error {
-	if _, err := validateText(item.Context, "context"); err != nil {
+	if _, err := validate.Text(item.Context, "context"); err != nil {
 		return err
 	}
-	if _, err := validateNamespace(item.Namespace, false); err != nil {
+	if _, err := validate.Namespace(item.Namespace, false); err != nil {
 		return err
 	}
-	if _, err := validateResource(item.Resource); err != nil {
+	if _, err := validate.Resource(item.Resource); err != nil {
 		return err
 	}
-	if _, err := validateName(item.Name, "name"); err != nil {
+	if _, err := validate.Name(item.Name, "name"); err != nil {
 		return err
 	}
-	if _, err := integer(item.LocalPort, "local port", 0, 65535, nil); err != nil {
+	if _, err := validate.Integer(item.LocalPort, "local port", 0, 65535, nil); err != nil {
 		return err
 	}
-	_, err := integer(item.RemotePort, "remote port", 1, 65535, nil)
+	_, err := validate.Integer(item.RemotePort, "remote port", 1, 65535, nil)
 	return err
 }
 
@@ -747,7 +750,7 @@ func (s *fwdState) ready(ctx context.Context, spec fwdSpec) (*portForward, error
 		} else if status == "starting" {
 			why = " within 25 seconds"
 		}
-		return nil, problem(fmt.Sprintf("The port forward to %s/%s:%d did not start%s", spec.resource, spec.name, spec.remotePort, why), 502)
+		return nil, apierr.New(fmt.Sprintf("The port forward to %s/%s:%d did not start%s", spec.resource, spec.name, spec.remotePort, why), 502)
 	}
 	return f, nil
 }
@@ -824,7 +827,7 @@ func (b *Backend) fwdOpenEmbedded(ctx context.Context, c fwdConsoleSpec) (fwdOpe
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
-			return fwdOpened{}, problem("Backend is closed", 503)
+			return fwdOpened{}, apierr.New("Backend is closed", 503)
 		}
 		entry = s.console[key]
 		if entry == nil {

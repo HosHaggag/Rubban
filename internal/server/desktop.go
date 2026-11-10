@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
 // DesktopHooks is what the desktop shell provides to the /api/desktop/* routes (PLAN-GO.md §3.3).
@@ -34,7 +36,7 @@ const maxSaveFileBytes = 32 * 1024 * 1024
 func externalURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		return "", bad("Only web links can open externally.")
+		return "", apierr.Bad("Only web links can open externally.")
 	}
 	return u.String(), nil
 }
@@ -87,14 +89,14 @@ func init() {
 				return nil, 0, true, err
 			}
 			if err := d.OpenExternal(target); err != nil {
-				return nil, 0, true, problem(err.Error(), 500)
+				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
 			return obj{"ok": true}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/desktop/theme":
 			theme, _ := q.body["theme"].(string)
 			if theme == "system" || theme == "light" || theme == "dark" {
 				if err := d.SetTheme(theme); err != nil {
-					return nil, 0, true, problem(err.Error(), 500)
+					return nil, 0, true, apierr.New(err.Error(), 500)
 				}
 			}
 			return obj{"ok": true}, 200, true, nil
@@ -102,11 +104,11 @@ func init() {
 			name, _ := q.body["name"].(string)
 			text, ok := q.body["text"].(string)
 			if !ok || len(text) > maxSaveFileBytes {
-				return nil, 0, true, bad("Invalid file contents")
+				return nil, 0, true, apierr.Bad("Invalid file contents")
 			}
 			saved, err := d.SaveFile(safeFileName(name), text)
 			if err != nil {
-				return nil, 0, true, problem(err.Error(), 500)
+				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
 			return obj{"saved": saved}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/desktop/renderer-error" && b.opts.Smoke:

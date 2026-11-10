@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
 
@@ -20,24 +22,24 @@ func logArgs(query map[string]string) ([]string, error) {
 		}
 		return nil
 	}
-	ctxArgs, err := contextArgs(get("context"))
+	ctxArgs, err := validate.ContextArgs(get("context"))
 	if err != nil {
 		return nil, err
 	}
-	nsArgs, err := namespaceArgs(get("namespace"), false)
+	nsArgs, err := validate.NamespaceArgs(get("namespace"), false)
 	if err != nil {
 		return nil, err
 	}
 	args := append(append(ctxArgs, nsArgs...), "logs")
 	if query["selector"] != "" {
-		sel, err := validateTextOpt(query["selector"], "selector", true, 2000)
+		sel, err := validate.TextOpt(query["selector"], "selector", true, 2000)
 		if err != nil {
 			return nil, err
 		}
-		if !selectorRE.MatchString(sel) || strings.Contains(sel, "--") {
-			return nil, bad("Invalid label selector")
+		if !validate.SelectorRE.MatchString(sel) || strings.Contains(sel, "--") {
+			return nil, apierr.Bad("Invalid label selector")
 		}
-		max, err := integer(get("maxRequests"), "max log requests", 1, 50, fb(20))
+		max, err := validate.Integer(get("maxRequests"), "max log requests", 1, 50, validate.Fallback(20))
 		if err != nil {
 			return nil, err
 		}
@@ -46,7 +48,7 @@ func logArgs(query map[string]string) ([]string, error) {
 			args = append(args, "--all-containers=true")
 		}
 	} else {
-		pod, err := validateName(get("pod"), "pod")
+		pod, err := validate.Name(get("pod"), "pod")
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +58,7 @@ func logArgs(query map[string]string) ([]string, error) {
 	if query["follow"] == "false" {
 		follow = "false"
 	}
-	tail, err := integer(get("tail"), "tail lines", -1, 100000, fb(100))
+	tail, err := validate.Integer(get("tail"), "tail lines", -1, 100000, validate.Fallback(100))
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +70,7 @@ func logArgs(query map[string]string) ([]string, error) {
 			args = append(args, "--prefix=true")
 		}
 	case c != "":
-		name, err := validateName(c, "container")
+		name, err := validate.Name(c, "container")
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +80,7 @@ func logArgs(query map[string]string) ([]string, error) {
 		args = append(args, "--timestamps=true")
 	}
 	if query["since"] != "" {
-		n, err := integer(get("since"), "since seconds", 1, 30*86400, nil)
+		n, err := validate.Integer(get("since"), "since seconds", 1, 30*86400, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +89,7 @@ func logArgs(query map[string]string) ([]string, error) {
 	if p := query["previous"]; p == "true" {
 		args = append(args, "--previous=true")
 	} else if p != "" && p != "false" {
-		return nil, bad("Invalid previous-log flag")
+		return nil, apierr.Bad("Invalid previous-log flag")
 	}
 	return args, nil
 }
@@ -100,7 +102,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	fail := func(code websocket.StatusCode, reason string, err error) {
-		_ = conn.Write(ctx, websocket.MessageText, []byte("[error] "+shortError(err)+"\n"))
+		_ = conn.Write(ctx, websocket.MessageText, []byte("[error] "+apierr.ShortError(err)+"\n"))
 		_ = conn.Close(code, reason)
 	}
 	query := map[string]string{}
@@ -125,7 +127,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.opts.Runner != nil {
-		fail(websocket.StatusInternalError, "Log command failed", problem("The injected runner does not support streaming commands", 503))
+		fail(websocket.StatusInternalError, "Log command failed", apierr.New("The injected runner does not support streaming commands", 503))
 		return
 	}
 	cmd := exec.Command(tool, args...)

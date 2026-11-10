@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/coder/websocket"
 )
 
@@ -149,13 +150,13 @@ func TestTagCredentialsKeepsExistingCodeAndIgnoresOtherErrors(t *testing.T) {
 	if b.tagCredentials(plain, "prod") != plain || b.authOf("prod").Status != "" {
 		t.Fatal("non-problem errors are untouched")
 	}
-	p := problem("Unauthorized", 401)
+	p := apierr.New("Unauthorized", 401)
 	b.tagCredentials(p, "prod")
 	if p.Code != "credentials" || b.authOf("prod").Status != "expired" {
 		t.Fatalf("%+v %+v", p, b.authOf("prod"))
 	}
 	since := b.authOf("prod").Since
-	b.tagCredentials(problem("Unauthorized", 401), "prod")
+	b.tagCredentials(apierr.New("Unauthorized", 401), "prod")
 	if !b.authOf("prod").Since.Equal(since) {
 		t.Fatal("Since must be kept while the credentials stay expired")
 	}

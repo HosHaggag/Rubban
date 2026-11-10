@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
 // fwdFakeChild stands in for one `kubectl port-forward` process.
@@ -210,7 +212,7 @@ func TestForwardsStopWhenTheBackendCloses(t *testing.T) {
 	}
 	_ = f.b.Close()
 	fwdWaitFor(t, "kubectl to be killed", spawner.child(0).wasKilled)
-	if _, err := fwdStateOf(f.b).create(map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); statusOf(err) != 503 {
+	if _, err := fwdStateOf(f.b).create(map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("forward after close: %v", err)
 	}
 }
@@ -356,7 +358,7 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	if _, err := b.spawnChild("/nonexistent/kubectl", nil, nil, childHooks{}); err == nil {
 		t.Fatal("missing program started")
 	}
-	if _, err := b.spawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); statusOf(err) != 400 {
+	if _, err := b.spawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("NUL argument: %v", err)
 	}
 }

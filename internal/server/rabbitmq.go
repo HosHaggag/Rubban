@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // RabbitMQ management consoles in the cluster: find them, resolve the initial (default) login the
@@ -433,7 +436,7 @@ func (b *Backend) rabbitInstanceFor(ctx context.Context, kubeContext, namespace,
 			return instance, nil
 		}
 	}
-	return rabbitInstance{}, problem(fmt.Sprintf("No RabbitMQ management Service named %s in %s", service, namespace), 404)
+	return rabbitInstance{}, apierr.New(fmt.Sprintf("No RabbitMQ management Service named %s in %s", service, namespace), 404)
 }
 
 // rmqBase64 decodes Secret data the way Buffer.from(value, 'base64') does: padding and line breaks are optional.
@@ -478,7 +481,7 @@ func (b *Backend) rabbitResolveValue(ctx context.Context, kubeContext, namespace
 		return source.Fallback, nil
 	}
 	if key == "" {
-		return "", problem(fmt.Sprintf("Secret %s has no %s key", source.Secret, strings.Join(keys, " or ")), 404)
+		return "", apierr.New(fmt.Sprintf("Secret %s has no %s key", source.Secret, strings.Join(keys, " or ")), 404)
 	}
 	return rmqBase64(data[key]), nil
 }
@@ -537,11 +540,11 @@ func init() {
 	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
 		switch {
 		case q.method == "GET" && q.route == "/api/rabbitmq":
-			kubeContext, err := validateText(q.q("context"), "context")
+			kubeContext, err := validate.Text(q.q("context"), "context")
 			if err != nil {
 				return nil, 0, true, err
 			}
-			namespace, err := validateNamespace(q.q("namespace"), true)
+			namespace, err := validate.Namespace(q.q("namespace"), true)
 			if err != nil {
 				return nil, 0, true, err
 			}
@@ -589,12 +592,12 @@ func init() {
 }
 
 func rabbitTarget(q *request) (kubeContext, namespace, service string, err error) {
-	if kubeContext, err = validateText(q.body["context"], "context"); err != nil {
+	if kubeContext, err = validate.Text(q.body["context"], "context"); err != nil {
 		return
 	}
-	if namespace, err = validateNamespace(q.body["namespace"], false); err != nil {
+	if namespace, err = validate.Namespace(q.body["namespace"], false); err != nil {
 		return
 	}
-	service, err = validateName(q.body["service"], "service")
+	service, err = validate.Name(q.body["service"], "service")
 	return
 }

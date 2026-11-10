@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/live"
 )
 
@@ -84,7 +85,7 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 	}
 	tool, err := b.requireTool("kubectl")
 	if err != nil {
-		return nil, &live.Error{Status: statusOf(err), Message: err.Error()}
+		return nil, &live.Error{Status: apierr.StatusOf(err), Message: err.Error()}
 	}
 	if strings.ContainsRune(kubeContext, 0) {
 		return nil, &live.Error{Status: 400, Message: "Invalid process arguments"}

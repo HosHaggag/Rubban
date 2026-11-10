@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
 func randomHex(n int) string {
@@ -45,18 +47,18 @@ func (b *Backend) readPreferences() (map[string]any, error) {
 		if os.IsNotExist(err) {
 			return map[string]any{}, nil
 		}
-		return nil, problem("Independent preferences could not be read", 500)
+		return nil, apierr.New("Independent preferences could not be read", 500)
 	}
 	var value map[string]any
 	if err := json.Unmarshal(data, &value); err != nil || value == nil {
-		return nil, problem("Independent preferences could not be read", 500)
+		return nil, apierr.New("Independent preferences could not be read", 500)
 	}
 	return value, nil
 }
 
 func (b *Backend) writePreferences(value map[string]any) (map[string]any, error) {
 	if value == nil {
-		return nil, bad("Preferences must be an object")
+		return nil, apierr.Bad("Preferences must be an object")
 	}
 	if err := validateClusters(value["clusters"], value["clusters"] != nil || hasKey(value, "clusters")); err != nil {
 		return nil, err
@@ -64,15 +66,15 @@ func (b *Backend) writePreferences(value map[string]any) (map[string]any, error)
 	if theme, ok := value["theme"]; ok {
 		s, isString := theme.(string)
 		if !isString || (s != "system" && s != "light" && s != "dark") {
-			return nil, bad("Invalid theme")
+			return nil, apierr.Bad("Invalid theme")
 		}
 	}
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return nil, bad("Preferences must be an object")
+		return nil, apierr.Bad("Preferences must be an object")
 	}
 	if len(data) > 256*1024 {
-		return nil, problem("Preferences are too large", 413)
+		return nil, apierr.New("Preferences are too large", 413)
 	}
 	if err := os.MkdirAll(b.dataDir, 0o700); err != nil {
 		return nil, err

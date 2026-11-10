@@ -38,7 +38,7 @@ var shortTextRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:@/+ -]{0,253}$`)
 func shortText(v any, label string) (string, error) {
 	s, ok := v.(string)
 	if !ok || !shortTextRE.MatchString(s) {
-		return "", errf("Invalid %s", label)
+		return "", fmt.Errorf("Invalid %s", label)
 	}
 	return s, nil
 }

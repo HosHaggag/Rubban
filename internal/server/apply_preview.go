@@ -6,6 +6,8 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Apply with a review: no YAML reaches a cluster without the user having seen the exact change and the
@@ -126,15 +128,15 @@ func inlineFailure(err error) (string, bool) {
 }
 
 func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
-	input, err := validateYAML(q.body["yaml"])
+	input, err := validate.YAML(q.body["yaml"])
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := contextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := namespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}

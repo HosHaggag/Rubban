@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Argo CD application management through the Kubernetes API, using the same kubeconfig
@@ -63,12 +66,12 @@ func argoRevision(v any) (string, error) {
 	if v == nil || v == "" {
 		return "", nil
 	}
-	revision, err := validateTextOpt(v, "revision", true, 256)
+	revision, err := validate.TextOpt(v, "revision", true, 256)
 	if err != nil {
 		return "", err
 	}
 	if !argoRevisionRE.MatchString(revision) {
-		return "", bad("Invalid revision")
+		return "", apierr.Bad("Invalid revision")
 	}
 	return revision, nil
 }
@@ -76,31 +79,31 @@ func argoRevision(v any) (string, error) {
 func argoResourceRef(entry any) (obj, error) {
 	m, ok := entry.(map[string]any)
 	if !ok || m == nil {
-		return nil, bad("Invalid resource selection")
+		return nil, apierr.Bad("Invalid resource selection")
 	}
-	kind, err := validateTextOpt(m["kind"], "resource kind", true, 100)
+	kind, err := validate.TextOpt(m["kind"], "resource kind", true, 100)
 	if err != nil {
 		return nil, err
 	}
 	if !argoKindRE.MatchString(kind) {
-		return nil, bad("Invalid resource kind")
+		return nil, apierr.Bad("Invalid resource kind")
 	}
 	group := ""
 	if argoTruthy(m["group"]) {
-		if group, err = validateTextOpt(m["group"], "resource group", true, 253); err != nil {
+		if group, err = validate.TextOpt(m["group"], "resource group", true, 253); err != nil {
 			return nil, err
 		}
 		if group != "" && !argoGroupRE.MatchString(group) {
-			return nil, bad("Invalid resource group")
+			return nil, apierr.Bad("Invalid resource group")
 		}
 	}
-	name, err := validateName(m["name"], "resource name")
+	name, err := validate.Name(m["name"], "resource name")
 	if err != nil {
 		return nil, err
 	}
 	namespace := ""
 	if argoTruthy(m["namespace"]) {
-		if namespace, err = validateNamespace(m["namespace"], false); err != nil {
+		if namespace, err = validate.Namespace(m["namespace"], false); err != nil {
 			return nil, err
 		}
 	}
@@ -118,7 +121,7 @@ func argoSyncOperation(options map[string]any) (obj, error) {
 	}
 	if policy := options["prunePropagationPolicy"]; argoTruthy(policy) {
 		if policy != "foreground" && policy != "background" && policy != "orphan" {
-			return nil, bad("Invalid prune propagation policy")
+			return nil, apierr.Bad("Invalid prune propagation policy")
 		}
 		syncOptions = append(syncOptions, fmt.Sprintf("PrunePropagationPolicy=%v", policy))
 	}
@@ -141,7 +144,7 @@ func argoSyncOperation(options map[string]any) (obj, error) {
 	if resources, present := options["resources"]; present {
 		list, ok := resources.([]any)
 		if !ok || len(list) > 1000 {
-			return nil, bad("Resources must be a list of up to 1000 entries")
+			return nil, apierr.Bad("Resources must be a list of up to 1000 entries")
 		}
 		if len(list) > 0 {
 			refs := make([]any, len(list))
@@ -155,7 +158,7 @@ func argoSyncOperation(options map[string]any) (obj, error) {
 	}
 	operation := obj{"initiatedBy": argoInitiatedBy, "sync": sync}
 	if options["retry"] == true {
-		limit, err := integer(options["retryLimit"], "retry limit", 1, 100, fb(5))
+		limit, err := validate.Integer(options["retryLimit"], "retry limit", 1, 100, validate.Fallback(5))
 		if err != nil {
 			return nil, err
 		}
@@ -166,15 +169,15 @@ func argoSyncOperation(options map[string]any) (obj, error) {
 
 // argoCD handles POST /api/argocd.
 func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) {
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], false)
+	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(body["name"], "application")
+	name, err := validate.Name(body["name"], "application")
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +227,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			return nil, err
 		}
 		if app["operation"] != nil {
-			return nil, problem(argoBusyMessage, 409)
+			return nil, apierr.New(argoBusyMessage, 409)
 		}
 		options, _ := body["options"].(map[string]any)
 		operation, err := argoSyncOperation(options)
@@ -250,12 +253,12 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			return nil, err
 		}
 		if app["operation"] != nil {
-			return nil, problem(argoBusyMessage, 409)
+			return nil, apierr.New(argoBusyMessage, 409)
 		}
 		if objOf(objOf(app["spec"])["syncPolicy"])["automated"] != nil {
-			return nil, problem(argoRollbackAutoMessage, 409)
+			return nil, apierr.New(argoRollbackAutoMessage, 409)
 		}
-		id, err := integer(body["id"], "history id", 0, 1e9, nil)
+		id, err := validate.Integer(body["id"], "history id", 0, 1e9, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +270,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			}
 		}
 		if entry == nil {
-			return nil, problem(fmt.Sprintf("History entry %d was not found", id), 404)
+			return nil, apierr.New(fmt.Sprintf("History entry %d was not found", id), 404)
 		}
 		sync := obj{"prune": body["prune"] == true, "dryRun": body["dryRun"] == true, "syncStrategy": obj{"hook": obj{}}}
 		if revisions := listOf(entry["revisions"]); len(revisions) > 0 {
@@ -302,7 +305,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			return nil, err
 		}
 		if strOf(objOf(objOf(app["status"])["operationState"])["phase"]) != "Running" {
-			return nil, problem("No operation is running for this application", 409)
+			return nil, apierr.New("No operation is running for this application", 409)
 		}
 		if err := patch(obj{"metadata": obj{"resourceVersion": resourceVersion(app)}, "status": obj{"operationState": obj{"phase": "Terminating"}}}); err != nil {
 			return nil, err
@@ -336,7 +339,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			cascade, _ = body["cascade"].(string)
 		}
 		if cascade != "foreground" && cascade != "background" && cascade != "none" {
-			return nil, bad("Cascade must be foreground, background or none")
+			return nil, apierr.Bad("Cascade must be foreground, background or none")
 		}
 		app, err := read()
 		if err != nil {
@@ -367,7 +370,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		}
 		return done(strings.TrimSpace(res.Stdout) + suffix)
 	}
-	return nil, bad("Unsupported Argo CD action")
+	return nil, apierr.Bad("Unsupported Argo CD action")
 }
 
 // argoNumber reads a decoded number, or -1 when it is not one.

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Compare one resource across two clusters (or namespaces): both objects are read, cleaned of the fields
@@ -18,25 +21,25 @@ type compareSide struct {
 func parseCompareSide(v any, label string) (compareSide, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		return compareSide{}, bad("Invalid " + label)
+		return compareSide{}, apierr.Bad("Invalid " + label)
 	}
 	var s compareSide
 	var err error
-	if s.context, err = validateText(m["context"], label+" context"); err != nil {
+	if s.context, err = validate.Text(m["context"], label+" context"); err != nil {
 		return s, err
 	}
-	if s.namespace, err = validateNamespace(m["namespace"], false); err != nil {
+	if s.namespace, err = validate.Namespace(m["namespace"], false); err != nil {
 		return s, err
 	}
-	if s.resource, err = validateResource(m["resource"]); err != nil {
+	if s.resource, err = validate.Resource(m["resource"]); err != nil {
 		return s, err
 	}
-	if s.name, err = validateName(m["name"], label+" name"); err != nil {
+	if s.name, err = validate.Name(m["name"], label+" name"); err != nil {
 		return s, err
 	}
 	// Secret values never leave the cluster through a comparison.
 	if s.resource == "secrets" || strings.HasPrefix(s.resource, "secrets.") || s.resource == "secret" {
-		return s, bad("Secrets cannot be compared")
+		return s, apierr.Bad("Secrets cannot be compared")
 	}
 	return s, nil
 }
@@ -119,7 +122,7 @@ func (b *Backend) compareSideYAML(ctx context.Context, s compareSide, includeSta
 		return compareResult{err: err}
 	}
 	if strOf(o["kind"]) == "Secret" {
-		return compareResult{err: bad("Secrets cannot be compared")}
+		return compareResult{err: apierr.Bad("Secrets cannot be compared")}
 	}
 	text, err := compareYAML(o, includeStatus)
 	return compareResult{yaml: text, err: err}
@@ -151,7 +154,7 @@ func (b *Backend) routeCompare(q *request) (any, int, error) {
 	wg.Wait()
 	// A refusal is the whole request's; a side that cannot be read is reported next to the other one.
 	for _, r := range results {
-		if r.err != nil && statusOf(r.err) == 400 {
+		if r.err != nil && apierr.StatusOf(r.err) == 400 {
 			return nil, 0, r.err
 		}
 	}
@@ -161,10 +164,10 @@ func (b *Backend) routeCompare(q *request) (any, int, error) {
 	}
 	answer := obj{"left": results[0].yaml, "right": results[1].yaml, "leftMeta": sideMeta(left), "rightMeta": sideMeta(right), "includeStatus": includeStatus}
 	if results[0].err != nil {
-		answer["leftError"] = shortError(b.tagCredentials(results[0].err, left.context))
+		answer["leftError"] = apierr.ShortError(b.tagCredentials(results[0].err, left.context))
 	}
 	if results[1].err != nil {
-		answer["rightError"] = shortError(b.tagCredentials(results[1].err, right.context))
+		answer["rightError"] = apierr.ShortError(b.tagCredentials(results[1].err, right.context))
 	}
 	return answer, 200, nil
 }

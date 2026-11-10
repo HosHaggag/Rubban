@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Credential health: when a context's credentials are expired or its exec plugin fails, the API says
@@ -67,7 +70,7 @@ func classifyAuthFailure(message string) (authFailure, bool) {
 		if !rule.re.MatchString(message) {
 			continue
 		}
-		failure := authFailure{Kind: rule.kind, Plugin: rule.plugin, Message: firstLine(strings.TrimSpace(message))}
+		failure := authFailure{Kind: rule.kind, Plugin: rule.plugin, Message: apierr.FirstLine(strings.TrimSpace(message))}
 		if m := execFailedRE.FindStringSubmatch(message); m != nil {
 			if plugin, ok := knownPlugins[commandBase(m[1])]; ok {
 				failure.Plugin = plugin
@@ -140,7 +143,7 @@ func (b *Backend) forgetAuth(kubeContext string) {
 // tagCredentials marks a failed request's Problem with the credentials code when its message
 // classifies, and remembers the request's context (when it names one) as expired.
 func (b *Backend) tagCredentials(err error, kubeContext string) error {
-	var p *Problem
+	var p *apierr.Problem
 	if !errors.As(err, &p) {
 		return err
 	}
@@ -152,7 +155,7 @@ func (b *Backend) tagCredentials(err error, kubeContext string) error {
 		p.Code, p.Plugin = "credentials", failure.Plugin
 	}
 	if p.Code == "credentials" {
-		b.noteAuthFailure(kubeContext, authFailure{Kind: "exec-plugin", Plugin: p.Plugin, Message: firstLine(p.Msg)})
+		b.noteAuthFailure(kubeContext, authFailure{Kind: "exec-plugin", Plugin: p.Plugin, Message: apierr.FirstLine(p.Msg)})
 	}
 	return err
 }
@@ -259,7 +262,7 @@ func (b *Backend) remedyOfContext(ctx context.Context, kubeContext string) (reme
 	}
 	r, ok := remediesOf(doc)[kubeContext]
 	if !ok {
-		return remedy{}, bad("Unknown context")
+		return remedy{}, apierr.Bad("Unknown context")
 	}
 	return r, nil
 }
@@ -290,7 +293,7 @@ func (b *Backend) signInPlan(ctx context.Context, preset, kubeContext string) (s
 			return "", nil, err
 		}
 		if r.Preset != "aws-sso-login" {
-			return "", nil, bad("This cluster does not sign in with AWS")
+			return "", nil, apierr.Bad("This cluster does not sign in with AWS")
 		}
 		args := []string{"sso", "login"}
 		if r.Profile != "" {
@@ -298,7 +301,7 @@ func (b *Backend) signInPlan(ctx context.Context, preset, kubeContext string) (s
 		}
 		return lookSignInTool("aws", args...)
 	}
-	return "", nil, bad("Unknown sign-in command")
+	return "", nil, apierr.Bad("Unknown sign-in command")
 }
 
 // lookPath is replaced in tests.
@@ -307,7 +310,7 @@ var lookPath = exec.LookPath
 func lookSignInTool(name string, args ...string) (string, []string, error) {
 	p, err := lookPath(name)
 	if err != nil {
-		return "", nil, problem(name+" was not found on your PATH; install it or sign in from your own terminal.", 400)
+		return "", nil, apierr.New(name+" was not found on your PATH; install it or sign in from your own terminal.", 400)
 	}
 	return p, args, nil
 }
@@ -319,7 +322,7 @@ func init() {
 		if q.method != "POST" || q.route != "/api/contexts/recheck" {
 			return nil, 0, false, nil
 		}
-		kubeContext, err := validateText(q.body["context"], "context")
+		kubeContext, err := validate.Text(q.body["context"], "context")
 		if err != nil {
 			return nil, 0, true, err
 		}

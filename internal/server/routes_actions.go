@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
 
@@ -55,15 +57,15 @@ func (b *Backend) kubeOutput(ctx context.Context, args []string, opts RunOptions
 
 func (b *Backend) routeNode(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(body["name"], "node")
+	name, err := validate.Name(body["name"], "node")
 	if err != nil {
 		return nil, err
 	}
-	ctxArgs, _ := contextArgs(kubeContext)
+	ctxArgs, _ := validate.ContextArgs(kubeContext)
 	action, _ := body["action"].(string)
 	var args []string
 	var opts RunOptions
@@ -71,7 +73,7 @@ func (b *Backend) routeNode(q *request) (any, error) {
 	case "cordon", "uncordon":
 		args = append(ctxArgs, action, name)
 	case "drain":
-		timeout, err := integer(body["timeoutSeconds"], "drain timeout", 10, 3600, fb(300))
+		timeout, err := validate.Integer(body["timeoutSeconds"], "drain timeout", 10, 3600, validate.Fallback(300))
 		if err != nil {
 			return nil, err
 		}
@@ -81,7 +83,7 @@ func (b *Backend) routeNode(q *request) (any, error) {
 			fmt.Sprintf("--delete-emptydir-data=%t", body["deleteEmptyDirData"] != false),
 			fmt.Sprintf("--force=%t", body["force"] == true))
 		if grace, present := body["gracePeriodSeconds"]; present && grace != "" {
-			n, err := integer(grace, "grace period", -1, 3600, nil)
+			n, err := validate.Integer(grace, "grace period", -1, 3600, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -89,27 +91,27 @@ func (b *Backend) routeNode(q *request) (any, error) {
 		}
 		opts.Timeout = time.Duration(timeout+30) * time.Second
 	default:
-		return nil, bad("Node actions are cordon, uncordon and drain")
+		return nil, apierr.Bad("Node actions are cordon, uncordon and drain")
 	}
 	return b.kubeOutput(q.ctx, args, opts)
 }
 
 func (b *Backend) routeEvict(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], false)
+	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(body["name"], "pod")
+	name, err := validate.Name(body["name"], "pod")
 	if err != nil {
 		return nil, err
 	}
 	if !liveReady(b) {
-		return nil, problem("Eviction needs the live cluster connection", 503)
+		return nil, apierr.New("Eviction needs the live cluster connection", 503)
 	}
 	eviction := obj{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": obj{"name": name, "namespace": namespace}}
 	apiPath := "/api/v1/namespaces/" + pathEscape(namespace) + "/pods/" + pathEscape(name) + "/eviction"
@@ -122,20 +124,20 @@ func (b *Backend) routeEvict(q *request) (any, error) {
 
 func (b *Backend) routeCronJob(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], false)
+	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(body["name"], "CronJob")
+	name, err := validate.Name(body["name"], "CronJob")
 	if err != nil {
 		return nil, err
 	}
-	ctxArgs, _ := contextArgs(kubeContext)
-	nsArgs, _ := namespaceArgs(namespace, false)
+	ctxArgs, _ := validate.ContextArgs(kubeContext)
+	nsArgs, _ := validate.NamespaceArgs(namespace, false)
 	args := append(append([]string{}, ctxArgs...), nsArgs...)
 	switch body["action"] {
 	case "trigger":
@@ -147,57 +149,57 @@ func (b *Backend) routeCronJob(q *request) (any, error) {
 		patch := compactJSON(obj{"spec": obj{"suspend": body["action"] == "suspend"}})
 		args = append(args, "patch", "cronjob", name, "--type=merge", "--patch="+patch)
 	default:
-		return nil, bad("CronJob actions are trigger, suspend and resume")
+		return nil, apierr.Bad("CronJob actions are trigger, suspend and resume")
 	}
 	return b.kubeOutput(q.ctx, args, RunOptions{})
 }
 
 func (b *Backend) routeRolloutUndo(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], false)
+	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
 		return nil, err
 	}
-	resource, err := validateResource(body["resource"])
+	resource, err := validate.Resource(body["resource"])
 	if err != nil {
 		return nil, err
 	}
 	if !restartRE.MatchString(resource) {
-		return nil, bad("Rollback supports Deployments, DaemonSets and StatefulSets")
+		return nil, apierr.Bad("Rollback supports Deployments, DaemonSets and StatefulSets")
 	}
-	name, err := validateName(body["name"], "name")
+	name, err := validate.Name(body["name"], "name")
 	if err != nil {
 		return nil, err
 	}
-	revision, err := integer(body["revision"], "revision", 1, 1e9, nil)
+	revision, err := validate.Integer(body["revision"], "revision", 1, 1e9, nil)
 	if err != nil {
 		return nil, err
 	}
-	ctxArgs, _ := contextArgs(kubeContext)
-	nsArgs, _ := namespaceArgs(namespace, false)
+	ctxArgs, _ := validate.ContextArgs(kubeContext)
+	nsArgs, _ := validate.NamespaceArgs(namespace, false)
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), "rollout", "undo", resource+"/"+name, fmt.Sprintf("--to-revision=%d", revision))
 	return b.kubeOutput(q.ctx, args, RunOptions{})
 }
 
 func (b *Backend) routePatch(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], false)
+	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
 		return nil, err
 	}
-	resource, err := validateResource(body["resource"])
+	resource, err := validate.Resource(body["resource"])
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(body["name"], "name")
+	name, err := validate.Name(body["name"], "name")
 	if err != nil {
 		return nil, err
 	}
@@ -208,14 +210,14 @@ func (b *Backend) routePatch(q *request) (any, error) {
 	switch body["patch"].(type) {
 	case map[string]any, []any:
 	default:
-		return nil, bad("Patch must be a JSON object or array")
+		return nil, apierr.Bad("Patch must be a JSON object or array")
 	}
 	patch := compactJSON(body["patch"])
 	if len(patch) > 1024*1024 {
-		return nil, problem("Patch is too large", 413)
+		return nil, apierr.New("Patch is too large", 413)
 	}
-	ctxArgs, _ := contextArgs(kubeContext)
-	nsArgs, _ := namespaceArgs(namespace, false)
+	ctxArgs, _ := validate.ContextArgs(kubeContext)
+	nsArgs, _ := validate.NamespaceArgs(namespace, false)
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), "patch", resource, name, "--type="+patchType, "--patch="+patch)
 	return b.kubeOutput(q.ctx, args, RunOptions{})
 }
@@ -226,7 +228,7 @@ const betaDefaultClass = "storageclass.beta.kubernetes.io/is-default-class"
 // on the others.
 func (b *Backend) routeDefaultClass(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
@@ -235,13 +237,13 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 		kind = "ingressclasses"
 	}
 	if kind != "ingressclasses" && kind != "storageclasses" {
-		return nil, bad("Default class applies to ingressclasses or storageclasses")
+		return nil, apierr.Bad("Default class applies to ingressclasses or storageclasses")
 	}
 	label := "StorageClass"
 	if kind == "ingressclasses" {
 		label = "IngressClass"
 	}
-	name, err := validateName(body["name"], label)
+	name, err := validate.Name(body["name"], label)
 	if err != nil {
 		return nil, err
 	}
@@ -262,13 +264,13 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 		items = append(items, item)
 	}
 	if selected < 0 {
-		return nil, problem(name+" was not found", 404)
+		return nil, apierr.New(name+" was not found", 404)
 	}
 	key := "ingressclass.kubernetes.io/is-default-class"
 	if kind == "storageclasses" {
 		key = "storageclass.kubernetes.io/is-default-class"
 	}
-	ctxArgs, _ := contextArgs(kubeContext)
+	ctxArgs, _ := validate.ContextArgs(kubeContext)
 	var outputs []string
 	// Set the new default first. If that write is forbidden or fails, keep the existing default.
 	// Kubernetes allows multiple defaults while the remaining annotations are cleared.
@@ -305,15 +307,15 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 // routeSecretData is the explicit, per-request reveal of one Secret's data (lists and watches never
 // carry values).
 func (b *Backend) routeSecretData(q *request) (any, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), false)
+	namespace, err := validate.Namespace(q.q("namespace"), false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(q.q("name"), "secret")
+	name, err := validate.Name(q.q("name"), "secret")
 	if err != nil {
 		return nil, err
 	}
@@ -373,24 +375,24 @@ type kubeconfigDoc struct {
 
 func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], false)
+	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(body["name"], "service account")
+	name, err := validate.Name(body["name"], "service account")
 	if err != nil {
 		return nil, err
 	}
-	hours, err := integer(body["hours"], "token lifetime (hours)", 1, 8760, fb(24))
+	hours, err := validate.Integer(body["hours"], "token lifetime (hours)", 1, 8760, validate.Fallback(24))
 	if err != nil {
 		return nil, err
 	}
-	ctxArgs, _ := contextArgs(kubeContext)
-	nsArgs, _ := namespaceArgs(namespace, false)
+	ctxArgs, _ := validate.ContextArgs(kubeContext)
+	nsArgs, _ := validate.NamespaceArgs(namespace, false)
 	r := settle(
 		func() (Result, error) {
 			args := append(append(append([]string{}, ctxArgs...), nsArgs...), "create", "token", name, fmt.Sprintf("--duration=%dh", hours))
@@ -417,7 +419,7 @@ func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
 	}
 	server := strOf(spec["server"])
 	if server == "" {
-		return nil, problem("Could not read the cluster endpoint for this context", 502)
+		return nil, apierr.New("Could not read the cluster endpoint for this context", 502)
 	}
 	clusterName := strOf(entry["name"])
 	cluster := kubeconfigCluster{Server: server, CertificateAuthority: strOf(spec["certificate-authority-data"]), TLSServerName: strOf(spec["tls-server-name"])}

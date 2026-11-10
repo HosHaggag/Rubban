@@ -1,11 +1,15 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Rightsizing history: per container, the 95th percentile of CPU and the peak working-set memory
@@ -53,20 +57,20 @@ type rightsizingRow struct {
 
 func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], true)
+	namespace, err := validate.Namespace(body["namespace"], true)
 	if err != nil {
 		return nil, err
 	}
-	days, err := integer(body["days"], "days", 1, 30, fb(7))
+	days, err := validate.Integer(body["days"], "days", 1, 30, validate.Fallback(7))
 	if err != nil {
 		return nil, err
 	}
 	if !liveReady(b) {
-		return nil, problem("Prometheus queries need the live cluster connection", 503)
+		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
 	prefs, err := b.readPreferences()
 	if err != nil {
@@ -89,7 +93,7 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				errs[key] = shortError(err)
+				errs[key] = apierr.ShortError(err)
 				return
 			}
 			results[key] = result
@@ -157,9 +161,9 @@ func (b *Backend) prometheusInstant(q *request, kubeContext string, provider *pr
 	response := objOf(raw)
 	if response["status"] != "success" {
 		if msg := strOf(response["error"]); msg != "" {
-			return nil, errf("%s", msg)
+			return nil, fmt.Errorf("%s", msg)
 		}
-		return nil, errf("Prometheus query failed")
+		return nil, fmt.Errorf("Prometheus query failed")
 	}
 	data := objOf(response["data"])
 	switch strings.ToLower(strOf(data["resultType"])) {
@@ -168,5 +172,5 @@ func (b *Backend) prometheusInstant(q *request, kubeContext string, provider *pr
 	case "vector", "":
 		return listOf(data["result"]), nil
 	}
-	return nil, errf("Unexpected Prometheus result type %s", strOf(data["resultType"]))
+	return nil, fmt.Errorf("Unexpected Prometheus result type %s", strOf(data["resultType"]))
 }

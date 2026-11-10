@@ -8,7 +8,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 const (
@@ -188,12 +190,12 @@ func (l watchListener) Fatal(err error) { l.s.end(l.b.watchError(err, 502, l.con
 // mark the context as expired.
 func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) obj {
 	err = b.tagCredentials(liveProblem(err), kubeContext)
-	status := statusOf(err)
+	status := apierr.StatusOf(err)
 	if status == 500 {
 		status = fallbackStatus
 	}
-	msg := obj{"type": "error", "error": shortError(err), "status": status}
-	var p *Problem
+	msg := obj{"type": "error", "error": apierr.ShortError(err), "status": status}
+	var p *apierr.Problem
 	if errors.As(err, &p) && p.Code != "" {
 		msg["code"] = p.Code
 		if p.Plugin != "" {
@@ -266,27 +268,27 @@ func (b *Backend) startWatch(ctx context.Context, s *watchSession, r *http.Reque
 		}
 		return nil
 	}
-	kubeContext, err := validateText(get("context"), "context")
+	kubeContext, err := validate.Text(get("context"), "context")
 	if err != nil {
 		return err
 	}
-	resource, err := validateResource(get("resource"))
+	resource, err := validate.Resource(get("resource"))
 	if err != nil {
 		return err
 	}
-	namespace, err := validateNamespace(get("namespace"), true)
+	namespace, err := validate.Namespace(get("namespace"), true)
 	if err != nil {
 		return err
 	}
 	var opts live.WatchOptions
 	opts.Resync = query.Get("resync") == "1"
 	if query.Get("labelSelector") != "" {
-		if opts.LabelSelector, err = validateSelector(query.Get("labelSelector"), "label selector"); err != nil {
+		if opts.LabelSelector, err = validate.Selector(query.Get("labelSelector"), "label selector"); err != nil {
 			return err
 		}
 	}
 	if query.Get("fieldSelector") != "" {
-		if opts.FieldSelector, err = validateSelector(query.Get("fieldSelector"), "field selector"); err != nil {
+		if opts.FieldSelector, err = validate.Selector(query.Get("fieldSelector"), "field selector"); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
 
@@ -46,11 +48,11 @@ var (
 var helmActions = map[string]bool{"install": true, "upgrade": true, "uninstall": true, "repo-add": true, "repo-update": true, "repo-remove": true, "rollback": true}
 
 func (b *Backend) routeHelmList(q *request) (any, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	nsArgs, err := namespaceArgs(q.q("namespace"), true)
+	nsArgs, err := validate.NamespaceArgs(q.q("namespace"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +69,7 @@ func (b *Backend) routeHelmList(q *request) (any, error) {
 	var repositories any = []any{}
 	warnings := []string{}
 	if r[1].Err != nil {
-		warnings = append(warnings, shortError(r[1].Err))
+		warnings = append(warnings, apierr.ShortError(r[1].Err))
 	} else if r[1].Res.Code == 0 {
 		if repositories, err = parseJSON(r[1].Res, "Helm"); err != nil {
 			return nil, err
@@ -92,7 +94,7 @@ func (b *Backend) routeHelmCharts(q *request) (any, error) {
 	var parseErr error
 	parse := func(s settled) []any {
 		if s.Err != nil {
-			warnings = append(warnings, shortError(s.Err))
+			warnings = append(warnings, apierr.ShortError(s.Err))
 			return []any{}
 		}
 		if s.Res.Code != 0 {
@@ -124,16 +126,16 @@ func (b *Backend) routeHelmCharts(q *request) (any, error) {
 }
 
 func (b *Backend) routeHelmChart(q *request) (any, error) {
-	chart, err := validateTextOpt(q.q("chart"), "chart", true, 300)
+	chart, err := validate.TextOpt(q.q("chart"), "chart", true, 300)
 	if err != nil {
 		return nil, err
 	}
 	if !chartRefRE.MatchString(chart) {
-		return nil, bad("Use a repository/chart reference")
+		return nil, apierr.Bad("Use a repository/chart reference")
 	}
 	version := ""
 	if truthy(q.q("version")) {
-		if version, err = validateTextOpt(q.q("version"), "chart version", true, 128); err != nil {
+		if version, err = validate.TextOpt(q.q("version"), "chart version", true, 128); err != nil {
 			return nil, err
 		}
 	}
@@ -184,7 +186,7 @@ func (b *Backend) routeHelmChart(q *request) (any, error) {
 	warnings := []string{}
 	for _, s := range r {
 		if s.Err != nil {
-			warnings = append(warnings, shortError(s.Err))
+			warnings = append(warnings, apierr.ShortError(s.Err))
 		}
 	}
 	text := func(s settled) string {
@@ -201,7 +203,7 @@ func manifestResources(manifest string) []any {
 	resources := []any{}
 	for _, document := range manifestSplitRE.Split(manifest, -1) {
 		var node yaml.Node
-		if err := yaml.NewDecoder(strings.NewReader(document)).Decode(&node); err != nil || countAliases(&node) > 50 {
+		if err := yaml.NewDecoder(strings.NewReader(document)).Decode(&node); err != nil || validate.CountAliases(&node) > 50 {
 			continue
 		}
 		var decoded map[string]any
@@ -223,15 +225,15 @@ func manifestResources(manifest string) []any {
 }
 
 func (b *Backend) routeHelmRelease(q *request) (any, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), false)
+	namespace, err := validate.Namespace(q.q("namespace"), false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validateName(q.q("name"), "release name")
+	name, err := validate.Name(q.q("name"), "release name")
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +287,7 @@ func validHelmValues(text string) bool {
 		if errors.Is(err, io.EOF) {
 			return true
 		}
-		if err != nil || countAliases(&node) > 100 {
+		if err != nil || validate.CountAliases(&node) > 100 {
 			return false
 		}
 		var decoded any
@@ -316,31 +318,31 @@ func (b *Backend) helmMutation(q *request) (any, error) {
 	body := q.body
 	action, _ := body["action"].(string)
 	if !helmActions[action] {
-		return nil, bad("Unsupported Helm action")
+		return nil, apierr.Bad("Unsupported Helm action")
 	}
 	var args []string
 	var input string
 	switch action {
 	case "repo-add":
-		repo, err := validateName(body["repo"], "repository name")
+		repo, err := validate.Name(body["repo"], "repository name")
 		if err != nil {
 			return nil, err
 		}
-		text, err := validateTextOpt(body["url"], "repository URL", true, 2048)
+		text, err := validate.TextOpt(body["url"], "repository URL", true, 2048)
 		if err != nil {
 			return nil, err
 		}
 		u, ok := webURL(text)
 		if !ok {
-			return nil, bad("Invalid repository URL")
+			return nil, apierr.Bad("Invalid repository URL")
 		}
 		password, _ := u.User.Password()
 		if (u.Scheme != "http" && u.Scheme != "https") || (u.User != nil && (u.User.Username() != "" || password != "")) || u.Fragment != "" {
-			return nil, bad("Use an HTTP(S) repository URL without credentials")
+			return nil, apierr.Bad("Use an HTTP(S) repository URL without credentials")
 		}
 		args = []string{"repo", "add", repo, u.String()}
 	case "repo-remove":
-		repo, err := validateName(body["repo"], "repository name")
+		repo, err := validate.Name(body["repo"], "repository name")
 		if err != nil {
 			return nil, err
 		}
@@ -348,48 +350,48 @@ func (b *Backend) helmMutation(q *request) (any, error) {
 	case "repo-update":
 		args = []string{"repo", "update"}
 		if truthy(body["repo"]) {
-			repo, err := validateName(body["repo"], "repository name")
+			repo, err := validate.Name(body["repo"], "repository name")
 			if err != nil {
 				return nil, err
 			}
 			args = append(args, repo)
 		}
 	default:
-		kubeContext, err := validateText(body["context"], "context")
+		kubeContext, err := validate.Text(body["context"], "context")
 		if err != nil {
 			return nil, err
 		}
-		namespace, err := validateNamespace(body["namespace"], false)
+		namespace, err := validate.Namespace(body["namespace"], false)
 		if err != nil {
 			return nil, err
 		}
-		name, err := validateName(body["name"], "release name")
+		name, err := validate.Name(body["name"], "release name")
 		if err != nil {
 			return nil, err
 		}
 		args = []string{action, name}
 		install := action == "install" || action == "upgrade"
 		if install {
-			chart, err := validateChart(body["chart"])
+			chart, err := validate.Chart(body["chart"])
 			if err != nil {
 				return nil, err
 			}
 			args = append(args, chart)
 		}
 		if action == "rollback" {
-			revision, err := integer(body["revision"], "revision", 1, 1000000, nil)
+			revision, err := validate.Integer(body["revision"], "revision", 1, 1000000, nil)
 			if err != nil {
 				return nil, err
 			}
 			args = append(args, strconv.FormatInt(revision, 10))
 		}
-		nsArgs, err := namespaceArgs(namespace, false)
+		nsArgs, err := validate.NamespaceArgs(namespace, false)
 		if err != nil {
 			return nil, err
 		}
 		args = append(append(args, "--kube-context="+kubeContext), nsArgs...)
 		if install && truthy(body["version"]) {
-			version, err := validateTextOpt(body["version"], "chart version", true, 128)
+			version, err := validate.TextOpt(body["version"], "chart version", true, 128)
 			if err != nil {
 				return nil, err
 			}
@@ -398,10 +400,10 @@ func (b *Backend) helmMutation(q *request) (any, error) {
 		if values, present := body["values"]; present && install {
 			text, ok := values.(string)
 			if !ok || len(text) > 1024*1024 {
-				return nil, bad("Values must be YAML text up to 1 MiB")
+				return nil, apierr.Bad("Values must be YAML text up to 1 MiB")
 			}
 			if !validHelmValues(text) {
-				return nil, bad("Invalid Helm values YAML")
+				return nil, apierr.Bad("Invalid Helm values YAML")
 			}
 			args = append(args, "--values=-")
 			input = text
