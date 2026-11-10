@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -87,19 +88,19 @@ func inPrometheusPorts(port int) bool {
 // servicePort picks the port to query: a well-known port with a web-like name, any well-known port,
 // else the first one.
 func servicePort(ports []any) (name string, number int, ok bool) {
-	portNumber := func(p any) int { return int(numOf(objOf(p)["port"])) }
+	portNumber := func(p any) int { return int(numOf(kobj.ObjOf(p)["port"])) }
 	for _, p := range ports {
-		if inPrometheusPorts(portNumber(p)) && prometheusPortNameRE.MatchString(strOf(objOf(p)["name"])) {
-			return strOf(objOf(p)["name"]), portNumber(p), true
+		if inPrometheusPorts(portNumber(p)) && prometheusPortNameRE.MatchString(kobj.StrOf(kobj.ObjOf(p)["name"])) {
+			return kobj.StrOf(kobj.ObjOf(p)["name"]), portNumber(p), true
 		}
 	}
 	for _, p := range ports {
 		if inPrometheusPorts(portNumber(p)) {
-			return strOf(objOf(p)["name"]), portNumber(p), true
+			return kobj.StrOf(kobj.ObjOf(p)["name"]), portNumber(p), true
 		}
 	}
 	if len(ports) > 0 {
-		return strOf(objOf(ports[0])["name"]), portNumber(ports[0]), true
+		return kobj.StrOf(kobj.ObjOf(ports[0])["name"]), portNumber(ports[0]), true
 	}
 	return "", 0, false
 }
@@ -107,7 +108,7 @@ func servicePort(ports []any) (name string, number int, ok bool) {
 // prometheusProviderFor resolves the provider for a context: Settings first, else auto-detection
 // (cached for five minutes, errors included).
 func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string, prefs map[string]any, refresh bool) (*prometheusProvider, error) {
-	configured := objOf(objOf(prefs["prometheusByContext"])[kubeContext])
+	configured := kobj.ObjOf(kobj.ObjOf(prefs["prometheusByContext"])[kubeContext])
 	if configured != nil && configured["mode"] == "off" {
 		return nil, apierr.New("Prometheus is turned off for this cluster in Settings", 404)
 	}
@@ -166,10 +167,10 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 		provider prometheusProvider
 	}
 	var candidates []candidate
-	for _, it := range listOf(services["items"]) {
-		service := objOf(it)
-		meta := objOf(service["metadata"])
-		name := strOf(meta["name"])
+	for _, it := range kobj.ListOf(services["items"]) {
+		service := kobj.ObjOf(it)
+		meta := kobj.ObjOf(service["metadata"])
+		name := kobj.StrOf(meta["name"])
 		var match *prometheusCandidate
 		for i := range prometheusCandidates {
 			if prometheusCandidates[i].pattern.MatchString(name) {
@@ -180,11 +181,11 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 		if match == nil {
 			continue
 		}
-		_, port, ok := servicePort(listOf(objOf(service["spec"])["ports"]))
+		_, port, ok := servicePort(kobj.ListOf(kobj.ObjOf(service["spec"])["ports"]))
 		if !ok {
 			continue
 		}
-		namespace := strOf(meta["namespace"])
+		namespace := kobj.StrOf(meta["namespace"])
 		score := match.score
 		if monitoringNamespaceRE.MatchString(namespace) {
 			score += 5
@@ -202,7 +203,7 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 	for _, c := range candidates {
 		provider := c.provider
 		probe, err := b.rawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+encodeURIComponent("vector(1)"), RawOptions{})
-		if err == nil && objOf(probe)["status"] == "success" {
+		if err == nil && kobj.ObjOf(probe)["status"] == "success" {
 			return &provider, nil
 		}
 	}
@@ -215,17 +216,17 @@ func (b *Backend) routePrometheusProvider(q *request) (any, error) {
 		return nil, err
 	}
 	if !liveReady(b) {
-		return obj{"provider": nil, "error": "Prometheus history needs the live cluster connection, which is not available in this session"}, nil
+		return kobj.Obj{"provider": nil, "error": "Prometheus history needs the live cluster connection, which is not available in this session"}, nil
 	}
 	prefs, err := b.readPreferences()
 	if err != nil {
-		return obj{"provider": nil, "error": apierr.ShortError(err)}, nil
+		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
 	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, q.query["refresh"] == "1")
 	if err != nil {
-		return obj{"provider": nil, "error": apierr.ShortError(err)}, nil
+		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
-	return obj{"provider": provider}, nil
+	return kobj.Obj{"provider": provider}, nil
 }
 
 func (b *Backend) routePrometheusRange(q *request) (any, error) {
@@ -268,8 +269,8 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	series := obj{}
-	errs := obj{}
+	series := kobj.Obj{}
+	errs := kobj.Obj{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for key, value := range queries {
@@ -294,7 +295,7 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 		}()
 	}
 	wg.Wait()
-	return obj{"provider": provider, "start": start, "end": end, "step": step, "series": series, "errors": errs}, nil
+	return kobj.Obj{"provider": provider, "start": start, "end": end, "step": step, "series": series, "errors": errs}, nil
 }
 
 func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, provider *prometheusProvider, query string, start, end, step int64) ([]any, error) {
@@ -303,33 +304,33 @@ func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, 
 	if err != nil {
 		return nil, err
 	}
-	response := objOf(raw)
+	response := kobj.ObjOf(raw)
 	if response["status"] != "success" {
-		if msg := strOf(response["error"]); msg != "" {
+		if msg := kobj.StrOf(response["error"]); msg != "" {
 			return nil, fmt.Errorf("%s", msg)
 		}
 		return nil, fmt.Errorf("Prometheus query failed")
 	}
 	out := []any{}
-	for i, r := range listOf(objOf(response["data"])["result"]) {
+	for i, r := range kobj.ListOf(kobj.ObjOf(response["data"])["result"]) {
 		if i >= 50 {
 			break
 		}
-		result := objOf(r)
-		metric := objOf(result["metric"])
+		result := kobj.ObjOf(r)
+		metric := kobj.ObjOf(result["metric"])
 		if metric == nil {
-			metric = obj{}
+			metric = kobj.Obj{}
 		}
 		values := []any{}
-		for _, pair := range listOf(result["values"]) {
-			p := listOf(pair)
+		for _, pair := range kobj.ListOf(result["values"]) {
+			p := kobj.ListOf(pair)
 			if len(p) < 2 {
 				values = append(values, []any{jsonUnit(math.NaN()), jsonUnit(math.NaN())})
 				continue
 			}
 			values = append(values, []any{jsonUnit(numOf(p[0])), jsonUnit(numOf(p[1]))})
 		}
-		out = append(out, obj{"metric": metric, "values": values})
+		out = append(out, kobj.Obj{"metric": metric, "values": values})
 	}
 	return out, nil
 }

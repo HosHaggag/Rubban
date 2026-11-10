@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 // DesktopHooks is what the desktop shell provides to the /api/desktop/* routes (PLAN-GO.md §3.3).
@@ -91,7 +92,7 @@ func init() {
 			if err := d.OpenExternal(target); err != nil {
 				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
-			return obj{"ok": true}, 200, true, nil
+			return kobj.Obj{"ok": true}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/desktop/theme":
 			theme, _ := q.body["theme"].(string)
 			if theme == "system" || theme == "light" || theme == "dark" {
@@ -99,7 +100,7 @@ func init() {
 					return nil, 0, true, apierr.New(err.Error(), 500)
 				}
 			}
-			return obj{"ok": true}, 200, true, nil
+			return kobj.Obj{"ok": true}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/desktop/save-file":
 			name, _ := q.body["name"].(string)
 			text, ok := q.body["text"].(string)
@@ -110,15 +111,15 @@ func init() {
 			if err != nil {
 				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
-			return obj{"saved": saved}, 200, true, nil
+			return kobj.Obj{"saved": saved}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/desktop/renderer-error" && b.opts.Smoke:
 			message, _ := q.body["message"].(string)
 			stack, _ := q.body["stack"].(string)
 			d.RendererError(clip(message, 2000), clip(stack, 4000))
-			return obj{"ok": true}, 200, true, nil
+			return kobj.Obj{"ok": true}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/desktop/smoke-report" && b.opts.Smoke:
 			d.SmokeReport(q.body)
-			return obj{"ok": true}, 200, true, nil
+			return kobj.Obj{"ok": true}, 200, true, nil
 		}
 		return nil, 0, false, nil
 	})

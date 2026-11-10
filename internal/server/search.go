@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -93,30 +94,30 @@ func numString(v any) string {
 	return "0"
 }
 
-func conditionTrue(item obj, kind string) bool {
-	for _, c := range listOf(objOf(item["status"])["conditions"]) {
-		cond := objOf(c)
-		if strOf(cond["type"]) == kind {
-			return strOf(cond["status"]) == "True"
+func conditionTrue(item kobj.Obj, kind string) bool {
+	for _, c := range kobj.ListOf(kobj.ObjOf(item["status"])["conditions"]) {
+		cond := kobj.ObjOf(c)
+		if kobj.StrOf(cond["type"]) == kind {
+			return kobj.StrOf(cond["status"]) == "True"
 		}
 	}
 	return false
 }
 
 // searchStatus is the short status text of a search result.
-func searchStatus(resource string, item obj) string {
-	status := objOf(item["status"])
-	spec := objOf(item["spec"])
+func searchStatus(resource string, item kobj.Obj) string {
+	status := kobj.ObjOf(item["status"])
+	spec := kobj.ObjOf(item["spec"])
 	switch resource {
 	case "pods":
-		phase := strOf(status["phase"])
-		statuses := listOf(status["containerStatuses"])
+		phase := kobj.StrOf(status["phase"])
+		statuses := kobj.ListOf(status["containerStatuses"])
 		if len(statuses) == 0 {
 			return phase
 		}
 		ready := 0
 		for _, cs := range statuses {
-			if r, _ := objOf(cs)["ready"].(bool); r {
+			if r, _ := kobj.ObjOf(cs)["ready"].(bool); r {
 				ready++
 			}
 		}
@@ -143,14 +144,14 @@ func searchStatus(resource string, item obj) string {
 		}
 		return "Scheduled"
 	case "persistentvolumeclaims", "namespaces":
-		return strOf(status["phase"])
+		return kobj.StrOf(status["phase"])
 	case "nodes":
 		if conditionTrue(item, "Ready") {
 			return "Ready"
 		}
 		return "NotReady"
 	case "applications.argoproj.io":
-		syncState, health := strOf(objOf(status["sync"])["status"]), strOf(objOf(status["health"])["status"])
+		syncState, health := kobj.StrOf(kobj.ObjOf(status["sync"])["status"]), kobj.StrOf(kobj.ObjOf(status["health"])["status"])
 		return strings.TrimSpace(health + " " + syncState)
 	}
 	return ""
@@ -163,21 +164,21 @@ func orZero(v any) any {
 	return v
 }
 
-func entriesOf(k searchKind, doc obj) []searchEntry {
+func entriesOf(k searchKind, doc kobj.Obj) []searchEntry {
 	var out []searchEntry
-	for _, it := range listOf(doc["items"]) {
-		item := objOf(it)
-		meta := objOf(item["metadata"])
-		name := strOf(meta["name"])
+	for _, it := range kobj.ListOf(doc["items"]) {
+		item := kobj.ObjOf(it)
+		meta := kobj.ObjOf(item["metadata"])
+		name := kobj.StrOf(meta["name"])
 		if name == "" {
 			continue
 		}
-		labels := objOf(meta["labels"])
-		app := strOf(labels["app"])
+		labels := kobj.ObjOf(meta["labels"])
+		app := kobj.StrOf(labels["app"])
 		if app == "" {
-			app = strOf(labels["app.kubernetes.io/name"])
+			app = kobj.StrOf(labels["app.kubernetes.io/name"])
 		}
-		out = append(out, searchEntry{Resource: k.resource, Kind: k.kind, Namespace: strOf(meta["namespace"]), Name: name, App: app, Status: searchStatus(k.resource, item)})
+		out = append(out, searchEntry{Resource: k.resource, Kind: k.kind, Namespace: kobj.StrOf(meta["namespace"]), Name: name, App: app, Status: searchStatus(k.resource, item)})
 	}
 	return out
 }
@@ -303,7 +304,7 @@ func (b *Backend) routeSearch(q *request) (any, int, error) {
 	if kinds, err = narrowSearchKinds(kinds, q.query["kinds"]); err != nil {
 		return nil, 0, err
 	} else if len(kinds) == 0 {
-		return obj{"results": []searchEntry{}, "truncated": false}, 200, nil
+		return kobj.Obj{"results": []searchEntry{}, "truncated": false}, 200, nil
 	}
 	lists := make([][]searchEntry, len(kinds))
 	errs := make([]error, len(kinds))
@@ -333,7 +334,7 @@ func (b *Backend) routeSearch(q *request) (any, int, error) {
 		return nil, 0, first
 	}
 	results, truncated := searchEntries(lists, query, int(limit))
-	return obj{"results": results, "truncated": truncated}, 200, nil
+	return kobj.Obj{"results": results, "truncated": truncated}, 200, nil
 }
 
 func init() {

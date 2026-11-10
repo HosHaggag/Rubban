@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 func deployment(image string, replicas int, extraMeta map[string]any) map[string]any {
@@ -39,24 +41,24 @@ func TestNormalizeDropsExactlyTheNoisyFields(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	withStatus := normalizeForCompare(deployment("api:1", 2, nil), true)
-	if withStatus["status"] == nil || objOf(withStatus["metadata"])["uid"] != nil {
+	if withStatus["status"] == nil || kobj.ObjOf(withStatus["metadata"])["uid"] != nil {
 		t.Fatalf("status is kept on request, metadata noise is still dropped: %v", withStatus)
 	}
 	// The input is not modified.
 	in := deployment("api:1", 2, nil)
 	normalizeForCompare(in, false)
-	if objOf(in["metadata"])["uid"] != "abc-123" || in["status"] == nil || objOf(objOf(in["metadata"])["annotations"])["deployment.kubernetes.io/revision"] != "12" {
+	if kobj.ObjOf(in["metadata"])["uid"] != "abc-123" || in["status"] == nil || kobj.ObjOf(kobj.ObjOf(in["metadata"])["annotations"])["deployment.kubernetes.io/revision"] != "12" {
 		t.Fatal("normalizeForCompare modified its argument")
 	}
 }
 
 func TestNormalizeRemovesAnAnnotationsMapThatBecomesEmpty(t *testing.T) {
 	only := deployment("a", 1, map[string]any{"annotations": map[string]any{"deployment.kubernetes.io/revision": "3"}})
-	if _, ok := objOf(normalizeForCompare(only, false)["metadata"])["annotations"]; ok {
+	if _, ok := kobj.ObjOf(normalizeForCompare(only, false)["metadata"])["annotations"]; ok {
 		t.Fatal("an empty annotations map must not remain")
 	}
 	none := deployment("a", 1, nil)
-	delete(objOf(none["metadata"]), "annotations")
+	delete(kobj.ObjOf(none["metadata"]), "annotations")
 	if !reflect.DeepEqual(normalizeForCompare(only, false)["metadata"], normalizeForCompare(none, false)["metadata"]) {
 		t.Fatal("an object without annotations and one with only noisy ones must compare equal")
 	}

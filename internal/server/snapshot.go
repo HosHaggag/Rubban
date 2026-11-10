@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -70,16 +71,16 @@ func (b *Backend) routeLogTail(q *request) (any, error) {
 		var re *runError
 		if errors.As(err, &re) {
 			if detail := strings.TrimSpace(re.Result.Stderr); logsUnavailable(detail) {
-				return obj{"text": "", "unavailable": apierr.FirstLine(detail), "previous": previous}, nil
+				return kobj.Obj{"text": "", "unavailable": apierr.FirstLine(detail), "previous": previous}, nil
 			}
 		}
 		return nil, err
 	}
 	// The kubelet answers with this single line, as log text, when the container is already gone.
 	if line := strings.TrimSpace(res.Stdout); strings.HasPrefix(line, "unable to retrieve container logs for ") && !strings.Contains(line, "\n") {
-		return obj{"text": "", "unavailable": "the container was removed before its logs could be read", "previous": previous}, nil
+		return kobj.Obj{"text": "", "unavailable": "the container was removed before its logs could be read", "previous": previous}, nil
 	}
-	return obj{"text": res.Stdout, "truncated": len(res.Stdout) >= logTailBytes, "previous": previous}, nil
+	return kobj.Obj{"text": res.Stdout, "truncated": len(res.Stdout) >= logTailBytes, "previous": previous}, nil
 }
 
 // logsUnavailable reports kubectl's answer for a container without logs: no previous run yet, or a

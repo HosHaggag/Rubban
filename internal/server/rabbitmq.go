@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -68,27 +69,27 @@ func rmqIsInt(v any, want int) bool {
 	return ok && n == want
 }
 
-func rabbitManagementPort(service obj) *rabbitMgmtPort {
-	ports := listOf(objOf(service["spec"])["ports"])
-	find := func(match func(p obj) bool) obj {
+func rabbitManagementPort(service kobj.Obj) *rabbitMgmtPort {
+	ports := kobj.ListOf(kobj.ObjOf(service["spec"])["ports"])
+	find := func(match func(p kobj.Obj) bool) kobj.Obj {
 		for _, item := range ports {
-			if p := objOf(item); p != nil && match(p) {
+			if p := kobj.ObjOf(item); p != nil && match(p) {
 				return p
 			}
 		}
 		return nil
 	}
-	portOf := func(p obj, scheme string) *rabbitMgmtPort {
+	portOf := func(p kobj.Obj, scheme string) *rabbitMgmtPort {
 		n, _ := rmqInt(p["port"])
-		return &rabbitMgmtPort{Port: n, Name: strOf(p["name"]), Scheme: scheme}
+		return &rabbitMgmtPort{Port: n, Name: kobj.StrOf(p["name"]), Scheme: scheme}
 	}
-	if p := find(func(p obj) bool {
-		return rmqIsInt(p["port"], 15672) || rmqIsInt(p["targetPort"], 15672) || rabbitMgmtPortNames[strOf(p["name"])] || p["targetPort"] == "management"
+	if p := find(func(p kobj.Obj) bool {
+		return rmqIsInt(p["port"], 15672) || rmqIsInt(p["targetPort"], 15672) || rabbitMgmtPortNames[kobj.StrOf(p["name"])] || p["targetPort"] == "management"
 	}); p != nil {
 		return portOf(p, "http")
 	}
-	if p := find(func(p obj) bool {
-		return rmqIsInt(p["port"], 15671) || rmqIsInt(p["targetPort"], 15671) || rabbitTLSPortNames[strOf(p["name"])]
+	if p := find(func(p kobj.Obj) bool {
+		return rmqIsInt(p["port"], 15671) || rmqIsInt(p["targetPort"], 15671) || rabbitTLSPortNames[kobj.StrOf(p["name"])]
 	}); p != nil {
 		return portOf(p, "https")
 	}
@@ -105,7 +106,7 @@ func rmqLess(a, b string) bool {
 	return a > b
 }
 
-func rabbitSelectorText(selector obj) string {
+func rabbitSelectorText(selector kobj.Obj) string {
 	keys := make([]string, 0, len(selector))
 	for k := range selector {
 		keys = append(keys, k)
@@ -118,20 +119,20 @@ func rabbitSelectorText(selector obj) string {
 	return strings.Join(parts, ",")
 }
 
-func rabbitIsReady(pod obj) bool {
-	status := objOf(pod["status"])
-	if strOf(status["phase"]) != "Running" {
+func rabbitIsReady(pod kobj.Obj) bool {
+	status := kobj.ObjOf(pod["status"])
+	if kobj.StrOf(status["phase"]) != "Running" {
 		return false
 	}
-	for _, c := range listOf(status["conditions"]) {
-		if m := objOf(c); strOf(m["type"]) == "Ready" && strOf(m["status"]) == "True" {
+	for _, c := range kobj.ListOf(status["conditions"]) {
+		if m := kobj.ObjOf(c); kobj.StrOf(m["type"]) == "Ready" && kobj.StrOf(m["status"]) == "True" {
 			return true
 		}
 	}
 	return false
 }
 
-func rabbitImageOf(container obj) string { return strOf(container["image"]) }
+func rabbitImageOf(container kobj.Obj) string { return kobj.StrOf(container["image"]) }
 
 func rabbitVersionOf(image string) string {
 	if m := rabbitTagRE.FindStringSubmatch(image); m != nil {
@@ -140,11 +141,11 @@ func rabbitVersionOf(image string) string {
 	return ""
 }
 
-func rabbitContainerOf(pod obj) obj {
-	containers := listOf(objOf(pod["spec"])["containers"])
-	var all []obj
+func rabbitContainerOf(pod kobj.Obj) kobj.Obj {
+	containers := kobj.ListOf(kobj.ObjOf(pod["spec"])["containers"])
+	var all []kobj.Obj
 	for _, c := range containers {
-		if m := objOf(c); m != nil {
+		if m := kobj.ObjOf(c); m != nil {
 			all = append(all, m)
 		}
 	}
@@ -154,14 +155,14 @@ func rabbitContainerOf(pod obj) obj {
 		}
 	}
 	for _, c := range all {
-		for _, p := range listOf(c["ports"]) {
-			if rmqIsInt(objOf(p)["containerPort"], 15672) {
+		for _, p := range kobj.ListOf(c["ports"]) {
+			if rmqIsInt(kobj.ObjOf(p)["containerPort"], 15672) {
 				return c
 			}
 		}
 	}
 	for _, c := range all {
-		if rabbitImageRE.MatchString(strOf(c["name"])) {
+		if rabbitImageRE.MatchString(kobj.StrOf(c["name"])) {
 			return c
 		}
 	}
@@ -179,16 +180,16 @@ type rabbitSource struct {
 	Fallback     string
 }
 
-func rabbitEnvSource(pod, container obj, names []string) *rabbitSource {
-	var env []obj
-	for _, e := range listOf(container["env"]) {
-		if m := objOf(e); m != nil {
+func rabbitEnvSource(pod, container kobj.Obj, names []string) *rabbitSource {
+	var env []kobj.Obj
+	for _, e := range kobj.ListOf(container["env"]) {
+		if m := kobj.ObjOf(e); m != nil {
 			env = append(env, m)
 		}
 	}
-	findEnv := func(name string) obj {
+	findEnv := func(name string) kobj.Obj {
 		for _, e := range env {
-			if strOf(e["name"]) == name {
+			if kobj.StrOf(e["name"]) == name {
 				return e
 			}
 		}
@@ -196,62 +197,62 @@ func rabbitEnvSource(pod, container obj, names []string) *rabbitSource {
 	}
 	for _, name := range names {
 		entry := findEnv(name)
-		if ref := objOf(objOf(entry["valueFrom"])["secretKeyRef"]); ref != nil {
-			return &rabbitSource{Type: "secret", Secret: strOf(ref["name"]), Key: strOf(ref["key"]), Via: name}
+		if ref := kobj.ObjOf(kobj.ObjOf(entry["valueFrom"])["secretKeyRef"]); ref != nil {
+			return &rabbitSource{Type: "secret", Secret: kobj.StrOf(ref["name"]), Key: kobj.StrOf(ref["key"]), Via: name}
 		}
 		if value, ok := entry["value"].(string); entry != nil && ok && !rabbitSubstRE.MatchString(value) {
 			return &rabbitSource{Type: "literal", Via: name}
 		}
 		file := ""
 		if f := findEnv(name + "_FILE"); f != nil {
-			file = strOf(f["value"])
+			file = kobj.StrOf(f["value"])
 		}
 		if file == "" {
 			continue
 		}
-		var mount obj
+		var mount kobj.Obj
 		mountDir := ""
-		for _, m := range listOf(container["volumeMounts"]) {
-			mm := objOf(m)
-			dir := strings.TrimSuffix(strOf(mm["mountPath"]), "/")
-			if mm != nil && strings.HasPrefix(file, dir+"/") && (mount == nil || len(strOf(mm["mountPath"])) > len(strOf(mount["mountPath"]))) {
+		for _, m := range kobj.ListOf(container["volumeMounts"]) {
+			mm := kobj.ObjOf(m)
+			dir := strings.TrimSuffix(kobj.StrOf(mm["mountPath"]), "/")
+			if mm != nil && strings.HasPrefix(file, dir+"/") && (mount == nil || len(kobj.StrOf(mm["mountPath"])) > len(kobj.StrOf(mount["mountPath"]))) {
 				mount, mountDir = mm, dir
 			}
 		}
 		if mount == nil {
 			continue
 		}
-		for _, v := range listOf(objOf(pod["spec"])["volumes"]) {
-			volume := objOf(v)
-			if strOf(volume["name"]) != strOf(mount["name"]) {
+		for _, v := range kobj.ListOf(kobj.ObjOf(pod["spec"])["volumes"]) {
+			volume := kobj.ObjOf(v)
+			if kobj.StrOf(volume["name"]) != kobj.StrOf(mount["name"]) {
 				continue
 			}
-			secret := objOf(volume["secret"])
-			if strOf(secret["secretName"]) == "" {
+			secret := kobj.ObjOf(volume["secret"])
+			if kobj.StrOf(secret["secretName"]) == "" {
 				break
 			}
 			fileName := file[len(mountDir)+1:]
 			key := fileName
-			for _, i := range listOf(secret["items"]) {
-				if item := objOf(i); strOf(item["path"]) == fileName {
-					key = strOf(item["key"])
+			for _, i := range kobj.ListOf(secret["items"]) {
+				if item := kobj.ObjOf(i); kobj.StrOf(item["path"]) == fileName {
+					key = kobj.StrOf(item["key"])
 					break
 				}
 			}
-			return &rabbitSource{Type: "secret", Secret: strOf(secret["secretName"]), Key: key, Via: name + "_FILE"}
+			return &rabbitSource{Type: "secret", Secret: kobj.StrOf(secret["secretName"]), Key: key, Via: name + "_FILE"}
 		}
 	}
-	for _, item := range listOf(container["envFrom"]) {
-		ref := objOf(objOf(item)["secretRef"])
-		if strOf(ref["name"]) == "" {
+	for _, item := range kobj.ListOf(container["envFrom"]) {
+		ref := kobj.ObjOf(kobj.ObjOf(item)["secretRef"])
+		if kobj.StrOf(ref["name"]) == "" {
 			continue
 		}
-		prefix := strOf(objOf(item)["prefix"])
+		prefix := kobj.StrOf(kobj.ObjOf(item)["prefix"])
 		alternatives := make([]string, len(names))
 		for i, n := range names {
 			alternatives[i] = prefix + n
 		}
-		return &rabbitSource{Type: "secret-envfrom", Secret: strOf(ref["name"]), Key: prefix + names[0], Alternatives: alternatives, Via: "envFrom"}
+		return &rabbitSource{Type: "secret-envfrom", Secret: kobj.StrOf(ref["name"]), Key: prefix + names[0], Alternatives: alternatives, Via: "envFrom"}
 	}
 	return nil
 }
@@ -264,10 +265,10 @@ type rabbitPlan struct {
 }
 
 // rabbitCredentialPlan accepts a nil pod (a Service with no pods behind it).
-func rabbitCredentialPlan(pod obj) rabbitPlan {
-	labels := objOf(objOf(pod["metadata"])["labels"])
-	if strOf(labels["app.kubernetes.io/part-of"]) == "rabbitmq" && strOf(labels["app.kubernetes.io/name"]) != "" {
-		secret := strOf(labels["app.kubernetes.io/name"]) + "-default-user"
+func rabbitCredentialPlan(pod kobj.Obj) rabbitPlan {
+	labels := kobj.ObjOf(kobj.ObjOf(pod["metadata"])["labels"])
+	if kobj.StrOf(labels["app.kubernetes.io/part-of"]) == "rabbitmq" && kobj.StrOf(labels["app.kubernetes.io/name"]) != "" {
+		secret := kobj.StrOf(labels["app.kubernetes.io/name"]) + "-default-user"
 		return rabbitPlan{
 			Kind:     "Cluster Operator",
 			Username: &rabbitSource{Type: "secret", Secret: secret, Key: "username"},
@@ -334,7 +335,7 @@ type rabbitInstance struct {
 }
 
 type rabbitCandidate struct {
-	service    obj
+	service    kobj.Obj
 	management *rabbitMgmtPort
 	headless   bool
 }
@@ -347,19 +348,19 @@ func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace str
 	// One instance per selector: prefer the regular Service over a headless twin.
 	groups := map[string]*rabbitCandidate{}
 	var order []string
-	for _, item := range listOf(list["items"]) {
-		service := objOf(item)
+	for _, item := range kobj.ListOf(list["items"]) {
+		service := kobj.ObjOf(item)
 		management := rabbitManagementPort(service)
 		if service == nil || management == nil {
 			continue
 		}
-		meta := objOf(service["metadata"])
-		selector := rabbitSelectorText(objOf(objOf(service["spec"])["selector"]))
+		meta := kobj.ObjOf(service["metadata"])
+		selector := rabbitSelectorText(kobj.ObjOf(kobj.ObjOf(service["spec"])["selector"]))
 		if selector == "" {
-			selector = strOf(meta["name"])
+			selector = kobj.StrOf(meta["name"])
 		}
-		key := strOf(meta["namespace"]) + "|" + selector
-		headless := strOf(objOf(service["spec"])["clusterIP"]) == "None"
+		key := kobj.StrOf(meta["namespace"]) + "|" + selector
+		headless := kobj.StrOf(kobj.ObjOf(service["spec"])["clusterIP"]) == "None"
 		current := groups[key]
 		if current == nil {
 			order = append(order, key)
@@ -371,20 +372,20 @@ func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace str
 	instances := []rabbitInstance{}
 	for _, key := range order {
 		c := groups[key]
-		meta := objOf(c.service["metadata"])
-		ns, name := strOf(meta["namespace"]), strOf(meta["name"])
-		selector := rabbitSelectorText(objOf(objOf(c.service["spec"])["selector"]))
-		var pods []obj
+		meta := kobj.ObjOf(c.service["metadata"])
+		ns, name := kobj.StrOf(meta["namespace"]), kobj.StrOf(meta["name"])
+		selector := rabbitSelectorText(kobj.ObjOf(kobj.ObjOf(c.service["spec"])["selector"]))
+		var pods []kobj.Obj
 		if selector != "" {
 			if podList, err := b.listObjects(ctx, kubeContext, "pods", ns, ListOptions{LabelSelector: selector}); err == nil {
-				for _, p := range listOf(podList["items"]) {
-					if m := objOf(p); m != nil {
+				for _, p := range kobj.ListOf(podList["items"]) {
+					if m := kobj.ObjOf(p); m != nil {
 						pods = append(pods, m)
 					}
 				}
 			}
 		}
-		var pod obj
+		var pod kobj.Obj
 		ready := 0
 		for _, p := range pods {
 			if rabbitIsReady(p) {
@@ -404,14 +405,14 @@ func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace str
 		plan := rabbitCredentialPlan(pod)
 		instance := rabbitInstance{
 			ID: ns + "/" + name, NS: ns, Service: name, Port: c.management.Port, PortName: c.management.Name, Scheme: c.management.Scheme, Headless: c.headless,
-			Kind: "Service", Image: rabbitImageOf(container), Version: rabbitVersionOf(rabbitImageOf(container)), Pod: strOf(objOf(pod["metadata"])["name"]),
+			Kind: "Service", Image: rabbitImageOf(container), Version: rabbitVersionOf(rabbitImageOf(container)), Pod: kobj.StrOf(kobj.ObjOf(pod["metadata"])["name"]),
 		}
 		if pod != nil {
 			instance.Kind = plan.Kind
 		}
 		instance.Pods.Ready, instance.Pods.Total = ready, len(pods)
-		for _, p := range listOf(objOf(c.service["spec"])["ports"]) {
-			if pm := objOf(p); rmqIsInt(pm["port"], 5672) || strOf(pm["name"]) == "amqp" {
+		for _, p := range kobj.ListOf(kobj.ObjOf(c.service["spec"])["ports"]) {
+			if pm := kobj.ObjOf(p); rmqIsInt(pm["port"], 5672) || kobj.StrOf(pm["name"]) == "amqp" {
 				if n, ok := rmqInt(pm["port"]); ok && n != 0 {
 					instance.AMQPPort = &n
 				}
@@ -501,14 +502,14 @@ func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace,
 	if err != nil {
 		return out, err
 	}
-	var pod obj
+	var pod kobj.Obj
 	if instance.Pod != "" {
 		list, err := b.listObjects(ctx, kubeContext, "pods", namespace, ListOptions{FieldSelector: "metadata.name=" + instance.Pod})
 		if err != nil {
 			return out, err
 		}
-		if items := listOf(list["items"]); len(items) > 0 {
-			pod = objOf(items[0])
+		if items := kobj.ListOf(list["items"]); len(items) > 0 {
+			pod = kobj.ObjOf(items[0])
 		}
 	}
 	plan := rabbitCredentialPlan(pod)
@@ -518,9 +519,9 @@ func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace,
 		if source.Type != "literal" {
 			continue
 		}
-		for _, e := range listOf(container["env"]) {
-			if m := objOf(e); strOf(m["name"]) == source.Via {
-				source.Value = strOf(m["value"])
+		for _, e := range kobj.ListOf(container["env"]) {
+			if m := kobj.ObjOf(e); kobj.StrOf(m["name"]) == source.Via {
+				source.Value = kobj.StrOf(m["value"])
 				break
 			}
 		}
@@ -555,7 +556,7 @@ func init() {
 			if err != nil {
 				return nil, 0, true, err
 			}
-			return obj{"items": items}, 200, true, nil
+			return kobj.Obj{"items": items}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/rabbitmq/credentials":
 			kubeContext, namespace, service, err := rabbitTarget(q)
 			if err != nil {

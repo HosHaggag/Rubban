@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/live/livetest"
 )
@@ -44,7 +45,7 @@ func BenchmarkEncodeItemsChunk(b *testing.B) {
 	part := benchPodItems(watchChunk)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		data, err := encodeMessage(obj{"type": "items", "items": part})
+		data, err := encodeMessage(kobj.Obj{"type": "items", "items": part})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -59,7 +60,7 @@ func BenchmarkEncodeChanges(b *testing.B) {
 	part := benchPodItems(10)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if _, err := encodeMessage(obj{"type": "changes", "upserts": part, "deletes": []string{}}); err != nil {
+		if _, err := encodeMessage(kobj.Obj{"type": "changes", "upserts": part, "deletes": []string{}}); err != nil {
 			b.Fatal(err)
 		}
 	}

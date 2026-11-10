@@ -5,23 +5,25 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
-func rabbitTestPod(containers []any, labels obj, volumes []any) obj {
-	return obj{"metadata": obj{"name": "mq-0", "labels": labels}, "spec": obj{"containers": containers, "volumes": volumes}}
+func rabbitTestPod(containers []any, labels kobj.Obj, volumes []any) kobj.Obj {
+	return kobj.Obj{"metadata": kobj.Obj{"name": "mq-0", "labels": labels}, "spec": kobj.Obj{"containers": containers, "volumes": volumes}}
 }
 
 func TestRabbitManagementPortsAreFoundByNumberOrName(t *testing.T) {
-	svc := func(ports ...any) obj { return obj{"spec": obj{"ports": ports}} }
+	svc := func(ports ...any) kobj.Obj { return kobj.Obj{"spec": kobj.Obj{"ports": ports}} }
 	cases := []struct {
-		service obj
+		service kobj.Obj
 		want    *rabbitMgmtPort
 	}{
-		{svc(obj{"name": "amqp", "port": 5672.0}, obj{"name": "management", "port": 15672.0}), &rabbitMgmtPort{15672, "management", "http"}},
-		{svc(obj{"name": "http-stats", "port": 8080.0, "targetPort": "stats"}), &rabbitMgmtPort{8080, "http-stats", "http"}},
-		{svc(obj{"name": "web", "port": 80.0, "targetPort": "management"}), &rabbitMgmtPort{80, "web", "http"}},
-		{svc(obj{"name": "management-tls", "port": 15671.0}), &rabbitMgmtPort{15671, "management-tls", "https"}},
-		{svc(obj{"name": "amqp", "port": 5672.0}), nil},
+		{svc(kobj.Obj{"name": "amqp", "port": 5672.0}, kobj.Obj{"name": "management", "port": 15672.0}), &rabbitMgmtPort{15672, "management", "http"}},
+		{svc(kobj.Obj{"name": "http-stats", "port": 8080.0, "targetPort": "stats"}), &rabbitMgmtPort{8080, "http-stats", "http"}},
+		{svc(kobj.Obj{"name": "web", "port": 80.0, "targetPort": "management"}), &rabbitMgmtPort{80, "web", "http"}},
+		{svc(kobj.Obj{"name": "management-tls", "port": 15671.0}), &rabbitMgmtPort{15671, "management-tls", "https"}},
+		{svc(kobj.Obj{"name": "amqp", "port": 5672.0}), nil},
 	}
 	for i, c := range cases {
 		if got := rabbitManagementPort(c.service); !reflect.DeepEqual(got, c.want) {
@@ -31,15 +33,15 @@ func TestRabbitManagementPortsAreFoundByNumberOrName(t *testing.T) {
 }
 
 func TestRabbitInitialLoginSources(t *testing.T) {
-	operator := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "rabbitmq", "image": "rabbitmq:3.13"}}, obj{"app.kubernetes.io/part-of": "rabbitmq", "app.kubernetes.io/name": "orders"}, nil))
+	operator := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "rabbitmq", "image": "rabbitmq:3.13"}}, kobj.Obj{"app.kubernetes.io/part-of": "rabbitmq", "app.kubernetes.io/name": "orders"}, nil))
 	if operator.Kind != "Cluster Operator" || !reflect.DeepEqual(*operator.Password, rabbitSource{Type: "secret", Secret: "orders-default-user", Key: "password"}) {
 		t.Fatalf("operator %+v", operator)
 	}
 
-	bitnami := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "rabbitmq", "image": "docker.io/bitnami/rabbitmq:3.12", "env": []any{
-		obj{"name": "RABBITMQ_USERNAME", "value": "app"},
-		obj{"name": "RABBITMQ_PASSWORD", "valueFrom": obj{"secretKeyRef": obj{"name": "mq", "key": "rabbitmq-password"}}},
-	}}}, obj{}, nil))
+	bitnami := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "rabbitmq", "image": "docker.io/bitnami/rabbitmq:3.12", "env": []any{
+		kobj.Obj{"name": "RABBITMQ_USERNAME", "value": "app"},
+		kobj.Obj{"name": "RABBITMQ_PASSWORD", "valueFrom": kobj.Obj{"secretKeyRef": kobj.Obj{"name": "mq", "key": "rabbitmq-password"}}},
+	}}}, kobj.Obj{}, nil))
 	if bitnami.Kind != "Bitnami" || !reflect.DeepEqual(*bitnami.Username, rabbitSource{Type: "literal", Via: "RABBITMQ_USERNAME"}) {
 		t.Fatalf("bitnami %+v", bitnami)
 	}
@@ -51,40 +53,40 @@ func TestRabbitInitialLoginSources(t *testing.T) {
 		t.Fatal("literal leaked into the description")
 	}
 
-	bitnamiDefaults := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "rabbitmq", "image": "bitnami/rabbitmq:4.0", "env": []any{
-		obj{"name": "RABBITMQ_PASSWORD", "valueFrom": obj{"secretKeyRef": obj{"name": "mq", "key": "rabbitmq-password"}}},
-	}}}, obj{}, nil))
+	bitnamiDefaults := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "rabbitmq", "image": "bitnami/rabbitmq:4.0", "env": []any{
+		kobj.Obj{"name": "RABBITMQ_PASSWORD", "valueFrom": kobj.Obj{"secretKeyRef": kobj.Obj{"name": "mq", "key": "rabbitmq-password"}}},
+	}}}, kobj.Obj{}, nil))
 	if !reflect.DeepEqual(*bitnamiDefaults.Username, rabbitSource{Type: "default", Value: "user"}) {
 		t.Fatalf("bitnami default user %+v", bitnamiDefaults.Username)
 	}
 
-	fileBased := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "rabbitmq", "image": "bitnami/rabbitmq:4.0",
-		"env":          []any{obj{"name": "RABBITMQ_PASSWORD_FILE", "value": "/opt/bitnami/rabbitmq/secrets/rabbitmq-password"}},
-		"volumeMounts": []any{obj{"name": "creds", "mountPath": "/opt/bitnami/rabbitmq/secrets"}},
-	}}, obj{}, []any{obj{"name": "creds", "secret": obj{"secretName": "mq-files"}}}))
+	fileBased := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "rabbitmq", "image": "bitnami/rabbitmq:4.0",
+		"env":          []any{kobj.Obj{"name": "RABBITMQ_PASSWORD_FILE", "value": "/opt/bitnami/rabbitmq/secrets/rabbitmq-password"}},
+		"volumeMounts": []any{kobj.Obj{"name": "creds", "mountPath": "/opt/bitnami/rabbitmq/secrets"}},
+	}}, kobj.Obj{}, []any{kobj.Obj{"name": "creds", "secret": kobj.Obj{"secretName": "mq-files"}}}))
 	if !reflect.DeepEqual(*fileBased.Password, rabbitSource{Type: "secret", Secret: "mq-files", Key: "rabbitmq-password", Via: "RABBITMQ_PASSWORD_FILE"}) {
 		t.Fatalf("file based %+v", fileBased.Password)
 	}
 	// items remap the file name to the Secret key.
-	remapped := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "rabbitmq", "image": "rabbitmq:4",
-		"env":          []any{obj{"name": "RABBITMQ_DEFAULT_PASS_FILE", "value": "/secrets/pw"}},
-		"volumeMounts": []any{obj{"name": "creds", "mountPath": "/secrets/"}},
-	}}, obj{}, []any{obj{"name": "creds", "secret": obj{"secretName": "mq-files", "items": []any{obj{"key": "password", "path": "pw"}}}}}))
+	remapped := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "rabbitmq", "image": "rabbitmq:4",
+		"env":          []any{kobj.Obj{"name": "RABBITMQ_DEFAULT_PASS_FILE", "value": "/secrets/pw"}},
+		"volumeMounts": []any{kobj.Obj{"name": "creds", "mountPath": "/secrets/"}},
+	}}, kobj.Obj{}, []any{kobj.Obj{"name": "creds", "secret": kobj.Obj{"secretName": "mq-files", "items": []any{kobj.Obj{"key": "password", "path": "pw"}}}}}))
 	if remapped.Password.Key != "password" || remapped.Password.Secret != "mq-files" {
 		t.Fatalf("remapped %+v", remapped.Password)
 	}
 	// A literal with a variable substitution is not a value.
-	substituted := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "rabbitmq", "image": "rabbitmq:4", "env": []any{obj{"name": "RABBITMQ_DEFAULT_USER", "value": "$(USER)"}}}}, obj{}, nil))
+	substituted := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "rabbitmq", "image": "rabbitmq:4", "env": []any{kobj.Obj{"name": "RABBITMQ_DEFAULT_USER", "value": "$(USER)"}}}}, kobj.Obj{}, nil))
 	if substituted.Username.Type != "default" {
 		t.Fatalf("substitution %+v", substituted.Username)
 	}
 
-	envFrom := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "broker", "image": "rabbitmq:4.1-management", "envFrom": []any{obj{"secretRef": obj{"name": "broker-env"}, "prefix": ""}}}}, obj{}, nil))
+	envFrom := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "broker", "image": "rabbitmq:4.1-management", "envFrom": []any{kobj.Obj{"secretRef": kobj.Obj{"name": "broker-env"}, "prefix": ""}}}}, kobj.Obj{}, nil))
 	if envFrom.Password.Type != "secret-envfrom" || !reflect.DeepEqual(envFrom.Password.Alternatives, []string{"RABBITMQ_DEFAULT_PASS", "RABBITMQ_PASSWORD"}) || envFrom.Password.Fallback != "guest" {
 		t.Fatalf("envFrom %+v", envFrom.Password)
 	}
 
-	plain := rabbitCredentialPlan(rabbitTestPod([]any{obj{"name": "broker", "image": "rabbitmq:4.1-management"}}, obj{}, nil))
+	plain := rabbitCredentialPlan(rabbitTestPod([]any{kobj.Obj{"name": "broker", "image": "rabbitmq:4.1-management"}}, kobj.Obj{}, nil))
 	if !reflect.DeepEqual([]rabbitSource{*plain.Username, *plain.Password}, []rabbitSource{{Type: "default", Value: "guest"}, {Type: "default", Value: "guest"}}) {
 		t.Fatalf("plain %+v %+v", plain.Username, plain.Password)
 	}
@@ -100,16 +102,16 @@ func TestRabbitInitialLoginSources(t *testing.T) {
 }
 
 func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
-	services := obj{"items": []any{
-		obj{"metadata": obj{"name": "orders", "namespace": "mq"}, "spec": obj{"selector": obj{"app": "orders"}, "ports": []any{obj{"name": "amqp", "port": 5672}, obj{"name": "management", "port": 15672}}}},
-		obj{"metadata": obj{"name": "orders-headless", "namespace": "mq"}, "spec": obj{"clusterIP": "None", "selector": obj{"app": "orders"}, "ports": []any{obj{"name": "http-stats", "port": 15672}}}},
-		obj{"metadata": obj{"name": "web", "namespace": "mq"}, "spec": obj{"selector": obj{"app": "web"}, "ports": []any{obj{"name": "management", "port": 15672}}}},
+	services := kobj.Obj{"items": []any{
+		kobj.Obj{"metadata": kobj.Obj{"name": "orders", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "orders"}, "ports": []any{kobj.Obj{"name": "amqp", "port": 5672}, kobj.Obj{"name": "management", "port": 15672}}}},
+		kobj.Obj{"metadata": kobj.Obj{"name": "orders-headless", "namespace": "mq"}, "spec": kobj.Obj{"clusterIP": "None", "selector": kobj.Obj{"app": "orders"}, "ports": []any{kobj.Obj{"name": "http-stats", "port": 15672}}}},
+		kobj.Obj{"metadata": kobj.Obj{"name": "web", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "web"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}},
 	}}
-	mqPod := obj{"metadata": obj{"name": "orders-0", "namespace": "mq", "labels": obj{"app": "orders"}}, "spec": obj{"containers": []any{obj{"name": "rabbitmq", "image": "rabbitmq:3.13-management", "env": []any{
-		obj{"name": "RABBITMQ_DEFAULT_USER", "value": "ops"},
-		obj{"name": "RABBITMQ_DEFAULT_PASS", "valueFrom": obj{"secretKeyRef": obj{"name": "orders-login", "key": "pass"}}},
-	}}}}, "status": obj{"phase": "Running", "conditions": []any{obj{"type": "Ready", "status": "True"}}}}
-	webPod := obj{"metadata": obj{"name": "web-0", "namespace": "mq", "labels": obj{"app": "web"}}, "spec": obj{"containers": []any{obj{"name": "nginx", "image": "nginx:1.27"}}}, "status": obj{"phase": "Running"}}
+	mqPod := kobj.Obj{"metadata": kobj.Obj{"name": "orders-0", "namespace": "mq", "labels": kobj.Obj{"app": "orders"}}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "rabbitmq", "image": "rabbitmq:3.13-management", "env": []any{
+		kobj.Obj{"name": "RABBITMQ_DEFAULT_USER", "value": "ops"},
+		kobj.Obj{"name": "RABBITMQ_DEFAULT_PASS", "valueFrom": kobj.Obj{"secretKeyRef": kobj.Obj{"name": "orders-login", "key": "pass"}}},
+	}}}}, "status": kobj.Obj{"phase": "Running", "conditions": []any{kobj.Obj{"type": "Ready", "status": "True"}}}}
+	webPod := kobj.Obj{"metadata": kobj.Obj{"name": "web-0", "namespace": "mq", "labels": kobj.Obj{"app": "web"}}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "nginx", "image": "nginx:1.27"}}}, "status": kobj.Obj{"phase": "Running"}}
 	f := newFixture(t, func(args []string, _ RunOptions) Result {
 		has := func(a string) bool {
 			for _, x := range args {
@@ -124,13 +126,13 @@ func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
 			return out(services, 0)
 		case args[0] == "get" && args[1] == "pods":
 			if has("--selector=app=web") {
-				return out(obj{"items": []any{webPod}}, 0)
+				return out(kobj.Obj{"items": []any{webPod}}, 0)
 			}
-			return out(obj{"items": []any{mqPod}}, 0)
+			return out(kobj.Obj{"items": []any{mqPod}}, 0)
 		case has("secret") && has("orders-login"):
-			return out(obj{"data": obj{"pass": base64.StdEncoding.EncodeToString([]byte("s3cret/+"))}}, 0)
+			return out(kobj.Obj{"data": kobj.Obj{"pass": base64.StdEncoding.EncodeToString([]byte("s3cret/+"))}}, 0)
 		}
-		return out(obj{"items": []any{}}, 0)
+		return out(kobj.Obj{"items": []any{}}, 0)
 	})
 	list := f.get("/api/rabbitmq?context=dev&namespace=*")
 	if list.Status != 200 {
@@ -177,16 +179,16 @@ func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
 }
 
 func TestRabbitEnvFromFallsBackToDefaultWhenKeyIsMissing(t *testing.T) {
-	services := obj{"items": []any{obj{"metadata": obj{"name": "mq", "namespace": "mq"}, "spec": obj{"selector": obj{"app": "mq"}, "ports": []any{obj{"name": "management", "port": 15672}}}}}}
-	pod := obj{"metadata": obj{"name": "mq-0", "namespace": "mq"}, "spec": obj{"containers": []any{obj{"name": "broker", "image": "rabbitmq:4.1", "envFrom": []any{obj{"secretRef": obj{"name": "broker-env"}}}}}}, "status": obj{"phase": "Running"}}
+	services := kobj.Obj{"items": []any{kobj.Obj{"metadata": kobj.Obj{"name": "mq", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "mq"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}}}}
+	pod := kobj.Obj{"metadata": kobj.Obj{"name": "mq-0", "namespace": "mq"}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "broker", "image": "rabbitmq:4.1", "envFrom": []any{kobj.Obj{"secretRef": kobj.Obj{"name": "broker-env"}}}}}}, "status": kobj.Obj{"phase": "Running"}}
 	f := newFixture(t, func(args []string, _ RunOptions) Result {
 		switch {
 		case args[0] == "get" && args[1] == "services":
 			return out(services, 0)
 		case args[0] == "get" && args[1] == "pods":
-			return out(obj{"items": []any{pod}}, 0)
+			return out(kobj.Obj{"items": []any{pod}}, 0)
 		}
-		return out(obj{"data": obj{"RABBITMQ_PASSWORD": base64.StdEncoding.EncodeToString([]byte("from-env"))}}, 0)
+		return out(kobj.Obj{"data": kobj.Obj{"RABBITMQ_PASSWORD": base64.StdEncoding.EncodeToString([]byte("from-env"))}}, 0)
 	})
 	creds := f.post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "mq"})
 	if creds.Status != 200 || creds.Value["username"] != "guest" || creds.Value["password"] != "from-env" {

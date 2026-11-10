@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
@@ -79,7 +80,7 @@ func (b *Backend) routeHelmList(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return obj{"releases": releases, "repositories": repositories, "warnings": warnings}, nil
+	return kobj.Obj{"releases": releases, "repositories": repositories, "warnings": warnings}, nil
 }
 
 // routeHelmCharts lists the latest version of every chart in the configured repositories, plus the
@@ -122,7 +123,7 @@ func (b *Backend) routeHelmCharts(q *request) (any, error) {
 	if parseErr != nil {
 		return nil, parseErr
 	}
-	return obj{"charts": charts, "repositories": repositories, "warnings": warnings}, nil
+	return kobj.Obj{"charts": charts, "repositories": repositories, "warnings": warnings}, nil
 }
 
 func (b *Backend) routeHelmChart(q *request) (any, error) {
@@ -155,14 +156,14 @@ func (b *Backend) routeHelmChart(q *request) (any, error) {
 			return b.helm(q.ctx, []string{"search", "repo", chart, "--versions", "--output=json"}, RunOptions{})
 		},
 	)
-	list := []obj{}
+	list := []kobj.Obj{}
 	if r[2].Err == nil {
 		parsed, err := parseJSON(r[2].Res, "Helm")
 		if err != nil {
 			return nil, err
 		}
-		for _, it := range listOf(parsed) {
-			if item := objOf(it); item["name"] == chart {
+		for _, it := range kobj.ListOf(parsed) {
+			if item := kobj.ObjOf(it); item["name"] == chart {
 				list = append(list, item)
 			}
 		}
@@ -175,7 +176,7 @@ func (b *Backend) routeHelmChart(q *request) (any, error) {
 		if i >= 200 {
 			break
 		}
-		entry := obj{}
+		entry := kobj.Obj{}
 		for key, from := range map[string]string{"version": "version", "appVersion": "app_version", "description": "description"} {
 			if v, ok := item[from]; ok {
 				entry[key] = v
@@ -195,7 +196,7 @@ func (b *Backend) routeHelmChart(q *request) (any, error) {
 		}
 		return s.Res.Stdout
 	}
-	return obj{"chart": chart, "version": version, "readme": text(r[0]), "values": text(r[1]), "versions": versions, "warnings": warnings}, nil
+	return kobj.Obj{"chart": chart, "version": version, "readme": text(r[0]), "values": text(r[1]), "versions": versions, "warnings": warnings}, nil
 }
 
 // manifestResources lists the objects in a rendered Helm manifest, skipping documents that do not parse.
@@ -210,12 +211,12 @@ func manifestResources(manifest string) []any {
 		if err := node.Decode(&decoded); err != nil {
 			continue
 		}
-		meta := objOf(decoded["metadata"])
-		kind, name := strOf(decoded["kind"]), strOf(meta["name"])
+		meta := kobj.ObjOf(decoded["metadata"])
+		kind, name := kobj.StrOf(decoded["kind"]), kobj.StrOf(meta["name"])
 		if kind == "" || name == "" {
 			continue
 		}
-		item := obj{"kind": kind, "name": name, "namespace": strOf(meta["namespace"])}
+		item := kobj.Obj{"kind": kind, "name": name, "namespace": kobj.StrOf(meta["namespace"])}
 		if apiVersion, ok := decoded["apiVersion"]; ok {
 			item["apiVersion"] = apiVersion
 		}
@@ -275,7 +276,7 @@ func (b *Backend) routeHelmRelease(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return obj{"name": name, "namespace": namespace, "values": text(r[0]), "allValues": text(r[1]), "notes": text(r[2]), "resources": resources, "history": history}, nil
+	return kobj.Obj{"name": name, "namespace": namespace, "values": text(r[0]), "allValues": text(r[1]), "notes": text(r[2]), "resources": resources, "history": history}, nil
 }
 
 // validHelmValues checks that every YAML document in the values text parses.
@@ -413,5 +414,5 @@ func (b *Backend) helmMutation(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return obj{"output": res.Stdout + res.Stderr}, nil
+	return kobj.Obj{"output": res.Stdout + res.Stderr}, nil
 }

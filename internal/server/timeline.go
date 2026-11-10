@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -65,23 +66,23 @@ type configEntry struct {
 // configEntries reduces a (metadata-only or full) list to names, owners and write times.
 func configEntries(kind string, list any) []configEntry {
 	out := []configEntry{}
-	for _, it := range listOf(objOf(list)["items"]) {
-		meta := objOf(objOf(it)["metadata"])
-		name := strOf(meta["name"])
+	for _, it := range kobj.ListOf(kobj.ObjOf(list)["items"]) {
+		meta := kobj.ObjOf(kobj.ObjOf(it)["metadata"])
+		name := kobj.StrOf(meta["name"])
 		if name == "" {
 			continue
 		}
-		entry := configEntry{Kind: kind, Namespace: strOf(meta["namespace"]), Name: name, UID: strOf(meta["uid"]), Created: strOf(meta["creationTimestamp"]), Writes: []configWrite{}}
-		for _, ref := range listOf(meta["ownerReferences"]) {
-			r := objOf(ref)
+		entry := configEntry{Kind: kind, Namespace: kobj.StrOf(meta["namespace"]), Name: name, UID: kobj.StrOf(meta["uid"]), Created: kobj.StrOf(meta["creationTimestamp"]), Writes: []configWrite{}}
+		for _, ref := range kobj.ListOf(meta["ownerReferences"]) {
+			r := kobj.ObjOf(ref)
 			if entry.Owner == "" || r["controller"] == true {
-				entry.Owner = strOf(r["kind"]) + "/" + strOf(r["name"])
+				entry.Owner = kobj.StrOf(r["kind"]) + "/" + kobj.StrOf(r["name"])
 			}
 		}
-		for _, field := range listOf(meta["managedFields"]) {
-			f := objOf(field)
-			if t := strOf(f["time"]); t != "" {
-				entry.Writes = append(entry.Writes, configWrite{Time: t, Manager: firstChars(strOf(f["manager"]), 120), Operation: strOf(f["operation"]), Subresource: strOf(f["subresource"])})
+		for _, field := range kobj.ListOf(meta["managedFields"]) {
+			f := kobj.ObjOf(field)
+			if t := kobj.StrOf(f["time"]); t != "" {
+				entry.Writes = append(entry.Writes, configWrite{Time: t, Manager: firstChars(kobj.StrOf(f["manager"]), 120), Operation: kobj.StrOf(f["operation"]), Subresource: kobj.StrOf(f["subresource"])})
 			}
 		}
 		sort.Slice(entry.Writes, func(i, j int) bool { return entry.Writes[i].Time < entry.Writes[j].Time })
@@ -128,7 +129,7 @@ func (b *Backend) routeTimelineConfig(q *request) (any, error) {
 	if len(warnings) == len(kinds) {
 		return nil, errs[0]
 	}
-	return obj{"items": items, "warnings": warnings}, nil
+	return kobj.Obj{"items": items, "warnings": warnings}, nil
 }
 
 // metadataList lists an API collection as PartialObjectMetadata, so object bodies (Secret data
@@ -167,8 +168,8 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	empty := func(warning string) obj {
-		return obj{"releases": []helmTimelineRelease{}, "warnings": []string{warning}, "truncated": false}
+	empty := func(warning string) kobj.Obj {
+		return kobj.Obj{"releases": []helmTimelineRelease{}, "warnings": []string{warning}, "truncated": false}
 	}
 	if _, err := b.requireTool("helm"); err != nil {
 		return empty("Helm is not installed, so Helm releases are not on the timeline."), nil
@@ -182,16 +183,16 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 		return nil, err
 	}
 	releases := []helmTimelineRelease{}
-	for _, it := range listOf(parsed) {
-		r := objOf(it)
-		name, namespace := strOf(r["name"]), strOf(r["namespace"])
+	for _, it := range kobj.ListOf(parsed) {
+		r := kobj.ObjOf(it)
+		name, namespace := kobj.StrOf(r["name"]), kobj.StrOf(r["namespace"])
 		if _, err := validate.Name(name, "release name"); err != nil {
 			continue
 		}
 		if ns, err := validate.Namespace(namespace, false); err != nil || ns == "" {
 			continue
 		}
-		releases = append(releases, helmTimelineRelease{Name: name, Namespace: namespace, Chart: strOf(r["chart"]), Status: strOf(r["status"]), Updated: strOf(r["updated"]), History: []helmRevision{}})
+		releases = append(releases, helmTimelineRelease{Name: name, Namespace: namespace, Chart: kobj.StrOf(r["chart"]), Status: kobj.StrOf(r["status"]), Updated: kobj.StrOf(r["updated"]), History: []helmRevision{}})
 	}
 	// Newest first; Helm's "updated" text sorts by time within one zone, which is what one cluster's
 	// list carries.
@@ -219,9 +220,9 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 				rel.Error = apierr.ShortError(err)
 				return
 			}
-			for _, h := range listOf(history) {
-				m := objOf(h)
-				rel.History = append(rel.History, helmRevision{Revision: int64OfAny(m["revision"]), Updated: strOf(m["updated"]), Status: strOf(m["status"]), Chart: strOf(m["chart"]), AppVersion: strOf(m["app_version"]), Description: firstChars(strOf(m["description"]), 300)})
+			for _, h := range kobj.ListOf(history) {
+				m := kobj.ObjOf(h)
+				rel.History = append(rel.History, helmRevision{Revision: int64OfAny(m["revision"]), Updated: kobj.StrOf(m["updated"]), Status: kobj.StrOf(m["status"]), Chart: kobj.StrOf(m["chart"]), AppVersion: kobj.StrOf(m["app_version"]), Description: firstChars(kobj.StrOf(m["description"]), 300)})
 			}
 		}()
 	}
@@ -235,7 +236,7 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 	if truncated {
 		warnings = append(warnings, "Only the "+itoa(timelineHelmReleases)+" most recently updated Helm releases are on the timeline.")
 	}
-	return obj{"releases": releases, "warnings": warnings, "truncated": truncated}, nil
+	return kobj.Obj{"releases": releases, "warnings": warnings, "truncated": truncated}, nil
 }
 
 func int64OfAny(v any) int64 {

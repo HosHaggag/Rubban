@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -51,42 +52,24 @@ var droppedAnnotations = []string{"kubectl.kubernetes.io/last-applied-configurat
 
 const droppedAnnotationPrefix = "autoscaling.alpha.kubernetes.io/"
 
-func deepCopy(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(t))
-		for k, val := range t {
-			out[k] = deepCopy(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(t))
-		for i, val := range t {
-			out[i] = deepCopy(val)
-		}
-		return out
-	}
-	return v
-}
-
 // normalizeForCompare returns a copy of the object without the fields that always differ. An annotations
 // map that becomes empty is removed, so an object that never had one does not differ from it.
-func normalizeForCompare(o obj, includeStatus bool) obj {
-	out, _ := deepCopy(o).(map[string]any)
+func normalizeForCompare(o kobj.Obj, includeStatus bool) kobj.Obj {
+	out, _ := kobj.DeepCopy(o).(map[string]any)
 	if out == nil {
-		return obj{}
+		return kobj.Obj{}
 	}
 	if !includeStatus {
 		delete(out, "status")
 	}
-	meta := objOf(out["metadata"])
+	meta := kobj.ObjOf(out["metadata"])
 	if meta == nil {
 		return out
 	}
 	for _, key := range droppedMetadata {
 		delete(meta, key)
 	}
-	if ann := objOf(meta["annotations"]); ann != nil {
+	if ann := kobj.ObjOf(meta["annotations"]); ann != nil {
 		for key := range ann {
 			if strings.HasPrefix(key, droppedAnnotationPrefix) {
 				delete(ann, key)
@@ -103,7 +86,7 @@ func normalizeForCompare(o obj, includeStatus bool) obj {
 }
 
 // compareYAML is the YAML of the cleaned object; json.Marshal sorts every map's keys.
-func compareYAML(o obj, includeStatus bool) (string, error) {
+func compareYAML(o kobj.Obj, includeStatus bool) (string, error) {
 	raw, err := json.Marshal(normalizeForCompare(o, includeStatus))
 	if err != nil {
 		return "", err
@@ -121,15 +104,15 @@ func (b *Backend) compareSideYAML(ctx context.Context, s compareSide, includeSta
 	if err != nil {
 		return compareResult{err: err}
 	}
-	if strOf(o["kind"]) == "Secret" {
+	if kobj.StrOf(o["kind"]) == "Secret" {
 		return compareResult{err: apierr.Bad("Secrets cannot be compared")}
 	}
 	text, err := compareYAML(o, includeStatus)
 	return compareResult{yaml: text, err: err}
 }
 
-func sideMeta(s compareSide) obj {
-	return obj{"context": s.context, "namespace": s.namespace, "resource": s.resource, "name": s.name}
+func sideMeta(s compareSide) kobj.Obj {
+	return kobj.Obj{"context": s.context, "namespace": s.namespace, "resource": s.resource, "name": s.name}
 }
 
 func (b *Backend) routeCompare(q *request) (any, int, error) {
@@ -162,7 +145,7 @@ func (b *Backend) routeCompare(q *request) (any, int, error) {
 		b.tagCredentials(results[1].err, right.context)
 		return nil, 0, b.tagCredentials(results[0].err, left.context)
 	}
-	answer := obj{"left": results[0].yaml, "right": results[1].yaml, "leftMeta": sideMeta(left), "rightMeta": sideMeta(right), "includeStatus": includeStatus}
+	answer := kobj.Obj{"left": results[0].yaml, "right": results[1].yaml, "leftMeta": sideMeta(left), "rightMeta": sideMeta(right), "includeStatus": includeStatus}
 	if results[0].err != nil {
 		answer["leftError"] = apierr.ShortError(b.tagCredentials(results[0].err, left.context))
 	}

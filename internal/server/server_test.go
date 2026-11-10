@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -267,7 +268,7 @@ func TestResourceLists(t *testing.T) {
 
 func TestSecretsAreRedacted(t *testing.T) {
 	secret := map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-		"metadata":   map[string]any{"name": "private", "annotations": map[string]any{"purpose": "test", lastApplied: `{"data":{"password":"hidden"}}`}},
+		"metadata":   map[string]any{"name": "private", "annotations": map[string]any{"purpose": "test", kobj.LastApplied: `{"data":{"password":"hidden"}}`}},
 		"data":       map[string]any{"password": "c2VjcmV0"},
 		"stringData": map[string]any{"password": "secret"}}
 	f := newFixture(t, func(args []string, _ RunOptions) Result {

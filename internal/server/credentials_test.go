@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/coder/websocket"
 )
 
@@ -48,16 +49,16 @@ func TestClassifyAuthFailure(t *testing.T) {
 }
 
 func TestRemedyFromExecConfig(t *testing.T) {
-	user := func(command string, args []any, env map[string]string) obj {
+	user := func(command string, args []any, env map[string]string) kobj.Obj {
 		var e []any
 		for k, v := range env {
-			e = append(e, obj{"name": k, "value": v})
+			e = append(e, kobj.Obj{"name": k, "value": v})
 		}
-		return obj{"exec": obj{"command": command, "args": args, "env": e}}
+		return kobj.Obj{"exec": kobj.Obj{"command": command, "args": args, "env": e}}
 	}
 	cases := []struct {
 		name string
-		user obj
+		user kobj.Obj
 		want remedy
 	}{
 		{"gke", user("gke-gcloud-auth-plugin", nil, nil), remedy{Preset: "gcloud-login", Label: "gcloud auth login"}},
@@ -68,7 +69,7 @@ func TestRemedyFromExecConfig(t *testing.T) {
 		{"aws no profile", user("aws", []any{"eks"}, nil), remedy{Preset: "aws-sso-login", Label: "aws sso login"}},
 		{"aws bad profile", user("aws", nil, map[string]string{"AWS_PROFILE": "x; rm -rf /"}), remedy{Preset: "aws-sso-login", Label: "aws sso login"}},
 		{"other plugin", user("kubectl", []any{"oidc-login"}, nil), genericRemedy},
-		{"no exec", obj{"token": "REDACTED"}, genericRemedy},
+		{"no exec", kobj.Obj{"token": "REDACTED"}, genericRemedy},
 		{"no user", nil, genericRemedy},
 	}
 	for _, c := range cases {
@@ -78,7 +79,7 @@ func TestRemedyFromExecConfig(t *testing.T) {
 	}
 }
 
-func configWithUser(user obj) Result {
+func configWithUser(user kobj.Obj) Result {
 	return out(map[string]any{
 		"current-context": "prod",
 		"contexts":        []any{map[string]any{"name": "prod", "context": map[string]any{"cluster": "c", "user": "u"}}},

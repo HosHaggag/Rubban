@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 )
 
@@ -37,13 +38,13 @@ func decodeAny(t *testing.T, data []byte) any {
 func TestEncodeMessageMatchesEncodingJSONForWatchMessages(t *testing.T) {
 	items := benchPodItems(60)
 	messages := []any{
-		obj{"type": "status", "state": "live", "message": "Receiving live updates", "attempt": 3},
-		obj{"type": "reset"},
-		obj{"type": "items", "items": items[:watchChunk/10]},
-		obj{"type": "synced", "resourceVersion": "12345", "count": len(items)},
-		obj{"type": "changes", "upserts": items[:7], "deletes": []string{"a", "b/c"}},
-		obj{"type": "changes", "upserts": []live.Object{}, "deletes": []string{}},
-		obj{"type": "error", "error": "boom <script>&", "status": 502, "code": "credentials", "plugin": "gke-gcloud-auth-plugin"},
+		kobj.Obj{"type": "status", "state": "live", "message": "Receiving live updates", "attempt": 3},
+		kobj.Obj{"type": "reset"},
+		kobj.Obj{"type": "items", "items": items[:watchChunk/10]},
+		kobj.Obj{"type": "synced", "resourceVersion": "12345", "count": len(items)},
+		kobj.Obj{"type": "changes", "upserts": items[:7], "deletes": []string{"a", "b/c"}},
+		kobj.Obj{"type": "changes", "upserts": []live.Object{}, "deletes": []string{}},
+		kobj.Obj{"type": "error", "error": "boom <script>&", "status": 502, "code": "credentials", "plugin": "gke-gcloud-auth-plugin"},
 	}
 	for _, m := range messages {
 		got, err := encodeMessage(m)
@@ -93,7 +94,7 @@ func TestEncodeMessageFallsBackForOtherTypes(t *testing.T) {
 		Name string `json:"name"`
 		N    int    `json:"n"`
 	}
-	v := obj{"type": "custom", "value": custom{"x", 2}, "list": []custom{{"y", 3}}, "num": json.Number("not-a-number"), "f32": float32(1.5)}
+	v := kobj.Obj{"type": "custom", "value": custom{"x", 2}, "list": []custom{{"y", 3}}, "num": json.Number("not-a-number"), "f32": float32(1.5)}
 	got, err := encodeMessage(v)
 	if err == nil {
 		// json.Number("not-a-number") is rejected by encoding/json too; drop it and compare the rest.
@@ -107,7 +108,7 @@ func TestEncodeMessageFallsBackForOtherTypes(t *testing.T) {
 	if !reflect.DeepEqual(decodeAny(t, got), decodeAny(t, stdEncode(t, v))) {
 		t.Fatalf("fallback encoding differs: %s", got)
 	}
-	for _, bad := range []any{math.NaN(), math.Inf(1), obj{"x": math.Inf(-1)}} {
+	for _, bad := range []any{math.NaN(), math.Inf(1), kobj.Obj{"x": math.Inf(-1)}} {
 		if _, err := encodeMessage(bad); err == nil {
 			t.Errorf("%v: expected an error", bad)
 		}

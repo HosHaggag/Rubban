@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -75,12 +76,12 @@ func createdFiles(diff string) map[string]bool {
 
 // previewObjects lists the objects of a dry-run answer (one object, or a List of them) and marks the
 // ones the diff shows as new.
-func previewObjects(doc obj, diff string) []previewObject {
-	items := []obj{doc}
-	if strOf(doc["kind"]) == "List" {
+func previewObjects(doc kobj.Obj, diff string) []previewObject {
+	items := []kobj.Obj{doc}
+	if kobj.StrOf(doc["kind"]) == "List" {
 		items = nil
-		for _, it := range listOf(doc["items"]) {
-			if m := objOf(it); m != nil {
+		for _, it := range kobj.ListOf(doc["items"]) {
+			if m := kobj.ObjOf(it); m != nil {
 				items = append(items, m)
 			}
 		}
@@ -88,8 +89,8 @@ func previewObjects(doc obj, diff string) []previewObject {
 	files := createdFiles(diff)
 	objects := []previewObject{}
 	for _, item := range items {
-		meta := objOf(item["metadata"])
-		o := previewObject{Kind: strOf(item["kind"]), Namespace: strOf(meta["namespace"]), Name: strOf(meta["name"])}
+		meta := kobj.ObjOf(item["metadata"])
+		o := previewObject{Kind: kobj.StrOf(item["kind"]), Namespace: kobj.StrOf(meta["namespace"]), Name: kobj.StrOf(meta["name"])}
 		suffix := "." + o.Kind + "." + o.Name
 		if o.Namespace != "" {
 			suffix = "." + o.Kind + "." + o.Namespace + "." + o.Name
@@ -141,7 +142,7 @@ func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
 		return nil, 0, err
 	}
 	base := append(append([]string{}, ctxArgs...), nsArgs...)
-	answer := obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
+	answer := kobj.Obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
 
 	diffRes, err := b.kube(q.ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
 	if err != nil {

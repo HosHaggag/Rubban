@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
@@ -135,15 +136,15 @@ func (c accessCheck) canIArgs(kubeContext string, allNamespaces bool) []string {
 	return args
 }
 
-func (c accessCheck) review() obj {
-	attrs := obj{"verb": c.Verb, "resource": c.Resource, "group": c.Group}
+func (c accessCheck) review() kobj.Obj {
+	attrs := kobj.Obj{"verb": c.Verb, "resource": c.Resource, "group": c.Group}
 	if c.Subresource != "" {
 		attrs["subresource"] = c.Subresource
 	}
 	if c.Namespace != "" {
 		attrs["namespace"] = c.Namespace
 	}
-	return obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": obj{"resourceAttributes": attrs}}
+	return kobj.Obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": kobj.Obj{"resourceAttributes": attrs}}
 }
 
 // ask answers one check through the API server, or kubectl when the live layer is off.
@@ -188,7 +189,7 @@ func (b *Backend) whoAmI(ctx context.Context, kubeContext string) (string, []str
 		} `json:"status"`
 	}
 	if liveReady(b) {
-		raw, _, err := liveSend(b, ctx, kubeContext, "POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews", obj{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}, RawOptions{TimeoutMs: int(accessTimeout / time.Millisecond)})
+		raw, _, err := liveSend(b, ctx, kubeContext, "POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews", kobj.Obj{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}, RawOptions{TimeoutMs: int(accessTimeout / time.Millisecond)})
 		if err != nil || json.Unmarshal(raw, &doc) != nil {
 			return "", nil
 		}
@@ -220,7 +221,7 @@ func (b *Backend) hasArgoCD(ctx context.Context, kubeContext string) bool {
 		if err != nil {
 			return false, err
 		}
-		for _, r := range objOf(v)["resources"].([]discoveredResource) {
+		for _, r := range kobj.ObjOf(v)["resources"].([]discoveredResource) {
 			if found(r.Group, r.Name) {
 				return true, nil
 			}
@@ -237,7 +238,7 @@ func (b *Backend) prometheusNamespace(kubeContext string) string {
 	if err != nil {
 		return "monitoring"
 	}
-	configured := objOf(objOf(prefs["prometheusByContext"])[kubeContext])
+	configured := kobj.ObjOf(kobj.ObjOf(prefs["prometheusByContext"])[kubeContext])
 	if configured != nil && configured["mode"] == "service" {
 		if ns, err := validate.Namespace(configured["namespace"], false); err == nil && ns != "" {
 			return ns

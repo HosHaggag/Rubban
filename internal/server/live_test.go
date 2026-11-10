@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/live/livetest"
 )
@@ -237,7 +238,7 @@ func TestLiveReadsUseTheSharedConnection(t *testing.T) {
 		h.api.Put("ADDED", lvConfigMap(name))
 	}
 	h.api.Put("ADDED", livetest.Object{"kind": "Secret", "metadata": livetest.Object{"name": "token", "namespace": "default",
-		"annotations": livetest.Object{lastApplied: `{"data":{"password":"c2VjcmV0"}}`}}, "data": livetest.Object{"password": "c2VjcmV0"}})
+		"annotations": livetest.Object{kobj.LastApplied: `{"data":{"password":"c2VjcmV0"}}`}}, "data": livetest.Object{"password": "c2VjcmV0"}})
 
 	if health := h.get("/api/health"); health.Value["live"] != true {
 		t.Fatalf("health %v", health.Value)
@@ -601,7 +602,7 @@ func TestLiveSessionTerminatesWhenTheQueueOverflows(t *testing.T) {
 	defer conn.CloseNow()
 	<-ready
 	for i := 0; i < watchQueueMax+3; i++ {
-		sess.send(obj{"type": "items", "items": []any{}})
+		sess.send(kobj.Obj{"type": "items", "items": []any{}})
 	}
 	sess.mu.Lock()
 	closed, queued := sess.closed, len(sess.queue)

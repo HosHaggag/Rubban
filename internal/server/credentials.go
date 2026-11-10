@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -184,8 +185,8 @@ type remedy struct {
 	Profile string
 }
 
-func (r remedy) view() obj {
-	out := obj{"preset": r.Preset, "label": r.Label}
+func (r remedy) view() kobj.Obj {
+	out := kobj.Obj{"preset": r.Preset, "label": r.Label}
 	if r.Profile != "" {
 		out["profile"] = r.Profile
 	}
@@ -196,12 +197,12 @@ var genericRemedy = remedy{Label: "Sign in with your identity provider, then ret
 
 // remedyForUser reads the exec plugin of a kubeconfig user (users[].user). Only the command, its
 // arguments and its environment names/values are looked at; tokens are never part of an exec config.
-func remedyForUser(user obj) remedy {
-	exe := objOf(user["exec"])
+func remedyForUser(user kobj.Obj) remedy {
+	exe := kobj.ObjOf(user["exec"])
 	if exe == nil {
 		return genericRemedy
 	}
-	command := commandBase(strOf(exe["command"]))
+	command := commandBase(kobj.StrOf(exe["command"]))
 	switch command {
 	case "gke-gcloud-auth-plugin", "gcloud":
 		return remedy{Preset: "gcloud-login", Label: "gcloud auth login"}
@@ -209,17 +210,17 @@ func remedyForUser(user obj) remedy {
 		return remedy{Preset: "az-login", Label: "az login"}
 	case "aws", "aws-iam-authenticator":
 		profile := ""
-		for _, item := range listOf(exe["env"]) {
-			e := objOf(item)
-			if strOf(e["name"]) == "AWS_PROFILE" {
-				profile = strOf(e["value"])
+		for _, item := range kobj.ListOf(exe["env"]) {
+			e := kobj.ObjOf(item)
+			if kobj.StrOf(e["name"]) == "AWS_PROFILE" {
+				profile = kobj.StrOf(e["value"])
 			}
 		}
 		if profile == "" {
-			args := listOf(exe["args"])
+			args := kobj.ListOf(exe["args"])
 			for i, a := range args {
-				if strOf(a) == "--profile" && i+1 < len(args) {
-					profile = strOf(args[i+1])
+				if kobj.StrOf(a) == "--profile" && i+1 < len(args) {
+					profile = kobj.StrOf(args[i+1])
 				}
 			}
 		}
@@ -236,16 +237,16 @@ func remedyForUser(user obj) remedy {
 }
 
 // remediesOf maps every context of a `kubectl config view` document to its remedy.
-func remediesOf(doc obj) map[string]remedy {
-	users := map[string]obj{}
-	for _, it := range listOf(doc["users"]) {
-		item := objOf(it)
-		users[strOf(item["name"])] = objOf(item["user"])
+func remediesOf(doc kobj.Obj) map[string]remedy {
+	users := map[string]kobj.Obj{}
+	for _, it := range kobj.ListOf(doc["users"]) {
+		item := kobj.ObjOf(it)
+		users[kobj.StrOf(item["name"])] = kobj.ObjOf(item["user"])
 	}
 	out := map[string]remedy{}
-	for _, it := range listOf(doc["contexts"]) {
-		item := objOf(it)
-		out[strOf(item["name"])] = remedyForUser(users[strOf(objOf(item["context"])["user"])])
+	for _, it := range kobj.ListOf(doc["contexts"]) {
+		item := kobj.ObjOf(it)
+		out[kobj.StrOf(item["name"])] = remedyForUser(users[kobj.StrOf(kobj.ObjOf(item["context"])["user"])])
 	}
 	return out
 }
@@ -268,13 +269,13 @@ func (b *Backend) remedyOfContext(ctx context.Context, kubeContext string) (reme
 }
 
 // authView is the auth block of /api/contexts.
-func (b *Backend) authView(kubeContext string, r remedy) obj {
+func (b *Backend) authView(kubeContext string, r remedy) kobj.Obj {
 	st := b.authOf(kubeContext)
 	status := st.Status
 	if status == "" {
 		status = "unknown"
 	}
-	return obj{"status": status, "message": st.Message, "plugin": st.Plugin, "remedy": r.view()}
+	return kobj.Obj{"status": status, "message": st.Message, "plugin": st.Plugin, "remedy": r.view()}
 }
 
 // --- terminal presets -----------------------------------------------------------------------
@@ -330,6 +331,6 @@ func init() {
 		if b.live != nil {
 			b.live.Invalidate(kubeContext)
 		}
-		return obj{"ok": true}, 200, true, nil
+		return kobj.Obj{"ok": true}, 200, true, nil
 	})
 }

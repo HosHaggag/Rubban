@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -82,7 +83,7 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 	}
 	now := time.Now().Unix()
 	results := map[string][]any{}
-	errs := obj{}
+	errs := kobj.Obj{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for key, query := range rightsizingQueries(namespace, days) {
@@ -110,9 +111,9 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 				truncated = true
 				break
 			}
-			sample := objOf(r)
-			metric := objOf(sample["metric"])
-			ns, pod, container := strOf(metric["namespace"]), strOf(metric["pod"]), strOf(metric["container"])
+			sample := kobj.ObjOf(r)
+			metric := kobj.ObjOf(sample["metric"])
+			ns, pod, container := kobj.StrOf(metric["namespace"]), kobj.StrOf(metric["pod"]), kobj.StrOf(metric["container"])
 			if ns == "" || pod == "" || container == "" {
 				continue
 			}
@@ -137,14 +138,14 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 	}
 	var coverage any
 	if list := results["coverage"]; len(list) > 0 {
-		coverage = jsonUnit(sampleValue(objOf(list[0])))
+		coverage = jsonUnit(sampleValue(kobj.ObjOf(list[0])))
 	}
-	return obj{"provider": provider, "days": days, "time": now, "coverageSeconds": coverage, "containers": containers, "errors": errs, "truncated": truncated}, nil
+	return kobj.Obj{"provider": provider, "days": days, "time": now, "coverageSeconds": coverage, "containers": containers, "errors": errs, "truncated": truncated}, nil
 }
 
 // sampleValue is the number of an instant-vector sample ({"value": [time, "number"]}).
-func sampleValue(sample obj) float64 {
-	pair := listOf(sample["value"])
+func sampleValue(sample kobj.Obj) float64 {
+	pair := kobj.ListOf(sample["value"])
 	if len(pair) < 2 {
 		return math.NaN()
 	}
@@ -158,19 +159,19 @@ func (b *Backend) prometheusInstant(q *request, kubeContext string, provider *pr
 	if err != nil {
 		return nil, err
 	}
-	response := objOf(raw)
+	response := kobj.ObjOf(raw)
 	if response["status"] != "success" {
-		if msg := strOf(response["error"]); msg != "" {
+		if msg := kobj.StrOf(response["error"]); msg != "" {
 			return nil, fmt.Errorf("%s", msg)
 		}
 		return nil, fmt.Errorf("Prometheus query failed")
 	}
-	data := objOf(response["data"])
-	switch strings.ToLower(strOf(data["resultType"])) {
+	data := kobj.ObjOf(response["data"])
+	switch strings.ToLower(kobj.StrOf(data["resultType"])) {
 	case "scalar":
-		return []any{obj{"metric": obj{}, "value": data["result"]}}, nil
+		return []any{kobj.Obj{"metric": kobj.Obj{}, "value": data["result"]}}, nil
 	case "vector", "":
-		return listOf(data["result"]), nil
+		return kobj.ListOf(data["result"]), nil
 	}
-	return nil, fmt.Errorf("Unexpected Prometheus result type %s", strOf(data["resultType"]))
+	return nil, fmt.Errorf("Unexpected Prometheus result type %s", kobj.StrOf(data["resultType"]))
 }

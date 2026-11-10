@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
@@ -52,7 +53,7 @@ func (b *Backend) kubeOutput(ctx context.Context, args []string, opts RunOptions
 	if err != nil {
 		return nil, err
 	}
-	return obj{"output": trimOutput(res)}, nil
+	return kobj.Obj{"output": trimOutput(res)}, nil
 }
 
 func (b *Backend) routeNode(q *request) (any, error) {
@@ -113,13 +114,13 @@ func (b *Backend) routeEvict(q *request) (any, error) {
 	if !liveReady(b) {
 		return nil, apierr.New("Eviction needs the live cluster connection", 503)
 	}
-	eviction := obj{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": obj{"name": name, "namespace": namespace}}
+	eviction := kobj.Obj{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": kobj.Obj{"name": name, "namespace": namespace}}
 	apiPath := "/api/v1/namespaces/" + pathEscape(namespace) + "/pods/" + pathEscape(name) + "/eviction"
 	raw, status, err := liveSend(b, q.ctx, kubeContext, "POST", apiPath, eviction, RawOptions{})
 	if err := liveFailure(raw, status, err); err != nil {
 		return nil, err
 	}
-	return obj{"output": "pod/" + name + " evicted"}, nil
+	return kobj.Obj{"output": "pod/" + name + " evicted"}, nil
 }
 
 func (b *Backend) routeCronJob(q *request) (any, error) {
@@ -146,7 +147,7 @@ func (b *Backend) routeCronJob(q *request) (any, error) {
 		job := multiDotRE.ReplaceAllString(name[:min(len(name), 44)]+"-manual-"+hex.EncodeToString(suffix), "-")
 		args = append(args, "create", "job", job, "--from=cronjob/"+name)
 	case "suspend", "resume":
-		patch := compactJSON(obj{"spec": obj{"suspend": body["action"] == "suspend"}})
+		patch := compactJSON(kobj.Obj{"spec": kobj.Obj{"suspend": body["action"] == "suspend"}})
 		args = append(args, "patch", "cronjob", name, "--type=merge", "--patch="+patch)
 	default:
 		return nil, apierr.Bad("CronJob actions are trigger, suspend and resume")
@@ -251,14 +252,14 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var items []obj
+	var items []kobj.Obj
 	selected := -1
-	for _, it := range listOf(classes["items"]) {
-		item := objOf(it)
+	for _, it := range kobj.ListOf(classes["items"]) {
+		item := kobj.ObjOf(it)
 		if item == nil {
 			continue
 		}
-		if selected < 0 && strOf(objOf(item["metadata"])["name"]) == name {
+		if selected < 0 && kobj.StrOf(kobj.ObjOf(item["metadata"])["name"]) == name {
 			selected = len(items)
 		}
 		items = append(items, item)
@@ -274,15 +275,15 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 	var outputs []string
 	// Set the new default first. If that write is forbidden or fails, keep the existing default.
 	// Kubernetes allows multiple defaults while the remaining annotations are cleared.
-	ordered := []obj{items[selected]}
+	ordered := []kobj.Obj{items[selected]}
 	for i, item := range items {
 		if i != selected {
 			ordered = append(ordered, item)
 		}
 	}
 	for _, item := range ordered {
-		itemName := strOf(objOf(item["metadata"])["name"])
-		annotations := objOf(objOf(item["metadata"])["annotations"])
+		itemName := kobj.StrOf(kobj.ObjOf(item["metadata"])["name"])
+		annotations := kobj.ObjOf(kobj.ObjOf(item["metadata"])["annotations"])
 		current := annotations[key] == "true" || (kind == "storageclasses" && annotations[betaDefaultClass] == "true")
 		wanted := itemName == name
 		if current == wanted {
@@ -299,9 +300,9 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 		outputs = append(outputs, strings.TrimSpace(res.Stdout))
 	}
 	if len(outputs) == 0 {
-		return obj{"output": name + " is already the default"}, nil
+		return kobj.Obj{"output": name + " is already the default"}, nil
 	}
-	return obj{"output": strings.Join(outputs, "\n")}, nil
+	return kobj.Obj{"output": strings.Join(outputs, "\n")}, nil
 }
 
 // routeSecretData is the explicit, per-request reveal of one Secret's data (lists and watches never
@@ -323,16 +324,16 @@ func (b *Backend) routeSecretData(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	secret := objOf(raw)
-	secretType := strOf(secret["type"])
+	secret := kobj.ObjOf(raw)
+	secretType := kobj.StrOf(secret["type"])
 	if secretType == "" {
 		secretType = "Opaque"
 	}
-	data := objOf(secret["data"])
+	data := kobj.ObjOf(secret["data"])
 	if data == nil {
-		data = obj{}
+		data = kobj.Obj{}
 	}
-	return obj{"type": secretType, "data": data, "resourceVersion": strOf(objOf(secret["metadata"])["resourceVersion"])}, nil
+	return kobj.Obj{"type": secretType, "data": data, "resourceVersion": kobj.StrOf(kobj.ObjOf(secret["metadata"])["resourceVersion"])}, nil
 }
 
 type kubeconfigCluster struct {
@@ -411,18 +412,18 @@ func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	clusters := listOf(config["clusters"])
-	var entry, spec obj
+	clusters := kobj.ListOf(config["clusters"])
+	var entry, spec kobj.Obj
 	if len(clusters) > 0 {
-		entry = objOf(clusters[0])
-		spec = objOf(entry["cluster"])
+		entry = kobj.ObjOf(clusters[0])
+		spec = kobj.ObjOf(entry["cluster"])
 	}
-	server := strOf(spec["server"])
+	server := kobj.StrOf(spec["server"])
 	if server == "" {
 		return nil, apierr.New("Could not read the cluster endpoint for this context", 502)
 	}
-	clusterName := strOf(entry["name"])
-	cluster := kubeconfigCluster{Server: server, CertificateAuthority: strOf(spec["certificate-authority-data"]), TLSServerName: strOf(spec["tls-server-name"])}
+	clusterName := kobj.StrOf(entry["name"])
+	cluster := kubeconfigCluster{Server: server, CertificateAuthority: kobj.StrOf(spec["certificate-authority-data"]), TLSServerName: kobj.StrOf(spec["tls-server-name"])}
 	cluster.InsecureSkipTLSVerify = truthy(spec["insecure-skip-tls-verify"])
 	user := name + "@" + namespace
 	contextName := user + "-" + clusterName
@@ -441,5 +442,5 @@ func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
 		return nil, err
 	}
 	_ = enc.Close()
-	return obj{"kubeconfig": out.String(), "expiresInHours": hours}, nil
+	return kobj.Obj{"kubeconfig": out.String(), "expiresInHours": hours}, nil
 }

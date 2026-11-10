@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -76,7 +77,7 @@ func argoRevision(v any) (string, error) {
 	return revision, nil
 }
 
-func argoResourceRef(entry any) (obj, error) {
+func argoResourceRef(entry any) (kobj.Obj, error) {
 	m, ok := entry.(map[string]any)
 	if !ok || m == nil {
 		return nil, apierr.Bad("Invalid resource selection")
@@ -107,12 +108,12 @@ func argoResourceRef(entry any) (obj, error) {
 			return nil, err
 		}
 	}
-	return obj{"group": group, "kind": kind, "name": name, "namespace": namespace}, nil
+	return kobj.Obj{"group": group, "kind": kind, "name": name, "namespace": namespace}, nil
 }
 
-var argoInitiatedBy = obj{"username": "rubban"}
+var argoInitiatedBy = kobj.Obj{"username": "rubban"}
 
-func argoSyncOperation(options map[string]any) (obj, error) {
+func argoSyncOperation(options map[string]any) (kobj.Obj, error) {
 	var syncOptions []any
 	for _, o := range argoSyncOptions {
 		if options[o.key] == true {
@@ -125,12 +126,12 @@ func argoSyncOperation(options map[string]any) (obj, error) {
 		}
 		syncOptions = append(syncOptions, fmt.Sprintf("PrunePropagationPolicy=%v", policy))
 	}
-	force := obj{"force": options["force"] == true}
-	strategy := obj{"hook": force}
+	force := kobj.Obj{"force": options["force"] == true}
+	strategy := kobj.Obj{"hook": force}
 	if options["applyOnly"] == true {
-		strategy = obj{"apply": force}
+		strategy = kobj.Obj{"apply": force}
 	}
-	sync := obj{"prune": options["prune"] == true, "dryRun": options["dryRun"] == true, "syncStrategy": strategy}
+	sync := kobj.Obj{"prune": options["prune"] == true, "dryRun": options["dryRun"] == true, "syncStrategy": strategy}
 	if len(syncOptions) > 0 {
 		sync["syncOptions"] = syncOptions
 	}
@@ -156,13 +157,13 @@ func argoSyncOperation(options map[string]any) (obj, error) {
 			sync["resources"] = refs
 		}
 	}
-	operation := obj{"initiatedBy": argoInitiatedBy, "sync": sync}
+	operation := kobj.Obj{"initiatedBy": argoInitiatedBy, "sync": sync}
 	if options["retry"] == true {
 		limit, err := validate.Integer(options["retryLimit"], "retry limit", 1, 100, validate.Fallback(5))
 		if err != nil {
 			return nil, err
 		}
-		operation["retry"] = obj{"limit": limit, "backoff": obj{"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+		operation["retry"] = kobj.Obj{"limit": limit, "backoff": kobj.Obj{"duration": "5s", "factor": 2, "maxDuration": "3m"}}
 	}
 	return operation, nil
 }
@@ -188,7 +189,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 	kube := func(args ...string) (Result, error) {
 		return b.kube(ctx, append(append([]string{}, base...), args...), RunOptions{})
 	}
-	read := func() (obj, error) {
+	read := func() (kobj.Obj, error) {
 		res, err := kube("get", argoApps, name, "--output=json")
 		if err != nil {
 			return nil, err
@@ -203,8 +204,8 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		_, err = kube("patch", argoApps, name, "--type=merge", "--patch="+string(data))
 		return err
 	}
-	resourceVersion := func(app obj) any { return objOf(app["metadata"])["resourceVersion"] }
-	done := func(output string) (any, error) { return obj{"output": output}, nil }
+	resourceVersion := func(app kobj.Obj) any { return kobj.ObjOf(app["metadata"])["resourceVersion"] }
+	done := func(output string) (any, error) { return kobj.Obj{"output": output}, nil }
 
 	action, _ := body["action"].(string)
 	switch action {
@@ -234,10 +235,10 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		if err := patch(obj{"metadata": obj{"resourceVersion": resourceVersion(app)}, "operation": operation}); err != nil {
+		if err := patch(kobj.Obj{"metadata": kobj.Obj{"resourceVersion": resourceVersion(app)}, "operation": operation}); err != nil {
 			return nil, err
 		}
-		sync := operation["sync"].(obj)
+		sync := operation["sync"].(kobj.Obj)
 		message := name + ": "
 		if sync["dryRun"] == true {
 			message += "dry-run "
@@ -255,16 +256,16 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		if app["operation"] != nil {
 			return nil, apierr.New(argoBusyMessage, 409)
 		}
-		if objOf(objOf(app["spec"])["syncPolicy"])["automated"] != nil {
+		if kobj.ObjOf(kobj.ObjOf(app["spec"])["syncPolicy"])["automated"] != nil {
 			return nil, apierr.New(argoRollbackAutoMessage, 409)
 		}
 		id, err := validate.Integer(body["id"], "history id", 0, 1e9, nil)
 		if err != nil {
 			return nil, err
 		}
-		var entry obj
-		for _, item := range listOf(objOf(app["status"])["history"]) {
-			if m := objOf(item); argoNumber(m["id"]) == id {
+		var entry kobj.Obj
+		for _, item := range kobj.ListOf(kobj.ObjOf(app["status"])["history"]) {
+			if m := kobj.ObjOf(item); argoNumber(m["id"]) == id {
 				entry = m
 				break
 			}
@@ -272,8 +273,8 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		if entry == nil {
 			return nil, apierr.New(fmt.Sprintf("History entry %d was not found", id), 404)
 		}
-		sync := obj{"prune": body["prune"] == true, "dryRun": body["dryRun"] == true, "syncStrategy": obj{"hook": obj{}}}
-		if revisions := listOf(entry["revisions"]); len(revisions) > 0 {
+		sync := kobj.Obj{"prune": body["prune"] == true, "dryRun": body["dryRun"] == true, "syncStrategy": kobj.Obj{"hook": kobj.Obj{}}}
+		if revisions := kobj.ListOf(entry["revisions"]); len(revisions) > 0 {
 			sync["revisions"] = revisions
 			if entry["sources"] != nil {
 				sync["sources"] = entry["sources"]
@@ -286,13 +287,13 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 				sync["source"] = entry["source"]
 			}
 		}
-		if err := patch(obj{"metadata": obj{"resourceVersion": resourceVersion(app)}, "operation": obj{"initiatedBy": argoInitiatedBy, "sync": sync}}); err != nil {
+		if err := patch(kobj.Obj{"metadata": kobj.Obj{"resourceVersion": resourceVersion(app)}, "operation": kobj.Obj{"initiatedBy": argoInitiatedBy, "sync": sync}}); err != nil {
 			return nil, err
 		}
-		revision := strOf(entry["revision"])
+		revision := kobj.StrOf(entry["revision"])
 		if !argoTruthy(entry["revision"]) {
-			if revisions := listOf(entry["revisions"]); len(revisions) > 0 {
-				revision = strOf(revisions[0])
+			if revisions := kobj.ListOf(entry["revisions"]); len(revisions) > 0 {
+				revision = kobj.StrOf(revisions[0])
 			}
 		}
 		if r := []rune(revision); len(r) > 12 {
@@ -304,10 +305,10 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		if strOf(objOf(objOf(app["status"])["operationState"])["phase"]) != "Running" {
+		if kobj.StrOf(kobj.ObjOf(kobj.ObjOf(app["status"])["operationState"])["phase"]) != "Running" {
 			return nil, apierr.New("No operation is running for this application", 409)
 		}
-		if err := patch(obj{"metadata": obj{"resourceVersion": resourceVersion(app)}, "status": obj{"operationState": obj{"phase": "Terminating"}}}); err != nil {
+		if err := patch(kobj.Obj{"metadata": kobj.Obj{"resourceVersion": resourceVersion(app)}, "status": kobj.Obj{"operationState": kobj.Obj{"phase": "Terminating"}}}); err != nil {
 			return nil, err
 		}
 		return done(name + ": termination requested")
@@ -316,7 +317,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		summary := "off"
 		if body["enabled"] == true {
 			prune, selfHeal := body["prune"] == true, body["selfHeal"] == true
-			value := obj{"prune": prune, "selfHeal": selfHeal}
+			value := kobj.Obj{"prune": prune, "selfHeal": selfHeal}
 			if body["allowEmpty"] == true {
 				value["allowEmpty"] = true
 			}
@@ -329,7 +330,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 				summary += " · self-heal"
 			}
 		}
-		if err := patch(obj{"spec": obj{"syncPolicy": obj{"automated": automated}}}); err != nil {
+		if err := patch(kobj.Obj{"spec": kobj.Obj{"syncPolicy": kobj.Obj{"automated": automated}}}); err != nil {
 			return nil, err
 		}
 		return done(fmt.Sprintf("%s: auto-sync %s", name, summary))
@@ -346,7 +347,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			return nil, err
 		}
 		finalizers := []any{}
-		for _, item := range listOf(objOf(app["metadata"])["finalizers"]) {
+		for _, item := range kobj.ListOf(kobj.ObjOf(app["metadata"])["finalizers"]) {
 			if s, ok := item.(string); !ok || !strings.HasPrefix(s, argoResourcesFinalizer) {
 				finalizers = append(finalizers, item)
 			}
@@ -357,7 +358,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 			finalizers = append(finalizers, argoResourcesFinalizer)
 		}
 		// Same resourceVersion guard as Argo CD: the finalizer must match the cascade the user chose.
-		if err := patch(obj{"metadata": obj{"resourceVersion": resourceVersion(app), "finalizers": finalizers}}); err != nil {
+		if err := patch(kobj.Obj{"metadata": kobj.Obj{"resourceVersion": resourceVersion(app), "finalizers": finalizers}}); err != nil {
 			return nil, err
 		}
 		res, err := kube("delete", argoApps, name, "--wait=false")

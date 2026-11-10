@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -862,7 +863,7 @@ func init() {
 	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
 		switch {
 		case q.method == "GET" && q.route == "/api/forwards":
-			return obj{"items": fwdStateOf(b).views()}, 200, true, nil
+			return kobj.Obj{"items": fwdStateOf(b).views()}, 200, true, nil
 		case q.method == "POST" && q.route == "/api/forwards":
 			view, err := fwdStateOf(b).create(q.body)
 			return view, 201, true, err
@@ -874,7 +875,7 @@ func init() {
 			if err := fwdStateOf(b).stop(q.ctx, strings.TrimPrefix(q.route, "/api/forwards/")); err != nil {
 				return nil, 0, true, err
 			}
-			return obj{"ok": true}, 200, true, nil
+			return kobj.Obj{"ok": true}, 200, true, nil
 		}
 		return nil, 0, false, nil
 	})

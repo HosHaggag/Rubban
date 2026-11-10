@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 // Direct Prometheus queries (/api/prometheus) and the local AI assistant (/api/ai). Errors here are
@@ -195,7 +197,7 @@ func (b *Backend) routeAI(q *request) (any, error) {
 	if output == "" {
 		output = res.Stderr
 	}
-	return obj{"output": output}, nil
+	return kobj.Obj{"output": output}, nil
 }
 
 // runExternal runs a CLI found on PATH. On Windows a .cmd or .bat wrapper is refused when any argument

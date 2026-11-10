@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
@@ -301,22 +302,22 @@ func (s *multiLogSession) signalIdle() {
 	}
 }
 
-func podsOf(doc obj) []logPod {
+func podsOf(doc kobj.Obj) []logPod {
 	var out []logPod
-	for _, it := range listOf(doc["items"]) {
-		item := objOf(it)
-		meta := objOf(item["metadata"])
-		name := strOf(meta["name"])
+	for _, it := range kobj.ListOf(doc["items"]) {
+		item := kobj.ObjOf(it)
+		meta := kobj.ObjOf(item["metadata"])
+		name := kobj.StrOf(meta["name"])
 		if name == "" {
 			continue
 		}
 		containers := []string{}
-		for _, c := range listOf(objOf(item["spec"])["containers"]) {
-			if n := strOf(objOf(c)["name"]); n != "" {
+		for _, c := range kobj.ListOf(kobj.ObjOf(item["spec"])["containers"]) {
+			if n := kobj.StrOf(kobj.ObjOf(c)["name"]); n != "" {
 				containers = append(containers, n)
 			}
 		}
-		out = append(out, logPod{Pod: name, Containers: containers, Phase: strOf(objOf(item["status"])["phase"])})
+		out = append(out, logPod{Pod: name, Containers: containers, Phase: kobj.StrOf(kobj.ObjOf(item["status"])["phase"])})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Pod < out[j].Pod })
 	return out
