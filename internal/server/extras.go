@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
 )
 
 // Direct Prometheus queries (/api/prometheus) and the local AI assistant (/api/ai). Errors here are
@@ -91,8 +92,8 @@ func jsonFetch(ctx context.Context, target string) (json.RawMessage, error) {
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		fields, _ := doc.(map[string]any)
 		for _, key := range []string{"error", "message"} {
-			if truthy(fields[key]) {
-				return nil, errors.New(jsString(fields[key]))
+			if textutil.Truthy(fields[key]) {
+				return nil, errors.New(textutil.JSString(fields[key]))
 			}
 		}
 		return nil, fmt.Errorf("Service returned HTTP %d", res.StatusCode)
@@ -114,24 +115,24 @@ func (b *Backend) routePrometheusDirect(q *request) (any, error) {
 		return nil, err
 	}
 	query := ""
-	if truthy(q.body["query"]) {
-		query = jsString(q.body["query"])
+	if textutil.Truthy(q.body["query"]) {
+		query = textutil.JSString(q.body["query"])
 	}
-	if query == "" || jsLength(query) > 16000 {
+	if query == "" || textutil.JSLength(query) > 16000 {
 		return nil, errors.New("A PromQL query of at most 16,000 characters is required.")
 	}
 	path := strings.TrimSuffix(u.Path, "/") + "/api/v1/query"
-	if truthy(q.body["start"]) {
+	if textutil.Truthy(q.body["start"]) {
 		path = strings.TrimSuffix(u.Path, "/") + "/api/v1/query_range"
 	}
 	params := u.Query()
 	params.Set("query", query)
-	if truthy(q.body["start"]) {
+	if textutil.Truthy(q.body["start"]) {
 		step := "60"
-		if truthy(q.body["step"]) {
-			step = jsString(q.body["step"])
+		if textutil.Truthy(q.body["step"]) {
+			step = textutil.JSString(q.body["step"])
 		}
-		params.Set("start", jsString(q.body["start"]))
+		params.Set("start", textutil.JSString(q.body["start"]))
 		params.Set("end", jsStringOrUndefined(q.body, "end"))
 		params.Set("step", step)
 	}
@@ -141,7 +142,7 @@ func (b *Backend) routePrometheusDirect(q *request) (any, error) {
 
 func jsStringOrUndefined(body map[string]any, key string) string {
 	if v, ok := body[key]; ok {
-		return jsString(v)
+		return textutil.JSString(v)
 	}
 	return "undefined"
 }
@@ -162,10 +163,10 @@ func (b *Backend) routeAI(q *request) (any, error) {
 		return nil, err
 	}
 	var command any = q.body["command"]
-	if !truthy(command) {
+	if !textutil.Truthy(command) {
 		command = prefs["aiCommand"]
 	}
-	if !truthy(command) {
+	if !textutil.Truthy(command) {
 		command = "codex"
 	}
 	name, _ := command.(string)
@@ -174,14 +175,14 @@ func (b *Backend) routeAI(q *request) (any, error) {
 		return nil, errors.New("Select a supported installed AI CLI.")
 	}
 	prompt := ""
-	if truthy(q.body["prompt"]) {
-		prompt = jsTrim(jsString(q.body["prompt"]))
+	if textutil.Truthy(q.body["prompt"]) {
+		prompt = textutil.JSTrim(textutil.JSString(q.body["prompt"]))
 	}
-	if prompt == "" || jsLength(prompt) > 32000 {
+	if prompt == "" || textutil.JSLength(prompt) > 32000 {
 		return nil, errors.New("Enter a prompt of at most 32,000 characters.")
 	}
 	contextLine := ""
-	if truthy(q.body["context"]) {
+	if textutil.Truthy(q.body["context"]) {
 		text, err := shortText(q.body["context"], "context")
 		if err != nil {
 			return nil, err

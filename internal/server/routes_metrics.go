@@ -9,6 +9,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -70,7 +71,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 	}
 	podPath := "/apis/metrics.k8s.io/v1beta1/pods"
 	if namespace != "" && namespace != "*" {
-		podPath = "/apis/metrics.k8s.io/v1beta1/namespaces/" + encodeURIComponent(namespace) + "/pods"
+		podPath = "/apis/metrics.k8s.io/v1beta1/namespaces/" + textutil.EncodeURIComponent(namespace) + "/pods"
 	}
 	var (
 		wg          sync.WaitGroup
@@ -140,11 +141,11 @@ func sampleNumber(m kobj.Obj, key string) float64 {
 	if !ok {
 		return math.NaN()
 	}
-	return numOf(v)
+	return textutil.NumOf(v)
 }
 
 func roundedUnits(v any, suffix string) string {
-	n := numOf(v)
+	n := textutil.NumOf(v)
 	if math.IsNaN(n) {
 		n = 0
 	}
@@ -185,14 +186,14 @@ func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []
 				results[i].reason = failure.reason
 				return
 			}
-			apiPath := "/api/v1/nodes/" + encodeURIComponent(name) + "/proxy/stats/summary?only_cpu_and_memory=true"
+			apiPath := "/api/v1/nodes/" + textutil.EncodeURIComponent(name) + "/proxy/stats/summary?only_cpu_and_memory=true"
 			node, pods, err := b.readKubeletSummary(ctx, kubeContext, name, apiPath, namespace, known)
 			if err != nil {
 				if ctx.Err() != nil {
 					results[i].skipped = true
 					return
 				}
-				reason := "metrics-server has no sample for this node, and its kubelet could not be read: " + firstChars(apierr.FirstLine(apierr.ShortError(err)), 300)
+				reason := "metrics-server has no sample for this node, and its kubelet could not be read: " + textutil.FirstChars(apierr.FirstLine(apierr.ShortError(err)), 300)
 				st.mu.Lock()
 				st.kubelet[key] = kubeletFailure{until: now.Add(kubeletFailureTTL), reason: reason}
 				st.mu.Unlock()
@@ -245,7 +246,7 @@ func (b *Backend) readKubeletSummary(ctx context.Context, kubeContext, name, api
 		return nil, nil, apierr.New("the kubelet summary has no CPU or memory sample", 502)
 	}
 	nodeItem := kobj.Obj{"metadata": kobj.Obj{"name": name}, "usage": kobj.Obj{"cpu": roundedUnits(cpu["usageNanoCores"], "n"), "memory": roundedUnits(memory["workingSetBytes"], "")}, "source": "kubelet"}
-	if truthy(cpu["time"]) {
+	if textutil.Truthy(cpu["time"]) {
 		nodeItem["timestamp"] = cpu["time"]
 	} else if memory["time"] != nil {
 		nodeItem["timestamp"] = memory["time"]

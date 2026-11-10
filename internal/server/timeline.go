@@ -9,6 +9,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -82,7 +83,7 @@ func configEntries(kind string, list any) []configEntry {
 		for _, field := range kobj.ListOf(meta["managedFields"]) {
 			f := kobj.ObjOf(field)
 			if t := kobj.StrOf(f["time"]); t != "" {
-				entry.Writes = append(entry.Writes, configWrite{Time: t, Manager: firstChars(kobj.StrOf(f["manager"]), 120), Operation: kobj.StrOf(f["operation"]), Subresource: kobj.StrOf(f["subresource"])})
+				entry.Writes = append(entry.Writes, configWrite{Time: t, Manager: textutil.FirstChars(kobj.StrOf(f["manager"]), 120), Operation: kobj.StrOf(f["operation"]), Subresource: kobj.StrOf(f["subresource"])})
 			}
 		}
 		sort.Slice(entry.Writes, func(i, j int) bool { return entry.Writes[i].Time < entry.Writes[j].Time })
@@ -222,7 +223,7 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 			}
 			for _, h := range kobj.ListOf(history) {
 				m := kobj.ObjOf(h)
-				rel.History = append(rel.History, helmRevision{Revision: int64OfAny(m["revision"]), Updated: kobj.StrOf(m["updated"]), Status: kobj.StrOf(m["status"]), Chart: kobj.StrOf(m["chart"]), AppVersion: kobj.StrOf(m["app_version"]), Description: firstChars(kobj.StrOf(m["description"]), 300)})
+				rel.History = append(rel.History, helmRevision{Revision: int64OfAny(m["revision"]), Updated: kobj.StrOf(m["updated"]), Status: kobj.StrOf(m["status"]), Chart: kobj.StrOf(m["chart"]), AppVersion: kobj.StrOf(m["app_version"]), Description: textutil.FirstChars(kobj.StrOf(m["description"]), 300)})
 			}
 		}()
 	}

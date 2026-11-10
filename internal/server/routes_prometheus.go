@@ -13,6 +13,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -73,7 +74,7 @@ type promCacheEntry struct {
 }
 
 func (p *prometheusProvider) proxyBase() string {
-	return "/api/v1/namespaces/" + encodeURIComponent(p.Namespace) + "/services/" + p.Scheme + ":" + encodeURIComponent(p.Service) + ":" + strconv.Itoa(p.Port) + "/proxy" + p.Prefix
+	return "/api/v1/namespaces/" + textutil.EncodeURIComponent(p.Namespace) + "/services/" + p.Scheme + ":" + textutil.EncodeURIComponent(p.Service) + ":" + strconv.Itoa(p.Port) + "/proxy" + p.Prefix
 }
 
 func inPrometheusPorts(port int) bool {
@@ -88,7 +89,7 @@ func inPrometheusPorts(port int) bool {
 // servicePort picks the port to query: a well-known port with a web-like name, any well-known port,
 // else the first one.
 func servicePort(ports []any) (name string, number int, ok bool) {
-	portNumber := func(p any) int { return int(numOf(kobj.ObjOf(p)["port"])) }
+	portNumber := func(p any) int { return int(textutil.NumOf(kobj.ObjOf(p)["port"])) }
 	for _, p := range ports {
 		if inPrometheusPorts(portNumber(p)) && prometheusPortNameRE.MatchString(kobj.StrOf(kobj.ObjOf(p)["name"])) {
 			return kobj.StrOf(kobj.ObjOf(p)["name"]), portNumber(p), true
@@ -126,8 +127,8 @@ func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string,
 			return nil, err
 		}
 		prefix := ""
-		if truthy(configured["prefix"]) {
-			prefix = strings.TrimRight(jsString(configured["prefix"]), "/")
+		if textutil.Truthy(configured["prefix"]) {
+			prefix = strings.TrimRight(textutil.JSString(configured["prefix"]), "/")
 		}
 		if prefix != "" && !prometheusPrefixRE.MatchString(prefix) {
 			return nil, apierr.Bad("Invalid Prometheus path prefix")
@@ -202,7 +203,7 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 	}
 	for _, c := range candidates {
 		provider := c.provider
-		probe, err := b.rawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+encodeURIComponent("vector(1)"), RawOptions{})
+		probe, err := b.rawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+textutil.EncodeURIComponent("vector(1)"), RawOptions{})
 		if err == nil && kobj.ObjOf(probe)["status"] == "success" {
 			return &provider, nil
 		}
@@ -278,7 +279,7 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 		go func() {
 			defer wg.Done()
 			query, isString := value.(string)
-			if !prometheusKeyRE.MatchString(key) || !isString || jsTrim(query) == "" || jsLength(query) > 4000 {
+			if !prometheusKeyRE.MatchString(key) || !isString || textutil.JSTrim(query) == "" || textutil.JSLength(query) > 4000 {
 				mu.Lock()
 				errs[key] = "Invalid query"
 				mu.Unlock()
@@ -299,7 +300,7 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 }
 
 func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, provider *prometheusProvider, query string, start, end, step int64) ([]any, error) {
-	search := "query=" + formEncode(query) + "&start=" + strconv.FormatInt(start, 10) + "&end=" + strconv.FormatInt(end, 10) + "&step=" + strconv.FormatInt(step, 10)
+	search := "query=" + textutil.FormEncode(query) + "&start=" + strconv.FormatInt(start, 10) + "&end=" + strconv.FormatInt(end, 10) + "&step=" + strconv.FormatInt(step, 10)
 	raw, err := b.rawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query_range?"+search, RawOptions{})
 	if err != nil {
 		return nil, err
@@ -325,10 +326,10 @@ func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, 
 		for _, pair := range kobj.ListOf(result["values"]) {
 			p := kobj.ListOf(pair)
 			if len(p) < 2 {
-				values = append(values, []any{jsonUnit(math.NaN()), jsonUnit(math.NaN())})
+				values = append(values, []any{textutil.JSONUnit(math.NaN()), textutil.JSONUnit(math.NaN())})
 				continue
 			}
-			values = append(values, []any{jsonUnit(numOf(p[0])), jsonUnit(numOf(p[1]))})
+			values = append(values, []any{textutil.JSONUnit(textutil.NumOf(p[0])), textutil.JSONUnit(textutil.NumOf(p[1]))})
 		}
 		out = append(out, kobj.Obj{"metric": metric, "values": values})
 	}

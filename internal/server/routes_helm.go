@@ -11,6 +11,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
@@ -104,7 +105,7 @@ func (b *Backend) routeHelmCharts(q *request) (any, error) {
 				text = strings.TrimSpace(s.Res.Stdout)
 			}
 			if text != "" && !noRepositoriesRE.MatchString(text) {
-				warnings = append(warnings, firstChars(text, 1000))
+				warnings = append(warnings, textutil.FirstChars(text, 1000))
 			}
 			return []any{}
 		}
@@ -135,7 +136,7 @@ func (b *Backend) routeHelmChart(q *request) (any, error) {
 		return nil, apierr.Bad("Use a repository/chart reference")
 	}
 	version := ""
-	if truthy(q.q("version")) {
+	if textutil.Truthy(q.q("version")) {
 		if version, err = validate.TextOpt(q.q("version"), "chart version", true, 128); err != nil {
 			return nil, err
 		}
@@ -350,7 +351,7 @@ func (b *Backend) helmMutation(q *request) (any, error) {
 		args = []string{"repo", "remove", repo}
 	case "repo-update":
 		args = []string{"repo", "update"}
-		if truthy(body["repo"]) {
+		if textutil.Truthy(body["repo"]) {
 			repo, err := validate.Name(body["repo"], "repository name")
 			if err != nil {
 				return nil, err
@@ -391,7 +392,7 @@ func (b *Backend) helmMutation(q *request) (any, error) {
 			return nil, err
 		}
 		args = append(append(args, "--kube-context="+kubeContext), nsArgs...)
-		if install && truthy(body["version"]) {
+		if install && textutil.Truthy(body["version"]) {
 			version, err := validate.TextOpt(body["version"], "chart version", true, 128)
 			if err != nil {
 				return nil, err

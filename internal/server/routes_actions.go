@@ -12,6 +12,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
@@ -147,7 +148,7 @@ func (b *Backend) routeCronJob(q *request) (any, error) {
 		job := multiDotRE.ReplaceAllString(name[:min(len(name), 44)]+"-manual-"+hex.EncodeToString(suffix), "-")
 		args = append(args, "create", "job", job, "--from=cronjob/"+name)
 	case "suspend", "resume":
-		patch := compactJSON(kobj.Obj{"spec": kobj.Obj{"suspend": body["action"] == "suspend"}})
+		patch := textutil.CompactJSON(kobj.Obj{"spec": kobj.Obj{"suspend": body["action"] == "suspend"}})
 		args = append(args, "patch", "cronjob", name, "--type=merge", "--patch="+patch)
 	default:
 		return nil, apierr.Bad("CronJob actions are trigger, suspend and resume")
@@ -213,7 +214,7 @@ func (b *Backend) routePatch(q *request) (any, error) {
 	default:
 		return nil, apierr.Bad("Patch must be a JSON object or array")
 	}
-	patch := compactJSON(body["patch"])
+	patch := textutil.CompactJSON(body["patch"])
 	if len(patch) > 1024*1024 {
 		return nil, apierr.New("Patch is too large", 413)
 	}
@@ -290,7 +291,7 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 			continue
 		}
 		args := append(append([]string{}, ctxArgs...), "annotate", kind, itemName, fmt.Sprintf("%s=%t", key, wanted), "--overwrite")
-		if !wanted && truthy(annotations[betaDefaultClass]) {
+		if !wanted && textutil.Truthy(annotations[betaDefaultClass]) {
 			args = append(args, betaDefaultClass+"-")
 		}
 		res, err := b.kube(q.ctx, args, RunOptions{})
@@ -424,7 +425,7 @@ func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
 	}
 	clusterName := kobj.StrOf(entry["name"])
 	cluster := kubeconfigCluster{Server: server, CertificateAuthority: kobj.StrOf(spec["certificate-authority-data"]), TLSServerName: kobj.StrOf(spec["tls-server-name"])}
-	cluster.InsecureSkipTLSVerify = truthy(spec["insecure-skip-tls-verify"])
+	cluster.InsecureSkipTLSVerify = textutil.Truthy(spec["insecure-skip-tls-verify"])
 	user := name + "@" + namespace
 	contextName := user + "-" + clusterName
 	doc := kubeconfigDoc{APIVersion: "v1", Kind: "Config", Preferences: map[string]any{}, CurrentContext: contextName}
