@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Big lists reach the browser in half the time.** The live socket encoded every object through `encoding/json`, about 30 µs and 360 allocations per pod, once per open view, and grew a fresh buffer for every chunk. It now writes decoded objects with its own encoder and reuses one buffer per connection. Measured with 2,000 pods: a snapshot to three views 80 ms → 36 ms and 140 MB → 48 MB of garbage; a batch of 50 changed pods to three views 2.5 ms → 1.0 ms; one 250-pod chunk 7.2 ms → 3.4 ms. The messages are the same, only the order of keys inside objects differs.
+- **A fake API server for load tests.** `go run ./cmd/fakeapi -pods 2000 -churn 50 -kubeconfig /tmp/fakeapi.kubeconfig` serves realistic pods with a configurable change rate, so Rubban can be pointed at thousands of pods without a cluster. Go benchmarks of the live layer and the socket (`go test ./internal/live ./internal/server -bench .`) and a Node benchmark of the browser code's hot path (`node scripts/bench-ui.mjs`) come with it; `docs/perf.md` has the numbers and the manual browser recipe. The browser-side script work for a watch batch over 2,000 pods measured at about two milliseconds per table, so nothing there was changed.
+
 ## 0.14.1: Updates install on Windows again
 
 - **In-app updates work on Windows.** Since 0.12.0 the Windows app asked the update server for a "windows-x64" download, which the release lists as "win32-x64", so **Check now** ended in "Version … has no download for windows-x64" and no update could be installed from the app. From this version on, Rubban finds its download, an installed copy updates through the installer, and a zip copy replaces itself as before.
