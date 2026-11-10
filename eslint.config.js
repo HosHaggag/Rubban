@@ -10,4 +10,5 @@ module.exports = [
   { files: ['ui/**/*.js', 'ui/**/*.mjs'], languageOptions: { sourceType: 'module', globals: globals.browser } },
   { files: ['ui/desktop-bridge.js'], languageOptions: { sourceType: 'script', globals: globals.browser } },
   { files: ['ui/**/*.test.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['scripts/**/*.mjs'], languageOptions: { sourceType: 'module', globals: globals.node } },
 ];
