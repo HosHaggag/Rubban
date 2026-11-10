@@ -3,9 +3,12 @@ package updater
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -70,6 +73,27 @@ func safeFetch(ctx context.Context, client *http.Client, target string, header h
 		return resp, nil
 	}
 	return nil, errors.New("Too many redirects")
+}
+
+// fetchBytes GETs target through safeFetch and returns at most limit bytes of a 2xx body; a longer
+// body or a non-2xx status is an error.
+func fetchBytes(ctx context.Context, client *http.Client, target string, header http.Header, limit int64) ([]byte, error) {
+	resp, err := safeFetch(ctx, client, target, header)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("The update server answered %d for %s", resp.StatusCode, path.Base(target))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New(path.Base(target) + " is larger than allowed")
+	}
+	return data, nil
 }
 
 // Asset is one downloadable zip described by the manifest.

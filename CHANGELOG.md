@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Signed releases.** Every release now carries an Ed25519 signature next to `latest.json`, `SHA256SUMS.txt`, the zips and the installer. Before Rubban reads the update manifest it verifies `latest.json.sig` with the release public key built into the app, and refuses a manifest that is unsigned or signed with another key ("Update rejected: the update manifest is not signed by Rubban's release key"). Downloads are still verified by size and SHA-256, now against a manifest that is known to be genuine, and re-hashed right before the install helper runs. An update is never older than the running version, the update server is only ever GitHub over HTTPS, and the manifest, signature and download have size limits. `buildtool keygen`, `sign` and `verify` manage the key; the release workflow fails rather than publish unsigned.
+
 ## 0.14.1: Updates install on Windows again
 
 - **In-app updates work on Windows.** Since 0.12.0 the Windows app asked the update server for a "windows-x64" download, which the release lists as "win32-x64", so **Check now** ended in "Version … has no download for windows-x64" and no update could be installed from the app. From this version on, Rubban finds its download, an installed copy updates through the installer, and a zip copy replaces itself as before.
