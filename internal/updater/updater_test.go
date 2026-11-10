@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -72,6 +74,14 @@ type harness struct {
 	redirect  string // when set, the download first redirects here
 	timers    []timer
 	prefs     map[string]any
+
+	// Release signing: the manifest is served signed by priv unless one of these is set.
+	priv        ed25519.PrivateKey
+	unsigned    bool   // no latest.json.sig at all
+	badSig      bool   // a signature over different bytes
+	wrongKey    bool   // a signature by a key the updater does not trust
+	sigRedirect string // when set, latest.json.sig first redirects here
+	hugeSig     bool   // a .sig larger than MaxSignatureSize
 }
 
 type timer struct {
@@ -93,6 +103,8 @@ type opts struct {
 	// installed marks a build put in place by the Windows installer; withSetup adds the release's
 	// Setup.exe to the manifest.
 	installed, withSetup bool
+	// noKeys builds the updater with an empty trusted key list.
+	noKeys bool
 }
 
 func setup(t *testing.T, o opts) *harness {
@@ -123,6 +135,15 @@ func setup(t *testing.T, o opts) *harness {
 			h.name = "Rubban-" + o.latest + "-Setup.exe"
 		}
 	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.priv = priv
+	trusted := []ed25519.PublicKey{pub}
+	if o.noKeys {
+		trusted = []ed25519.PublicKey{}
+	}
 	client := &http.Client{Transport: roundTrip(h.serve)}
 	exe := o.exec
 	if exe == "" {
@@ -135,7 +156,7 @@ func setup(t *testing.T, o opts) *harness {
 	env := o.env
 	h.u = New(Config{
 		DataDir: h.dataDir, CurrentVersion: o.version, IsPackaged: packaged, Installed: o.installed, Platform: o.platform, Arch: "x64",
-		ExecPath: exe, TempDir: tempDir, PID: 4242, HTTPClient: client,
+		ExecPath: exe, TempDir: tempDir, PID: 4242, HTTPClient: client, TrustedKeys: trusted,
 		Env:     func(k string) string { return env[k] },
 		OnState: func(s State) { h.mu.Lock(); h.states = append(h.states, s); h.mu.Unlock() },
 		Spawn:   func(c string, a []string) error { h.spawned = append(h.spawned, append([]string{c}, a...)); return nil },
@@ -168,6 +189,25 @@ func (h *harness) serve(r *http.Request) (*http.Response, error) {
 		}
 		data, _ := json.Marshal(h.manifest)
 		return resp(200, bytes.NewReader(data), nil)
+	}
+	if strings.HasSuffix(r.URL.Path, "/latest.json.sig") {
+		switch {
+		case h.unsigned:
+			return resp(404, strings.NewReader("Not Found"), nil)
+		case h.sigRedirect != "" && r.URL.Host == "github.com":
+			return resp(302, strings.NewReader(""), http.Header{"Location": {h.sigRedirect}})
+		case h.hugeSig:
+			return resp(200, strings.NewReader(strings.Repeat("A", MaxSignatureSize+1)), nil)
+		}
+		data, _ := json.Marshal(h.manifest)
+		priv := h.priv
+		if h.wrongKey {
+			_, priv, _ = ed25519.GenerateKey(rand.Reader)
+		}
+		if h.badSig {
+			data = append(data, ' ')
+		}
+		return resp(200, strings.NewReader(Sign(priv, data)), nil)
 	}
 	if r.URL.Host == "github.com" && h.redirect != "" {
 		return resp(302, strings.NewReader(""), http.Header{"Location": {h.redirect}})
@@ -292,8 +332,11 @@ func TestDownloadVerifiesChecksum(t *testing.T) {
 	if _, err := os.Stat(good.zipPath() + ".part"); !os.IsNotExist(err) {
 		t.Error("partial file left behind")
 	}
-	if !strings.HasSuffix(good.requests[1].URL.Path, "/releases/download/v0.11.0/Rubban-0.11.0-Windows-x64.zip") {
-		t.Errorf("download url %s", good.requests[1].URL)
+	if !strings.HasSuffix(good.requests[1].URL.Path, "/releases/latest/download/latest.json.sig") {
+		t.Errorf("signature url %s", good.requests[1].URL)
+	}
+	if !strings.HasSuffix(good.requests[2].URL.Path, "/releases/download/v0.11.0/Rubban-0.11.0-Windows-x64.zip") {
+		t.Errorf("download url %s", good.requests[2].URL)
 	}
 	if st, _ := os.Stat(good.zipPath()); st.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows" {
 		t.Errorf("mode %v", st.Mode())
@@ -963,5 +1006,94 @@ func TestLegacyWindowsNoteIsHiddenFromWorkingBuilds(t *testing.T) {
 	h.manifest["notes"] = note + "- better"
 	if st := h.u.Check(context.Background()); st.Notes != "- better" {
 		t.Fatalf("notes shown %q", st.Notes)
+	}
+}
+
+func TestManifestMustBeSignedByATrustedKey(t *testing.T) {
+	for name, o := range map[string]func(h *harness){
+		"unsigned":  func(h *harness) { h.unsigned = true },
+		"bad sig":   func(h *harness) { h.badSig = true },
+		"wrong key": func(h *harness) { h.wrongKey = true },
+		"huge sig":  func(h *harness) { h.hugeSig = true },
+	} {
+		h := setup(t, opts{})
+		o(h)
+		st := h.u.Check(context.Background())
+		if st.Status != StatusError || !strings.Contains(st.Error, "not signed by Rubban's release key") {
+			t.Errorf("%s: state %+v", name, st)
+		}
+		if st.Latest != "" || h.currentAssetForTest() != nil {
+			t.Errorf("%s: an unverified manifest was used: %+v", name, st)
+		}
+		for _, r := range h.requests {
+			if strings.Contains(r.URL.Path, "/releases/download/") {
+				t.Errorf("%s: a download was attempted after a rejected manifest", name)
+			}
+		}
+	}
+	none := setup(t, opts{noKeys: true})
+	if st := none.u.Check(context.Background()); st.Status != StatusError || !strings.Contains(st.Error, "no release signing key") {
+		t.Errorf("no keys: %+v", st)
+	}
+	if len(none.requests) != 0 {
+		t.Errorf("a build without keys contacted the update server %d times", len(none.requests))
+	}
+}
+
+func (h *harness) currentAssetForTest() *Asset { return h.u.currentAsset() }
+
+func TestManifestTamperedAfterSigningIsRejected(t *testing.T) {
+	// The signature is made over the manifest as served; a manifest changed after signing (here:
+	// the version bumped between the two fetches) must not verify.
+	h := setup(t, opts{})
+	h.badSig = true // signs different bytes than the manifest served
+	if st := h.u.Check(context.Background()); st.Status != StatusError || !strings.Contains(st.Error, "Update rejected") {
+		t.Fatalf("state %+v", st)
+	}
+	// A signature that verifies but belongs to another, replayed manifest cannot be told apart from
+	// a current one: the version comparison keeps a replayed older release from being offered.
+	old := setup(t, opts{version: "0.11.0", latest: "0.10.0"})
+	if st := old.u.Check(context.Background()); st.Status != StatusUpToDate {
+		t.Fatalf("older signed manifest offered: %+v", st)
+	}
+}
+
+func TestSignatureFetchStaysOnGitHubHosts(t *testing.T) {
+	ok := setup(t, opts{})
+	ok.sigRedirect = "https://objects.githubusercontent.com/sig/latest.json.sig"
+	if st := ok.u.Check(context.Background()); st.Status != StatusAvailable {
+		t.Fatalf("redirect to a GitHub host: %+v", st)
+	}
+	evil := setup(t, opts{})
+	evil.sigRedirect = "https://evil.example/latest.json.sig"
+	st := evil.u.Check(context.Background())
+	if st.Status != StatusError || !strings.Contains(st.Error, "Blocked download from evil.example") {
+		t.Fatalf("redirect off GitHub: %+v", st)
+	}
+	for _, r := range evil.requests {
+		if r.URL.Host == "evil.example" {
+			t.Fatal("the updater contacted evil.example")
+		}
+	}
+}
+
+func TestInstallRefusesAVersionThatIsNotNewer(t *testing.T) {
+	h := setup(t, opts{})
+	h.readyUpdate()
+	// A stale or edited state must not install an older or equal version.
+	h.u.mu.Lock()
+	h.u.state.Latest = "0.10.0"
+	h.u.mu.Unlock()
+	if _, err := h.u.Install(); err == nil || !strings.Contains(err.Error(), "not newer") {
+		t.Fatalf("downgrade installed: %v", err)
+	}
+	if len(h.spawned) != 0 || h.quit != 0 {
+		t.Fatal("the helper ran for a downgrade")
+	}
+	h.u.mu.Lock()
+	h.u.state.Latest = "0.11.0"
+	h.u.mu.Unlock()
+	if _, err := h.u.Install(); err != nil {
+		t.Fatalf("newer version refused: %v", err)
 	}
 }

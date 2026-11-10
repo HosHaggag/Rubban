@@ -1,10 +1,12 @@
-// Package updater is the in-app updater: it checks GitHub releases for a newer zip, downloads and
-// verifies it, then hands over to a detached helper script that replaces the installation.
+// Package updater is the in-app updater: it checks GitHub releases for a newer zip, verifies the
+// release's signature and the download's checksum, then hands over to a detached helper script that
+// replaces the installation.
 package updater
 
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -106,9 +108,12 @@ type Config struct {
 	PID      int    // default os.Getpid()
 
 	HTTPClient *http.Client
-	Env        func(string) string // default os.Getenv
-	Log        Logger
-	OnState    func(State)
+	// TrustedKeys verify latest.json.sig. Default: the keys compiled into the binary (pubkey.go).
+	// An empty list refuses every update; there is no unsigned mode.
+	TrustedKeys []ed25519.PublicKey
+	Env         func(string) string // default os.Getenv
+	Log         Logger
+	OnState     func(State)
 
 	// GetPreferences returns preferences.json; automatic checks run unless updates.auto is false.
 	GetPreferences func(context.Context) (map[string]any, error)
@@ -188,6 +193,9 @@ func New(cfg Config) *Updater {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSHandshakeTimeout = 30 * time.Second
 		cfg.HTTPClient = &http.Client{Transport: transport}
+	}
+	if cfg.TrustedKeys == nil {
+		cfg.TrustedKeys = TrustedKeys()
 	}
 	if cfg.Env == nil {
 		cfg.Env = os.Getenv
@@ -339,18 +347,30 @@ func (u *Updater) Check(ctx context.Context) State {
 func (u *Updater) doCheck(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	resp, err := safeFetch(ctx, u.cfg.HTTPClient, "https://github.com/"+u.cfg.Repo+"/releases/latest/download/latest.json", u.header)
+	if len(u.cfg.TrustedKeys) == 0 {
+		return ErrNoTrustedKeys
+	}
+	base := "https://github.com/" + u.cfg.Repo + "/releases/latest/download/"
+	data, err := fetchBytes(ctx, u.cfg.HTTPClient, base+"latest.json", u.header, manifestLimit)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("The update server answered %d", resp.StatusCode)
+	// The signature is fetched after the manifest and verified over the manifest's exact bytes.
+	// Only then is the manifest parsed: a manifest nobody signed with the release key is never
+	// looked at, whatever it says.
+	sig, err := fetchBytes(ctx, u.cfg.HTTPClient, base+"latest.json.sig", u.header, MaxSignatureSize)
+	if err != nil {
+		return fmt.Errorf("%w (%s)", ErrBadSignature, err.Error())
+	}
+	keyID, err := Verify(u.cfg.TrustedKeys, data, sig)
+	if err != nil {
+		return err
 	}
 	var manifest Manifest
-	if err := json.NewDecoder(io.LimitReader(resp.Body, manifestLimit)).Decode(&manifest); err != nil {
+	if err := json.Unmarshal(data, &manifest); err != nil {
 		return errors.New("The update manifest is not valid")
 	}
+	u.logInfo("Update manifest verified with release key " + keyID)
 	version, asset, notes, err := ValidateManifest(&manifest, u.key)
 	if err != nil {
 		return err
@@ -410,7 +430,8 @@ func (u *Updater) doCheck(ctx context.Context) error {
 	return nil
 }
 
-// Download fetches the available update, verifies size and SHA-256 and leaves it in updates/.
+// Download fetches the available update, verifies size and SHA-256 against the signed manifest
+// and leaves it in updates/.
 func (u *Updater) Download(ctx context.Context) (State, error) {
 	if u.disabled {
 		return State{}, errors.New("Updates are disabled in this build")
@@ -534,6 +555,11 @@ func (u *Updater) Install() (State, error) {
 	u.mu.Unlock()
 	if status != StatusReady || asset == nil {
 		return State{}, errors.New("The update has not been downloaded yet")
+	}
+	// Check already offers only newer versions; this keeps a stale or edited state from installing
+	// an older one.
+	if cmp, err := CompareVersions(u.cfg.CurrentVersion, version); err != nil || cmp >= 0 {
+		return State{}, errors.New("Version " + version + " is not newer than the installed " + u.cfg.CurrentVersion + "; the update was refused")
 	}
 	exe := resolvePath(u.cfg.ExecPath)
 	if strings.HasPrefix(filepath.ToSlash(exe), "/Volumes/") || underDir(exe, resolvePath(u.cfg.TempDir)) {
