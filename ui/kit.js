@@ -87,19 +87,9 @@ export function age(timestamp) {
 export const timeSeconds = timestamp => { const t = new Date(timestamp).getTime(); return Number.isFinite(t) ? t / 1000 : NaN; };
 export const dateText = timestamp => { if (!timestamp) return ''; const date = new Date(timestamp); return Number.isFinite(date.getTime()) ? `${age(timestamp)} ago · ${date.toLocaleString()}` : String(timestamp); };
 
-export function statusOf(item) {
-  const ready = (item.status?.conditions || []).find(condition => condition.type === 'Ready' || condition.type === 'Available' || condition.type === 'Complete');
-  if (item.metadata?.deletionTimestamp) return ['Terminating', 'warn'];
-  const containers = [...(item.status?.initContainerStatuses || []), ...(item.status?.containerStatuses || [])];
-  const problem = containers.map(c => c.state?.waiting?.reason || (c.state?.terminated && c.state.terminated.exitCode !== 0 ? c.state.terminated.reason || 'Error' : '')).find(reason => reason && !['ContainerCreating', 'PodInitializing'].includes(reason));
-  if (problem) return [problem, /BackOff|Err|Error|OOMKilled|Invalid/.test(problem) ? 'bad' : 'warn'];
-  if (item.status?.phase === 'Running' && containers.length && containers.some(c => !c.ready)) return ['Running · not ready', 'warn'];
-  if (item.status?.phase) return [item.status.phase, ['Running', 'Active', 'Bound', 'Succeeded', 'Available'].includes(item.status.phase) ? 'good' : ['Failed', 'Lost'].includes(item.status.phase) ? 'bad' : 'warn'];
-  if (ready) return [ready.status === 'True' ? 'Ready' : ready.reason || 'Not ready', ready.status === 'True' ? 'good' : 'warn'];
-  if (item.spec?.suspend) return ['Suspended', 'warn'];
-  if (item.status?.health?.status) return [item.status.health.status, item.status.health.status === 'Healthy' ? 'good' : 'warn'];
-  return ['—', ''];
-}
+// The status word and tone of a row lives in status.js (pure, so Node can test and benchmark it);
+// re-exported here because every feature module imports it from the kit.
+export { statusOf } from './status.js';
 
 export const liveKey = item => item.metadata?.uid || `${item.metadata?.namespace || ''}/${item.metadata?.name || ''}`;
 export const liveStamp = item => item.metadata?.resourceVersion || '';

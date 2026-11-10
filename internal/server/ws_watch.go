@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -80,18 +78,13 @@ func isClosed(s *watchSession) bool {
 	return s.closed
 }
 
-func encodeMessage(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), nil
-}
+// A writer keeps its encode buffer between messages; one larger than this is let go afterwards so
+// an idle session does not pin the memory of its largest snapshot chunk.
+const writerBufferKeep = 4 << 20
 
 // writer sends queued messages, one in flight at a time.
 func (s *watchSession) writer() {
+	var buf []byte
 	for {
 		s.mu.Lock()
 		if s.closed {
@@ -118,9 +111,14 @@ func (s *watchSession) writer() {
 		s.queue[0] = nil
 		s.queue = s.queue[1:]
 		s.mu.Unlock()
-		data, err := encodeMessage(next)
+		data, err := appendMessage(buf, next)
 		if err == nil {
 			err = s.conn.Write(s.ctx, websocket.MessageText, data)
+		}
+		if cap(data) <= writerBufferKeep {
+			buf = data
+		} else {
+			buf = nil
 		}
 		if err != nil {
 			s.markClosed()

@@ -1,0 +1,114 @@
+# Measuring Rubban with thousands of pods
+
+Rubban is fast on big clusters by design: lists are windowed, feeds are shared and cached, watch
+events are coalesced. This page is how to check that it stays so. Everything here runs without a
+cluster.
+
+## The fake API server
+
+`cmd/fakeapi` serves N realistic pods (labels, owner, two containers with requests and limits,
+init container, statuses, conditions, node, IP) and a watch stream that modifies pods at a chosen
+rate. The same server backs the Go benchmarks and tests (`internal/live/livetest`).
+
+```bash
+go run ./cmd/fakeapi -pods 2000 -namespaces 20 -churn 50 -kubeconfig /tmp/fakeapi.kubeconfig
+```
+
+- `-churn 50` delivers 50 MODIFIED events per second (a restart counted or readiness flipped);
+  `0` keeps the list still.
+- `-kubeconfig` writes a kubeconfig with one context, `fakeapi`, pointing at the server (no
+  credentials: it answers everyone).
+
+Point the real backend at it from a second terminal:
+
+```bash
+KUBECONFIG=/tmp/fakeapi.kubeconfig go run ./cmd/rubban web
+```
+
+Open the printed URL, pick the `fakeapi` context and the Pods view. Rubban starts its usual
+`kubectl proxy` against the fake server, so the whole path is exercised: proxy, live layer, socket,
+browser.
+
+## Go: the live layer and the socket fan-out
+
+```bash
+go test ./internal/live   -run '^$' -bench . -benchmem
+go test ./internal/server -run '^$' -bench 'Encode|Fanout' -benchmem
+```
+
+Add `-cpuprofile cpu.out -memprofile mem.out` and read them with `go tool pprof -top`.
+
+| Benchmark | What it measures |
+|---|---|
+| `BenchmarkDecodeEvent` | JSON decode of one watch event (a 3.4 KB pod) |
+| `BenchmarkHandleEvent` | decode plus apply of one MODIFIED event against a 2,000-pod watch |
+| `BenchmarkSanitize` | copying one pod without `managedFields` |
+| `BenchmarkFlush` | one coalesced batch of 50 upserts delivered to a subscriber |
+| `BenchmarkSnapshot` | a full LIST of 2,000 pods over HTTP (four pages of 500), sanitised, delivered as one Reset. The fake server's own JSON encoding is included, so read this one for trend, not absolute cost |
+| `BenchmarkEncodeItemsChunk` | encoding one `{type:'items'}` message of 250 pods, the unit of the initial list |
+| `BenchmarkEncodeChanges` | encoding one `{type:'changes'}` message of 10 upserts |
+| `BenchmarkResetFanout3` | a 2,000-pod snapshot encoded and written to three open sockets (three views of one feed) |
+| `BenchmarkChangesFanout3` | one batch of 50 modified pods written to three sockets |
+
+Numbers on an Intel Core Ultra 7 165H, Go 1.26, before (0.14.1) and after the socket encoder:
+
+| Benchmark | 0.14.1 | now |
+|---|---|---|
+| DecodeEvent | 39.9 µs, 533 allocs | unchanged |
+| HandleEvent | 41.2 µs, 537 allocs | unchanged |
+| Flush (50 upserts) | 52.9 µs, 320 allocs | unchanged |
+| EncodeItemsChunk (250 pods) | 7.20 ms, 90,186 allocs | 3.4 ms, ~430 allocs |
+| EncodeChanges (10 upserts) | 268 µs, 3,588 allocs | 120 µs, 13 allocs |
+| ResetFanout3 (2,000 pods × 3 sockets) | 80.4 ms, 140 MB, 2.15 M allocs | 36 ms, 48 MB, 2.9 k allocs |
+| ChangesFanout3 (50 pods × 3 sockets) | 2.47 ms, 3.6 MB, 53,887 allocs | 1.0 ms, 1.0 MB, 276 allocs |
+
+What the profile said: decoding a watch event is `encoding/json` building a tree of maps (about
+530 allocations per pod) and is the floor for the live layer; applying the event costs about a
+microsecond on top. Writing to the socket was the expensive side: `encoding/json` encodes a map by
+reflection and sorts every object's keys, 29 µs and 360 allocations per pod, once per open socket,
+and each chunk grew a fresh buffer. The socket now has its own encoder for the value types a
+decoded object holds (`internal/server/ws_encode.go`, identical output up to key order, with
+`encoding/json` as the fallback for anything else) and each session reuses one buffer.
+
+## Browser code: the pure hot path in Node
+
+```bash
+node scripts/bench-ui.mjs          # 2,000 pods
+node scripts/bench-ui.mjs 10000
+```
+
+Each line is the median of one operation over the whole list. With 2,000 pods on the machine above
+(Node 24):
+
+| Operation | ms |
+|---|---|
+| apply a batch of 50 upserts to the feed's Map and list its values | 0.01 |
+| sort the list by namespace and name (what every batch does) | 0.65 to 0.73 |
+| health facet counts plus row tones (four `healthTone` passes) | 0.88 |
+| `statusOf` over the list | 0.59 |
+| `podResources` over the list, new objects (first time) / cached | 5.8 / 0.04 |
+| build the search text of every row (once per object) / filter by a needle | 0.80 / 0.17 |
+| `windowRange` for 1,000 scroll positions | 0.03 |
+
+None of these is where time goes: a watch batch costs the browser about two milliseconds of
+script per table, and `podResources` is paid once per changed object, not per batch. Caching
+`statusOf` per object was tried and dropped, because filling a WeakMap for 2,000 new objects costs
+more (2.6 ms) than computing the status does. The browser's remaining cost is building and
+laying out the rows on screen, which the windowed table already limits to the visible rows plus
+a margin.
+
+## Browser: what to look at by hand
+
+There is no browser automation in this repository, so paint and layout are measured in the
+browser itself:
+
+1. Start `fakeapi` with `-churn 50` and `rubban web` as above; open the Pods view.
+2. Open DevTools › Performance, record ten seconds, stop.
+3. Look for **long tasks** (over 50 ms) in the main thread. Idle with churn there should be none;
+   the 120 ms flushes of the feed should show as short script blocks followed by a small layout.
+4. In the Memory panel, take two heap snapshots a minute apart: the feed holds one object per pod
+   and the table a few dozen row elements; neither should grow with time.
+
+To compare with 0.10.0's numbers (pods list 60–110 ms, overview 60–110 ms), measure "time to
+first rows" as the gap between the navigation click and the first `paint` after the `synced`
+socket message in the Performance panel.
