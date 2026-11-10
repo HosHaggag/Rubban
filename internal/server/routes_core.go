@@ -16,6 +16,7 @@ import (
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/validate"
+	"github.com/HosHaggag/rubban/internal/yamlutil"
 )
 
 var (
@@ -251,7 +252,7 @@ func (b *Backend) routeResource(q *request) (any, int, error) {
 			if err != nil {
 				return "", err
 			}
-			return objectYAML(raw)
+			return yamlutil.ObjectYAML(raw)
 		}, func() (string, error) {
 			res, err := b.kube(q.ctx, append(args, "--output=yaml"), RunOptions{})
 			return res.Stdout, err

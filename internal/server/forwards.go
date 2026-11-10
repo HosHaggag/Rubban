@@ -16,6 +16,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/procutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -49,7 +50,7 @@ type execChild struct {
 	once sync.Once
 }
 
-func (c *execChild) kill() { c.once.Do(func() { killProcess(c.proc) }) }
+func (c *execChild) kill() { c.once.Do(func() { procutil.Kill(c.proc) }) }
 
 // spawnChild is the real spawner: no shell, own process group, tracked so Backend.Close kills it.
 func (b *Backend) spawnChild(command string, args, env []string, hooks childHooks) (childProc, error) {
@@ -62,7 +63,7 @@ func (b *Backend) spawnChild(command string, args, env []string, hooks childHook
 		}
 	}
 	cmd := exec.Command(command, args...)
-	configureCommand(cmd)
+	procutil.Configure(cmd)
 	cmd.Env = env
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -630,7 +631,7 @@ func (s *fwdState) persist() {
 	data, err := json.MarshalIndent(saved, "", "  ")
 	if err == nil {
 		if err = os.MkdirAll(s.b.dataDir, 0o700); err == nil {
-			err = writeFileAtomic(s.savePath(), data, 0o600, 8)
+			err = procutil.WriteFileAtomic(s.savePath(), data, 0o600, 8)
 		}
 	}
 	if err != nil {

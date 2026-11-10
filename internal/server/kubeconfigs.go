@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/procutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -164,7 +165,7 @@ func (s *kubeconfigStore) writeIndexLocked(entries []KubeconfigEntry) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(s.indexPath(), append(data, '\n'), 0o600, 4); err != nil {
+	if err := procutil.WriteFileAtomic(s.indexPath(), append(data, '\n'), 0o600, 4); err != nil {
 		return err
 	}
 	s.valid = false
@@ -263,7 +264,7 @@ func (s *kubeconfigStore) add(name, content, source, fileName string, existing k
 	if label == "" {
 		label = "Imported kubeconfig"
 	}
-	entry := KubeconfigEntry{ID: randomHex(8), Name: label, Source: "paste", AddedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), Contexts: names.Contexts}
+	entry := KubeconfigEntry{ID: procutil.RandomHex(8), Name: label, Source: "paste", AddedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), Contexts: names.Contexts}
 	if source == "file" {
 		entry.Source = "file"
 		entry.FileName = clip(fileName, 200)

@@ -1,4 +1,5 @@
-package server
+// Package yamlutil renders decoded Kubernetes objects as YAML in the field order kubectl uses.
+package yamlutil
 
 import (
 	"bytes"
@@ -65,9 +66,9 @@ func jsonNode(dec *json.Decoder) (*yaml.Node, error) {
 	return nil, fmt.Errorf("unexpected JSON token %v", tok)
 }
 
-// objectYAML renders a Kubernetes object as YAML the way kubectl does: apiVersion, kind and
+// ObjectYAML renders a Kubernetes object as YAML the way kubectl does: apiVersion, kind and
 // metadata first, everything else in source order.
-func objectYAML(raw []byte) (string, error) {
+func ObjectYAML(raw []byte) (string, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	root, err := jsonNode(dec)

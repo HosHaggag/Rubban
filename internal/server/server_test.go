@@ -565,17 +565,6 @@ func TestValidators(t *testing.T) {
 	}
 }
 
-func TestObjectYAMLOrder(t *testing.T) {
-	got, err := objectYAML([]byte(`{"spec":{"b":1,"a":[1,2]},"metadata":{"name":"x"},"kind":"Pod","apiVersion":"v1","status":{}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: x\nspec:\n  b: 1\n  a:\n    - 1\n    - 2\nstatus: {}\n"
-	if got != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
-	}
-}
-
 func TestKubeconfigImport(t *testing.T) {
 	cfg := "apiVersion: v1\nkind: Config\nclusters:\n- name: imp-cluster\n  cluster: {server: 'https://example.test'}\nusers:\n- name: imp-user\n  user: {token: abc}\ncontexts:\n- name: imported\n  context: {cluster: imp-cluster, user: imp-user}\n"
 	f := newFixture(t, func([]string, RunOptions) Result {

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/procutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
@@ -131,7 +132,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd := exec.Command(tool, args...)
-	configureCommand(cmd)
+	procutil.Configure(cmd)
 	cmd.Env = b.kubeEnv()
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
@@ -150,7 +151,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	go func() { <-ctx.Done(); killProcess(cmd.Process) }()
+	go func() { <-ctx.Done(); procutil.Kill(cmd.Process) }()
 	var wmu sync.Mutex
 	var wg sync.WaitGroup
 	pipe := func(rd io.Reader) {

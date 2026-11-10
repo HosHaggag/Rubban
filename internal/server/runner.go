@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/procutil"
 )
 
 const (
@@ -74,7 +75,7 @@ func (p *processes) killAll() {
 	p.done = true
 	p.mu.Unlock()
 	for _, proc := range all {
-		killProcess(proc)
+		procutil.Kill(proc)
 	}
 }
 
@@ -103,13 +104,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 
 func (b *Backend) execRunner(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
 	cmd := exec.Command(command, args...)
-	configureCommand(cmd)
+	procutil.Configure(cmd)
 	cmd.Env = opts.Env
 	cmd.Dir = opts.Dir
 	cmd.Stdin = strings.NewReader(opts.Input)
 	var total atomic.Int64
 	var once sync.Once
-	kill := func() { once.Do(func() { killProcess(cmd.Process) }) }
+	kill := func() { once.Do(func() { procutil.Kill(cmd.Process) }) }
 	out := &limitedBuffer{max: int64(opts.MaxBytes), shared: &total, onLimit: kill}
 	errb := &limitedBuffer{max: int64(opts.MaxBytes), shared: &total, onLimit: kill}
 	cmd.Stdout = out

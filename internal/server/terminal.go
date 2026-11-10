@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/procutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -453,7 +454,7 @@ func startPipeProcess(spec terminalSpec, track func(*os.Process) func()) (termin
 		return nil, err
 	}
 	cmd := exec.Command(spec.Command, spec.Args...)
-	configureCommand(cmd)
+	procutil.Configure(cmd)
 	cmd.Env, cmd.Dir = spec.Env, spec.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, outW
 	err = cmd.Start()
@@ -481,7 +482,7 @@ func (p *pipeProcess) Wait() (int, error) {
 
 func (p *pipeProcess) Kill() {
 	if !p.exited.Load() {
-		killProcess(p.cmd.Process)
+		procutil.Kill(p.cmd.Process)
 	}
 }
 

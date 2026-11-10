@@ -1,43 +1,13 @@
 package server
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/procutil"
 )
-
-func randomHex(n int) string {
-	buf := make([]byte, n)
-	_, _ = rand.Read(buf)
-	return hex.EncodeToString(buf)
-}
-
-// writeFileAtomic writes data to path through an exclusively created temporary file and a rename.
-func writeFileAtomic(path string, data []byte, mode os.FileMode, tmpBytes int) error {
-	tmp := path + "." + randomHex(tmpBytes) + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
 
 func (b *Backend) preferencesPath() string { return filepath.Join(b.dataDir, "preferences.json") }
 
@@ -79,7 +49,7 @@ func (b *Backend) writePreferences(value map[string]any) (map[string]any, error)
 	if err := os.MkdirAll(b.dataDir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(b.preferencesPath(), append(data, '\n'), 0o600, 6); err != nil {
+	if err := procutil.WriteFileAtomic(b.preferencesPath(), append(data, '\n'), 0o600, 6); err != nil {
 		return nil, err
 	}
 	return value, nil

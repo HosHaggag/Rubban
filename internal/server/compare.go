@@ -9,6 +9,7 @@ import (
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
+	"github.com/HosHaggag/rubban/internal/yamlutil"
 )
 
 // Compare one resource across two clusters (or namespaces): both objects are read, cleaned of the fields
@@ -91,7 +92,7 @@ func compareYAML(o kobj.Obj, includeStatus bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return objectYAML(raw)
+	return yamlutil.ObjectYAML(raw)
 }
 
 type compareResult struct {
