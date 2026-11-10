@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -45,9 +46,10 @@ var resources = map[string]resourceInfo{
 	"events":      {"Event", "/api/v1", ""},
 	"namespaces":  {"Namespace", "/api/v1", ""},
 	"deployments": {"Deployment", "/apis/apps/v1", "apps"},
+	"pods":        {"Pod", "/api/v1", ""},
 }
 
-var pathRE = regexp.MustCompile(`^(/api/v1|/apis/apps/v1)/(?:namespaces/([^/]+)/)?(configmaps|secrets|events|namespaces|deployments)(?:/([^/]+))?$`)
+var pathRE = regexp.MustCompile(`^(/api/v1|/apis/apps/v1)/(?:namespaces/([^/]+)/)?(configmaps|secrets|events|namespaces|deployments|pods)(?:/([^/]+))?$`)
 var evictRE = regexp.MustCompile(`^/api/v1/namespaces/([^/]+)/pods/([^/]+)/eviction$`)
 
 // Server is the fake API server.
@@ -71,12 +73,29 @@ type Server struct {
 	pageSize        int
 }
 
-// New starts the server.
+// New starts the server on a random loopback port.
 func New() *Server {
-	s := &Server{store: map[string]Object{}, watchers: map[*watcher]struct{}{}, rv: 100,
-		forbidden: map[string]bool{}, forbidWatch: map[string]bool{}, failNext: map[string]failure{}, pageSize: 2}
+	s := newServer()
 	s.Server = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
+}
+
+// NewOn starts the server on a fixed address such as 127.0.0.1:18080 (the standalone fake API).
+func NewOn(addr string) (*Server, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	s := newServer()
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.handle))
+	s.Server.Listener = listener
+	s.Server.Start()
+	return s, nil
+}
+
+func newServer() *Server {
+	return &Server{store: map[string]Object{}, watchers: map[*watcher]struct{}{}, rv: 100,
+		forbidden: map[string]bool{}, forbidWatch: map[string]bool{}, failNext: map[string]failure{}, pageSize: 2}
 }
 
 // BaseURL is the API root (what the kubectl proxy's base URL would be).
