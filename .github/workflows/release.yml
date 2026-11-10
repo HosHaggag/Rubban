@@ -120,6 +120,13 @@ jobs:
           path: release
           merge-multiple: true
       - run: go run ./cmd/buildtool write-manifest release
+      # Sign latest.json (what the in-app updater verifies), SHA256SUMS.txt and every download.
+      # `sign` fails when the secret is empty, so a release is never published unsigned.
+      - name: Sign the release files
+        env:
+          RUBBAN_SIGNING_KEY: ${{ secrets.RUBBAN_SIGNING_KEY }}
+        run: go run ./cmd/buildtool sign release/latest.json release/SHA256SUMS.txt release/*.zip release/*.exe
+      - run: go run ./cmd/buildtool verify release/latest.json release/SHA256SUMS.txt
       - run: go run ./cmd/buildtool release-notes "${{ needs.check.outputs.version }}" > notes.md
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
