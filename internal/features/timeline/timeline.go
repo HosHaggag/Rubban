@@ -1,14 +1,20 @@
-package server
+// Package timeline serves the two change-timeline sources the live feeds do not carry:
+// /api/timeline/config (ConfigMap and Secret write times, metadata only) and /api/timeline/helm
+// (the revision history of every release in scope).
+package timeline
 
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
@@ -28,22 +34,32 @@ const (
 	timelineHelmConcurrency = 6
 )
 
+// backend is what the two routes need from the server: raw API reads, the tool table and helm.
+type backend interface {
+	server.Cluster
+	server.Tools
+	server.Helm
+}
+
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "GET" {
 			return nil, 0, false, nil
 		}
 		switch q.Route {
 		case "/api/timeline/config":
-			v, err := b.routeTimelineConfig(q)
+			v, err := routeTimelineConfig(b, q)
 			return v, 200, true, err
 		case "/api/timeline/helm":
-			v, err := b.routeTimelineHelm(q)
+			v, err := routeTimelineHelm(b, q)
 			return v, 200, true, err
 		}
 		return nil, 0, false, nil
 	})
 }
+
+// pathEscape escapes one URL path segment like encodeURIComponent.
+func pathEscape(s string) string { return strings.ReplaceAll(url.PathEscape(s), "+", "%2B") }
 
 // configWrite is one managedFields entry reduced to who wrote the object, how and when.
 type configWrite struct {
@@ -92,7 +108,7 @@ func configEntries(kind string, list any) []configEntry {
 	return out
 }
 
-func (b *Backend) routeTimelineConfig(q *Request) (any, error) {
+func routeTimelineConfig(b server.Cluster, q *server.Request) (any, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
@@ -113,7 +129,7 @@ func (b *Backend) routeTimelineConfig(q *Request) (any, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			lists[i], errs[i] = b.metadataList(q.Ctx, kubeContext, "/api/v1"+scope+"/"+k.plural)
+			lists[i], errs[i] = metadataList(q.Ctx, b, kubeContext, "/api/v1"+scope+"/"+k.plural)
 		}()
 	}
 	wg.Wait()
@@ -136,8 +152,8 @@ func (b *Backend) routeTimelineConfig(q *Request) (any, error) {
 // metadataList lists an API collection as PartialObjectMetadata, so object bodies (Secret data
 // included) never leave the API server. The kubectl fallback cannot ask for that and reads the full
 // list, which configEntries reduces to metadata before anything is returned.
-func (b *Backend) metadataList(ctx context.Context, kubeContext, apiPath string) (any, error) {
-	return b.RawGet(ctx, kubeContext, apiPath, RawOptions{Accept: MetadataOnlyAccept})
+func metadataList(ctx context.Context, c server.Cluster, kubeContext, apiPath string) (any, error) {
+	return c.RawGet(ctx, kubeContext, apiPath, server.RawOptions{Accept: server.MetadataOnlyAccept})
 }
 
 // helmRevision is one entry of `helm history`.
@@ -160,7 +176,7 @@ type helmTimelineRelease struct {
 	Error     string         `json:"error,omitempty"`
 }
 
-func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
+func routeTimelineHelm(b backend, q *server.Request) (any, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
@@ -175,11 +191,11 @@ func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
 	if _, err := b.RequireTool("helm"); err != nil {
 		return empty("Helm is not installed, so Helm releases are not on the timeline."), nil
 	}
-	res, err := b.Helm(q.Ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), RunOptions{})
+	res, err := b.Helm(q.Ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), server.RunOptions{})
 	if err != nil {
 		return empty("Helm releases: " + apierr.ShortError(err)), nil
 	}
-	parsed, err := parseJSON(res, "Helm")
+	parsed, err := kobj.ParseJSON(res.Stdout, "Helm")
 	if err != nil {
 		return nil, err
 	}
@@ -211,12 +227,12 @@ func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			rel := &releases[i]
-			res, err := b.Helm(q.Ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + itoa(timelineHelmRevisions), "--output=json"}, RunOptions{})
+			res, err := b.Helm(q.Ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + strconv.Itoa(timelineHelmRevisions), "--output=json"}, server.RunOptions{})
 			if err != nil {
 				rel.Error = apierr.ShortError(err)
 				return
 			}
-			history, err := parseJSON(res, "Helm")
+			history, err := kobj.ParseJSON(res.Stdout, "Helm")
 			if err != nil {
 				rel.Error = apierr.ShortError(err)
 				return
@@ -235,7 +251,7 @@ func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
 		}
 	}
 	if truncated {
-		warnings = append(warnings, "Only the "+itoa(timelineHelmReleases)+" most recently updated Helm releases are on the timeline.")
+		warnings = append(warnings, "Only the "+strconv.Itoa(timelineHelmReleases)+" most recently updated Helm releases are on the timeline.")
 	}
 	return kobj.Obj{"releases": releases, "warnings": warnings, "truncated": truncated}, nil
 }
