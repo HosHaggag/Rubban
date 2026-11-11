@@ -1,4 +1,6 @@
-package server
+// Package compare serves POST /api/compare: one resource read from two clusters or namespaces,
+// cleaned of the fields that always differ, as YAML for a side-by-side diff.
+package compare
 
 import (
 	"context"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/HosHaggag/rubban/internal/yamlutil"
 )
@@ -100,8 +103,8 @@ type compareResult struct {
 	err  error
 }
 
-func (b *Backend) compareSideYAML(ctx context.Context, s compareSide, includeStatus bool) compareResult {
-	o, err := b.GetObject(ctx, s.context, s.resource, s.namespace, s.name)
+func compareSideYAML(ctx context.Context, c server.Cluster, s compareSide, includeStatus bool) compareResult {
+	o, err := c.GetObject(ctx, s.context, s.resource, s.namespace, s.name)
 	if err != nil {
 		return compareResult{err: err}
 	}
@@ -116,7 +119,13 @@ func sideMeta(s compareSide) kobj.Obj {
 	return kobj.Obj{"context": s.context, "namespace": s.namespace, "resource": s.resource, "name": s.name}
 }
 
-func (b *Backend) routeCompare(q *Request) (any, int, error) {
+// backend is what the route needs from the server: object reads and the credential book.
+type backend interface {
+	server.Cluster
+	server.Credentials
+}
+
+func routeCompare(b backend, q *server.Request) (any, int, error) {
 	left, err := parseCompareSide(q.Body["left"], "left side")
 	if err != nil {
 		return nil, 0, err
@@ -132,7 +141,7 @@ func (b *Backend) routeCompare(q *Request) (any, int, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = b.compareSideYAML(q.Ctx, s, includeStatus)
+			results[i] = compareSideYAML(q.Ctx, b, s, includeStatus)
 		}()
 	}
 	wg.Wait()
@@ -157,11 +166,11 @@ func (b *Backend) routeCompare(q *Request) (any, int, error) {
 }
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "POST" || q.Route != "/api/compare" {
 			return nil, 0, false, nil
 		}
-		v, status, err := b.routeCompare(q)
+		v, status, err := routeCompare(b, q)
 		return v, status, true, err
 	})
 }

@@ -1,4 +1,4 @@
-package server
+package compare
 
 import (
 	"reflect"
@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 func deployment(image string, replicas int, extraMeta map[string]any) map[string]any {
@@ -90,24 +92,24 @@ func TestCompareYAMLIsSortedAndStable(t *testing.T) {
 	}
 }
 
-func compareFixture(t *testing.T, prod, staging map[string]any, prodErr, stagingErr string) *fixture {
+func compareFixture(t *testing.T, prod, staging map[string]any, prodErr, stagingErr string) *servertest.Fixture {
 	t.Helper()
-	return newFixture(t, func(args []string, _ RunOptions) Result {
+	return servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
 		for _, a := range args {
 			switch a {
 			case "--context=prod":
 				if prodErr != "" {
-					return Result{Stderr: prodErr, Code: 1}
+					return server.Result{Stderr: prodErr, Code: 1}
 				}
-				return out(prod, 0)
+				return servertest.Out(prod, 0)
 			case "--context=staging":
 				if stagingErr != "" {
-					return Result{Stderr: stagingErr, Code: 1}
+					return server.Result{Stderr: stagingErr, Code: 1}
 				}
-				return out(staging, 0)
+				return servertest.Out(staging, 0)
 			}
 		}
-		return Result{Stderr: "unexpected " + strings.Join(args, " "), Code: 1}
+		return server.Result{Stderr: "unexpected " + strings.Join(args, " "), Code: 1}
 	})
 }
 
@@ -124,7 +126,7 @@ func compareBody(extra map[string]any) map[string]any {
 
 func TestCompareReadsBothSidesAndReturnsCleanYAML(t *testing.T) {
 	f := compareFixture(t, deployment("api:1.4", 6, nil), deployment("api:1.5", 2, nil), "", "")
-	res := f.post("/api/compare", compareBody(nil))
+	res := f.Post("/api/compare", compareBody(nil))
 	if res.Status != 200 {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
@@ -141,10 +143,10 @@ func TestCompareReadsBothSidesAndReturnsCleanYAML(t *testing.T) {
 	if !reflect.DeepEqual(res.Value["leftMeta"], wantLeft) || res.Value["rightMeta"].(map[string]any)["namespace"] != "apps-stg" || res.Value["leftError"] != nil {
 		t.Fatalf("%v", res.Value)
 	}
-	if len(f.calls) != 2 || !contains(f.calls[0].Args, "get") && !contains(f.calls[1].Args, "get") {
-		t.Fatalf("calls %v", f.calls)
+	if calls := f.Commands(); len(calls) != 2 || !servertest.HasArg(calls[0].Args, "get") && !servertest.HasArg(calls[1].Args, "get") {
+		t.Fatalf("calls %v", calls)
 	}
-	withStatus := f.post("/api/compare", compareBody(map[string]any{"includeStatus": true}))
+	withStatus := f.Post("/api/compare", compareBody(map[string]any{"includeStatus": true}))
 	if !strings.Contains(withStatus.Value["left"].(string), "availableReplicas: 6") || withStatus.Value["includeStatus"] != true {
 		t.Fatalf("%v", withStatus.Value["left"])
 	}
@@ -152,12 +154,12 @@ func TestCompareReadsBothSidesAndReturnsCleanYAML(t *testing.T) {
 
 func TestCompareReportsAFailureOnItsOwnSide(t *testing.T) {
 	f := compareFixture(t, deployment("api:1", 1, nil), nil, "", `Error from server (NotFound): deployments.apps "api" not found`)
-	res := f.post("/api/compare", compareBody(nil))
+	res := f.Post("/api/compare", compareBody(nil))
 	if res.Status != 200 || res.Value["leftError"] != nil || res.Value["left"] == "" || res.Value["right"] != "" || !strings.Contains(res.Value["rightError"].(string), "not found") {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
 	both := compareFixture(t, nil, nil, "Unable to connect to the server: getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1", "forbidden")
-	res = both.post("/api/compare", compareBody(nil))
+	res = both.Post("/api/compare", compareBody(nil))
 	if res.Status != 502 || res.Value["code"] != "credentials" {
 		t.Fatalf("both failing is an error: %d %v", res.Status, res.Value)
 	}
@@ -168,7 +170,7 @@ func TestCompareRefusesSecretsAndInvalidInput(t *testing.T) {
 	for _, resource := range []string{"secrets", "secrets.v1", "secret"} {
 		body := compareBody(nil)
 		body["right"].(map[string]any)["resource"] = resource
-		if res := f.post("/api/compare", body); res.Status != 400 || !strings.Contains(res.Value["error"].(string), "Secrets cannot be compared") {
+		if res := f.Post("/api/compare", body); res.Status != 400 || !strings.Contains(res.Value["error"].(string), "Secrets cannot be compared") {
 			t.Errorf("%s: %d %v", resource, res.Status, res.Value)
 		}
 	}
@@ -183,18 +185,18 @@ func TestCompareRefusesSecretsAndInvalidInput(t *testing.T) {
 	for name, mutate := range cases {
 		body := compareBody(nil)
 		mutate(body)
-		if res := f.post("/api/compare", body); res.Status != 400 {
+		if res := f.Post("/api/compare", body); res.Status != 400 {
 			t.Errorf("%s: %d", name, res.Status)
 		}
 	}
-	if len(f.calls) != 0 {
-		t.Fatalf("nothing may run for refused input: %d calls", len(f.calls))
+	if calls := f.Commands(); len(calls) != 0 {
+		t.Fatalf("nothing may run for refused input: %d calls", len(calls))
 	}
 	// A Secret that comes back from a differently named resource is refused too.
 	g := compareFixture(t, map[string]any{"kind": "Secret", "metadata": map[string]any{"name": "x"}, "data": map[string]any{"k": "dg=="}}, deployment("a", 1, nil), "", "")
 	body := compareBody(nil)
 	body["left"].(map[string]any)["resource"] = "opaquethings"
-	res := g.post("/api/compare", body)
+	res := g.Post("/api/compare", body)
 	if res.Status != 400 || strings.Contains(string(res.Raw), "dg==") {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
