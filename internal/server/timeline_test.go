@@ -171,3 +171,7 @@ func TestInt64OfAny(t *testing.T) {
 		}
 	}
 }
+
+func helmCalls(x *xfixture, first string) []call {
+	return x.find(func(a []string) bool { return len(a) > 0 && a[0] == first })
+}

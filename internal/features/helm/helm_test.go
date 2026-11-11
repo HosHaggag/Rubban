@@ -1,23 +1,27 @@
-package server
+package helm_test
 
 import (
 	"reflect"
 	"strings"
 	"testing"
+
+	_ "github.com/HosHaggag/rubban/internal/features/helm"
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
-func helmCalls(x *xfixture, first string) []call {
-	return x.find(func(a []string) bool { return len(a) > 0 && a[0] == first })
+func helmCalls(x *servertest.Fixture, first string) []servertest.Call {
+	return x.Find(func(a []string) bool { return len(a) > 0 && a[0] == first })
 }
 
 func TestHelmListUsesAllNamespacesAndToleratesAnEmptyRepositoryList(t *testing.T) {
-	x := newXFixture(t, func(c call) Result {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
 		if c.Args[0] == "repo" {
-			return Result{Stderr: "no repositories to show", Code: 1}
+			return server.Result{Stderr: "no repositories to show", Code: 1}
 		}
-		return out([]any{map[string]any{"name": "web"}}, 0)
+		return servertest.Out([]any{map[string]any{"name": "web"}}, 0)
 	})
-	res := x.get("/api/helm?context=dev&namespace=*")
+	res := x.Get("/api/helm?context=dev&namespace=*")
 	if res.Status != 200 {
 		t.Fatalf("status %d %s", res.Status, res.Raw)
 	}
@@ -25,40 +29,40 @@ func TestHelmListUsesAllNamespacesAndToleratesAnEmptyRepositoryList(t *testing.T
 		t.Fatalf("body %s", res.Raw)
 	}
 	list := helmCalls(x, "list")
-	if len(list) != 1 || !hasArg(list[0].Args, "--all-namespaces") || !hasArg(list[0].Args, "--kube-context=dev") || list[0].Command != "test-helm" {
+	if len(list) != 1 || !servertest.HasArg(list[0].Args, "--all-namespaces") || !servertest.HasArg(list[0].Args, "--kube-context=dev") || list[0].Command != "test-helm" {
 		t.Fatalf("list call %v", list)
 	}
-	one := x.get("/api/helm?context=dev&namespace=apps")
-	if one.Status != 200 || !hasArg(helmCalls(x, "list")[1].Args, "--namespace=apps") {
+	one := x.Get("/api/helm?context=dev&namespace=apps")
+	if one.Status != 200 || !servertest.HasArg(helmCalls(x, "list")[1].Args, "--namespace=apps") {
 		t.Fatalf("namespace list %d %v", one.Status, helmCalls(x, "list"))
 	}
 }
 
 func TestHelmListFailureAndRepositoryWarning(t *testing.T) {
-	x := newXFixture(t, func(c call) Result {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
 		if c.Args[0] == "list" {
-			return fail("Error: Kubernetes cluster unreachable")
+			return servertest.Fail("Error: Kubernetes cluster unreachable")
 		}
-		return out([]any{}, 0)
+		return servertest.Out([]any{}, 0)
 	})
-	res := x.get("/api/helm?context=dev")
+	res := x.Get("/api/helm?context=dev")
 	if res.Status != 502 || !strings.Contains(res.Value["error"].(string), "cluster unreachable") {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
-	if x.get("/api/helm").Status != 400 {
+	if x.Get("/api/helm").Status != 400 {
 		t.Fatal("context is required")
 	}
 }
 
 func TestHelmChartBrowserListsChartsAndReportsAnEmptySetupWithoutFailing(t *testing.T) {
 	charts := []any{map[string]any{"name": "bitnami/nginx", "version": "18.1.0", "app_version": "1.27.1", "description": "NGINX Open Source"}}
-	x := newXFixture(t, func(c call) Result {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
 		if c.Args[0] == "search" {
-			return out(charts, 0)
+			return servertest.Out(charts, 0)
 		}
-		return out([]any{map[string]any{"name": "bitnami", "url": "https://charts.bitnami.com/bitnami"}}, 0)
+		return servertest.Out([]any{map[string]any{"name": "bitnami", "url": "https://charts.bitnami.com/bitnami"}}, 0)
 	})
-	res := x.get("/api/helm/charts")
+	res := x.Get("/api/helm/charts")
 	if res.Status != 200 || !reflect.DeepEqual(res.Value["charts"], charts) {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
@@ -70,32 +74,32 @@ func TestHelmChartBrowserListsChartsAndReportsAnEmptySetupWithoutFailing(t *test
 		t.Fatalf("search %v", search)
 	}
 
-	none := newXFixture(t, func(call) Result { return fail("Error: no repositories configured") })
-	empty := none.get("/api/helm/charts")
+	none := servertest.New(t, func(servertest.Call) server.Result { return servertest.Fail("Error: no repositories configured") })
+	empty := none.Get("/api/helm/charts")
 	if empty.Status != 200 || !reflect.DeepEqual(empty.Value, map[string]any{"charts": []any{}, "repositories": []any{}, "warnings": []any{}}) {
 		t.Fatalf("%d %s", empty.Status, empty.Raw)
 	}
-	broken := newXFixture(t, func(call) Result { return fail("Error: repo index is corrupt") })
-	if w := broken.get("/api/helm/charts").Value["warnings"].([]any); len(w) != 2 || w[0] != "Error: repo index is corrupt" {
+	broken := servertest.New(t, func(servertest.Call) server.Result { return servertest.Fail("Error: repo index is corrupt") })
+	if w := broken.Get("/api/helm/charts").Value["warnings"].([]any); len(w) != 2 || w[0] != "Error: repo index is corrupt" {
 		t.Fatalf("warnings %v", w)
 	}
 }
 
 func TestHelmChartDetails(t *testing.T) {
-	x := newXFixture(t, func(c call) Result {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
 		switch c.Args[0] + " " + c.Args[1] {
 		case "show readme":
-			return Result{Stdout: "# nginx"}
+			return server.Result{Stdout: "# nginx"}
 		case "show values":
-			return fail("Error: values missing")
+			return servertest.Fail("Error: values missing")
 		}
-		return out([]any{
+		return servertest.Out([]any{
 			map[string]any{"name": "bitnami/nginx", "version": "18.1.0", "app_version": "1.27.1", "description": "NGINX"},
 			map[string]any{"name": "bitnami/nginx-ingress", "version": "9.9.9"},
 			map[string]any{"name": "bitnami/nginx", "version": "18.0.0"},
 		}, 0)
 	})
-	res := x.get("/api/helm/chart?chart=bitnami/nginx")
+	res := x.Get("/api/helm/chart?chart=bitnami/nginx")
 	if res.Status != 200 {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
@@ -109,19 +113,19 @@ func TestHelmChartDetails(t *testing.T) {
 	if w := res.Value["warnings"].([]any); len(w) != 1 || !strings.Contains(w[0].(string), "values missing") {
 		t.Fatalf("warnings %v", w)
 	}
-	show := x.find(func(a []string) bool { return a[0] == "show" && a[1] == "readme" })
+	show := x.Find(func(a []string) bool { return a[0] == "show" && a[1] == "readme" })
 	if len(show) != 1 || show[0].Opts.MaxBytes != 4*1024*1024 {
 		t.Fatalf("show readme %v", show)
 	}
-	pinned := x.get("/api/helm/chart?chart=bitnami/nginx&version=17.0.0")
+	pinned := x.Get("/api/helm/chart?chart=bitnami/nginx&version=17.0.0")
 	if pinned.Value["version"] != "17.0.0" {
 		t.Fatalf("version %v", pinned.Value["version"])
 	}
-	if !hasArg(x.find(func(a []string) bool { return a[0] == "show" })[len(x.find(func(a []string) bool { return a[0] == "show" }))-1].Args, "--version=17.0.0") {
+	if !servertest.HasArg(x.Find(func(a []string) bool { return a[0] == "show" })[len(x.Find(func(a []string) bool { return a[0] == "show" }))-1].Args, "--version=17.0.0") {
 		t.Fatal("version flag not passed")
 	}
 	for _, bad := range []string{"nginx", "../x/y", "a/b/c", "-x/y"} {
-		if r := x.get("/api/helm/chart?chart=" + bad); r.Status != 400 {
+		if r := x.Get("/api/helm/chart?chart=" + bad); r.Status != 400 {
 			t.Fatalf("%s: %d", bad, r.Status)
 		}
 	}
@@ -129,22 +133,22 @@ func TestHelmChartDetails(t *testing.T) {
 
 func TestHelmReleaseDetails(t *testing.T) {
 	manifest := "---\n# Source: web/templates/svc.yaml\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  namespace: apps\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n---\n\n---\nnot: [valid\n---\nkind: Orphan\n"
-	x := newXFixture(t, func(c call) Result {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
 		switch {
-		case c.Args[0] == "get" && c.Args[1] == "values" && hasArg(c.Args, "--all"):
-			return Result{Stdout: "all: true\n"}
+		case c.Args[0] == "get" && c.Args[1] == "values" && servertest.HasArg(c.Args, "--all"):
+			return server.Result{Stdout: "all: true\n"}
 		case c.Args[0] == "get" && c.Args[1] == "values":
-			return Result{Stdout: "replicas: 2\n"}
+			return server.Result{Stdout: "replicas: 2\n"}
 		case c.Args[0] == "get" && c.Args[1] == "notes":
-			return Result{Stderr: "Error: no notes", Code: 1}
+			return server.Result{Stderr: "Error: no notes", Code: 1}
 		case c.Args[0] == "get" && c.Args[1] == "manifest":
-			return Result{Stdout: manifest}
+			return server.Result{Stdout: manifest}
 		case c.Args[0] == "history":
-			return out([]any{map[string]any{"revision": 1}}, 0)
+			return servertest.Out([]any{map[string]any{"revision": 1}}, 0)
 		}
-		return fail("unexpected")
+		return servertest.Fail("unexpected")
 	})
-	res := x.get("/api/helm/release?context=dev&namespace=apps&name=web")
+	res := x.Get("/api/helm/release?context=dev&namespace=apps&name=web")
 	if res.Status != 200 {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
@@ -162,7 +166,7 @@ func TestHelmReleaseDetails(t *testing.T) {
 	if !reflect.DeepEqual(history.Args, []string{"history", "web", "--kube-context=dev", "--namespace=apps", "--max=50", "--output=json"}) {
 		t.Fatalf("history %v", history.Args)
 	}
-	manifestCall := x.find(func(a []string) bool { return a[0] == "get" && a[1] == "manifest" })[0]
+	manifestCall := x.Find(func(a []string) bool { return a[0] == "get" && a[1] == "manifest" })[0]
 	if manifestCall.Opts.MaxBytes != 16*1024*1024 {
 		t.Fatal("manifest cap")
 	}
@@ -171,28 +175,28 @@ func TestHelmReleaseDetails(t *testing.T) {
 	}
 
 	// Only a history failure is fatal.
-	failing := newXFixture(t, func(c call) Result {
+	failing := servertest.New(t, func(c servertest.Call) server.Result {
 		if c.Args[0] == "history" {
-			return fail("Error: release: not found")
+			return servertest.Fail("Error: release: not found")
 		}
-		return fail("other failure")
+		return servertest.Fail("other failure")
 	})
-	if r := failing.get("/api/helm/release?context=dev&namespace=apps&name=web"); r.Status != 502 || !strings.Contains(r.Value["error"].(string), "not found") {
+	if r := failing.Get("/api/helm/release?context=dev&namespace=apps&name=web"); r.Status != 502 || !strings.Contains(r.Value["error"].(string), "not found") {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
-	if r := x.get("/api/helm/release?context=dev&namespace=apps&name=-bad"); r.Status != 400 {
+	if r := x.Get("/api/helm/release?context=dev&namespace=apps&name=-bad"); r.Status != 400 {
 		t.Fatalf("bad name %d", r.Status)
 	}
 }
 
 func TestHelmMutationsValidateActionsAndSendValuesOnStdin(t *testing.T) {
-	x := newXFixture(t, func(call) Result { return Result{Stdout: "release updated"} })
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stdout: "release updated"} })
 	values := "replicaCount: 2\n"
-	res := x.post("/api/helm", map[string]any{"action": "upgrade", "context": "dev", "namespace": "apps", "name": "web", "chart": "stable/web", "version": "1.2.3", "values": values})
+	res := x.Post("/api/helm", map[string]any{"action": "upgrade", "context": "dev", "namespace": "apps", "name": "web", "chart": "stable/web", "version": "1.2.3", "values": values})
 	if res.Status != 200 || res.Value["output"] != "release updated" {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
-	last := x.last()
+	last := x.Last()
 	if !reflect.DeepEqual(last.Args, []string{"upgrade", "web", "stable/web", "--kube-context=dev", "--namespace=apps", "--version=1.2.3", "--values=-"}) {
 		t.Fatalf("args %v", last.Args)
 	}
@@ -211,16 +215,16 @@ func TestHelmMutationsValidateActionsAndSendValuesOnStdin(t *testing.T) {
 		"values invalid":     {"action": "install", "context": "dev", "name": "x", "chart": "a/b", "values": "a: [b"},
 		"missing release":    {"action": "uninstall", "context": "dev"},
 	} {
-		if r := x.post("/api/helm", body); r.Status != 400 {
+		if r := x.Post("/api/helm", body); r.Status != 400 {
 			t.Fatalf("%s: status %d %s", name, r.Status, r.Raw)
 		}
 	}
-	before := len(x.commands())
-	if r := x.post("/api/helm", map[string]any{"action": "repo-add", "repo": "public", "url": "https://charts.example.com"}); r.Status != 200 {
+	before := len(x.Commands())
+	if r := x.Post("/api/helm", map[string]any{"action": "repo-add", "repo": "public", "url": "https://charts.example.com"}); r.Status != 200 {
 		t.Fatalf("repo-add %d", r.Status)
 	}
-	if len(x.commands()) != before+1 || !reflect.DeepEqual(x.last().Args, []string{"repo", "add", "public", "https://charts.example.com/"}) {
-		t.Fatalf("repo add args %v", x.last().Args)
+	if len(x.Commands()) != before+1 || !reflect.DeepEqual(x.Last().Args, []string{"repo", "add", "public", "https://charts.example.com/"}) {
+		t.Fatalf("repo add args %v", x.Last().Args)
 	}
 	cases := []struct {
 		body map[string]any
@@ -234,23 +238,23 @@ func TestHelmMutationsValidateActionsAndSendValuesOnStdin(t *testing.T) {
 		{map[string]any{"action": "install", "context": "dev", "name": "web", "chart": "oci://registry.example.com/charts/web"}, []string{"install", "web", "oci://registry.example.com/charts/web", "--kube-context=dev"}},
 	}
 	for _, c := range cases {
-		if r := x.post("/api/helm", c.body); r.Status != 200 {
+		if r := x.Post("/api/helm", c.body); r.Status != 200 {
 			t.Fatalf("%v: %d %s", c.body, r.Status, r.Raw)
 		}
-		if got := x.last().Args; !reflect.DeepEqual(got, c.want) || x.last().Opts.Input != "" {
+		if got := x.Last().Args; !reflect.DeepEqual(got, c.want) || x.Last().Opts.Input != "" {
 			t.Fatalf("args %v, want %v", got, c.want)
 		}
 	}
 	// Values are ignored for uninstall and rollback.
-	x.post("/api/helm", map[string]any{"action": "uninstall", "context": "dev", "name": "web", "values": 5})
-	if hasArg(x.last().Args, "--values=-") {
+	x.Post("/api/helm", map[string]any{"action": "uninstall", "context": "dev", "name": "web", "values": 5})
+	if servertest.HasArg(x.Last().Args, "--values=-") {
 		t.Fatal("values sent on uninstall")
 	}
 }
 
 func TestHelmOutputCombinesStdoutAndStderr(t *testing.T) {
-	x := newXFixture(t, func(call) Result { return Result{Stdout: "out\n", Stderr: "warn\n"} })
-	res := x.post("/api/helm", map[string]any{"action": "uninstall", "context": "dev", "name": "web"})
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stdout: "out\n", Stderr: "warn\n"} })
+	res := x.Post("/api/helm", map[string]any{"action": "uninstall", "context": "dev", "name": "web"})
 	if res.Value["output"] != "out\nwarn\n" {
 		t.Fatalf("%s", res.Raw)
 	}
