@@ -7,7 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // "Can I?" per cluster: README §6 as a live check. Every feature Rubban offers needs a few Kubernetes
@@ -133,15 +136,15 @@ func (c accessCheck) canIArgs(kubeContext string, allNamespaces bool) []string {
 	return args
 }
 
-func (c accessCheck) review() obj {
-	attrs := obj{"verb": c.Verb, "resource": c.Resource, "group": c.Group}
+func (c accessCheck) review() kobj.Obj {
+	attrs := kobj.Obj{"verb": c.Verb, "resource": c.Resource, "group": c.Group}
 	if c.Subresource != "" {
 		attrs["subresource"] = c.Subresource
 	}
 	if c.Namespace != "" {
 		attrs["namespace"] = c.Namespace
 	}
-	return obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": obj{"resourceAttributes": attrs}}
+	return kobj.Obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": kobj.Obj{"resourceAttributes": attrs}}
 }
 
 // ask answers one check through the API server, or kubectl when the live layer is off.
@@ -159,7 +162,7 @@ func (b *Backend) askAccess(ctx context.Context, kubeContext string, c accessChe
 			} `json:"status"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return false, "", problem("Kubernetes returned an invalid access review", 502)
+			return false, "", apierr.New("Kubernetes returned an invalid access review", 502)
 		}
 		reason := doc.Status.Reason
 		if reason == "" {
@@ -186,7 +189,7 @@ func (b *Backend) whoAmI(ctx context.Context, kubeContext string) (string, []str
 		} `json:"status"`
 	}
 	if liveReady(b) {
-		raw, _, err := liveSend(b, ctx, kubeContext, "POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews", obj{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}, RawOptions{TimeoutMs: int(accessTimeout / time.Millisecond)})
+		raw, _, err := liveSend(b, ctx, kubeContext, "POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews", kobj.Obj{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}, RawOptions{TimeoutMs: int(accessTimeout / time.Millisecond)})
 		if err != nil || json.Unmarshal(raw, &doc) != nil {
 			return "", nil
 		}
@@ -218,7 +221,7 @@ func (b *Backend) hasArgoCD(ctx context.Context, kubeContext string) bool {
 		if err != nil {
 			return false, err
 		}
-		for _, r := range objOf(v)["resources"].([]discoveredResource) {
+		for _, r := range kobj.ObjOf(v)["resources"].([]discoveredResource) {
 			if found(r.Group, r.Name) {
 				return true, nil
 			}
@@ -235,9 +238,9 @@ func (b *Backend) prometheusNamespace(kubeContext string) string {
 	if err != nil {
 		return "monitoring"
 	}
-	configured := objOf(objOf(prefs["prometheusByContext"])[kubeContext])
+	configured := kobj.ObjOf(kobj.ObjOf(prefs["prometheusByContext"])[kubeContext])
 	if configured != nil && configured["mode"] == "service" {
-		if ns, err := validateNamespace(configured["namespace"], false); err == nil && ns != "" {
+		if ns, err := validate.Namespace(configured["namespace"], false); err == nil && ns != "" {
 			return ns
 		}
 	}
@@ -274,7 +277,7 @@ func (b *Backend) accessCheckAll(ctx context.Context, kubeContext, namespace str
 			results[i] = accessResult{ID: c.ID, Feature: c.Feature, Verb: c.Verb, Resource: c.Resource, Subresource: c.Subresource, Group: c.Group, Namespace: c.Namespace, Allowed: allowed, Reason: reason}
 			if err != nil {
 				errs[i] = err
-				results[i].Error = shortError(err)
+				results[i].Error = apierr.ShortError(err)
 			}
 		}()
 	}
@@ -299,24 +302,24 @@ func (b *Backend) accessCheckAll(ctx context.Context, kubeContext, namespace str
 	return accessAnswer{User: user, Groups: groups, Namespace: namespace, Checks: results, CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
 
-func (b *Backend) routeAccessCheck(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.body["context"], "context")
+func (b *Backend) routeAccessCheck(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Body["context"], "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validateNamespace(q.body["namespace"], true)
+	namespace, err := validate.Namespace(q.Body["namespace"], true)
 	if err != nil {
 		return nil, 0, err
 	}
 	key := kubeContext + "\x00" + namespace
-	refresh, _ := q.body["refresh"].(bool)
+	refresh, _ := q.Body["refresh"].(bool)
 	b.accessMemo.mu.Lock()
 	memo, ok := b.accessMemo.m[key]
 	b.accessMemo.mu.Unlock()
 	if ok && !refresh && time.Since(memo.at) < accessCacheTTL {
 		return memo.answer, 200, nil
 	}
-	answer, err := b.accessCheckAll(q.ctx, kubeContext, namespace)
+	answer, err := b.accessCheckAll(q.Ctx, kubeContext, namespace)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -336,8 +339,8 @@ func (b *Backend) routeAccessCheck(q *request) (any, int, error) {
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "POST" || q.route != "/api/access/check" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "POST" || q.Route != "/api/access/check" {
 			return nil, 0, false, nil
 		}
 		v, status, err := b.routeAccessCheck(q)

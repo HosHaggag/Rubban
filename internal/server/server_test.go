@@ -16,6 +16,10 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 const manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\ndata:\n  message: hello\n"
@@ -264,7 +268,7 @@ func TestResourceLists(t *testing.T) {
 
 func TestSecretsAreRedacted(t *testing.T) {
 	secret := map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-		"metadata":   map[string]any{"name": "private", "annotations": map[string]any{"purpose": "test", lastApplied: `{"data":{"password":"hidden"}}`}},
+		"metadata":   map[string]any{"name": "private", "annotations": map[string]any{"purpose": "test", kobj.LastApplied: `{"data":{"password":"hidden"}}`}},
 		"data":       map[string]any{"password": "c2VjcmV0"},
 		"stringData": map[string]any{"password": "secret"}}
 	f := newFixture(t, func(args []string, _ RunOptions) Result {
@@ -474,25 +478,25 @@ func TestRunnerTimeoutCancellationAndOutput(t *testing.T) {
 		return Result{Stdout: "ok"}, nil
 	}})
 	_, err := b.run(context.Background(), "k", []string{"slow"}, RunOptions{Timeout: 20 * time.Millisecond})
-	if statusOf(err) != 504 {
+	if apierr.StatusOf(err) != 504 {
 		t.Fatalf("timeout %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
-	if _, err = b.run(ctx, "k", []string{"slow"}, RunOptions{}); statusOf(err) != 499 {
+	if _, err = b.run(ctx, "k", []string{"slow"}, RunOptions{}); apierr.StatusOf(err) != 499 {
 		t.Fatalf("cancel %v", err)
 	}
-	if _, err = b.run(context.Background(), "k", []string{"big"}, RunOptions{MaxBytes: 10}); statusOf(err) != 502 {
+	if _, err = b.run(context.Background(), "k", []string{"big"}, RunOptions{MaxBytes: 10}); apierr.StatusOf(err) != 502 {
 		t.Fatalf("output %v", err)
 	}
-	if _, err = b.run(context.Background(), "/bin/kubectl", []string{"fail"}, RunOptions{}); statusOf(err) != 502 || !strings.Contains(err.Error(), "kubectl exited with code 3: boom") {
+	if _, err = b.run(context.Background(), "/bin/kubectl", []string{"fail"}, RunOptions{}); apierr.StatusOf(err) != 502 || !strings.Contains(err.Error(), "kubectl exited with code 3: boom") {
 		t.Fatalf("exit %v", err)
 	}
-	if _, err = b.run(context.Background(), "k", []string{"bad\x00arg"}, RunOptions{}); statusOf(err) != 400 {
+	if _, err = b.run(context.Background(), "k", []string{"bad\x00arg"}, RunOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("nul %v", err)
 	}
 	b.Close()
-	if _, err = b.run(context.Background(), "k", []string{"ok"}, RunOptions{}); statusOf(err) != 503 {
+	if _, err = b.run(context.Background(), "k", []string{"ok"}, RunOptions{}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("closed %v", err)
 	}
 }
@@ -506,13 +510,13 @@ func TestRealProcessRunnerLimits(t *testing.T) {
 	if err != nil || res.Stdout != "hello" || strings.TrimSpace(res.Stderr) != "err" {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if _, err = b.run(context.Background(), "/bin/sh", []string{"-c", "sleep 5"}, RunOptions{Timeout: 100 * time.Millisecond}); statusOf(err) != 504 {
+	if _, err = b.run(context.Background(), "/bin/sh", []string{"-c", "sleep 5"}, RunOptions{Timeout: 100 * time.Millisecond}); apierr.StatusOf(err) != 504 {
 		t.Fatalf("timeout %v", err)
 	}
-	if _, err = b.run(context.Background(), "/bin/sh", []string{"-c", "head -c 100000 /dev/zero"}, RunOptions{MaxBytes: 1000}); statusOf(err) != 502 {
+	if _, err = b.run(context.Background(), "/bin/sh", []string{"-c", "head -c 100000 /dev/zero"}, RunOptions{MaxBytes: 1000}); apierr.StatusOf(err) != 502 {
 		t.Fatalf("limit %v", err)
 	}
-	if _, err = b.run(context.Background(), "/nonexistent/tool", nil, RunOptions{}); statusOf(err) != 503 {
+	if _, err = b.run(context.Background(), "/nonexistent/tool", nil, RunOptions{}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("start %v", err)
 	}
 }
@@ -536,39 +540,28 @@ func TestValidators(t *testing.T) {
 		fn   func() error
 		ok   bool
 	}{
-		{"name ok", func() error { _, e := validateName("system:controller:x", "name"); return e }, true},
-		{"name flag", func() error { _, e := validateName("--all", "name"); return e }, false},
-		{"resource caps", func() error { _, e := validateResource("Pods"); return e }, false},
-		{"ns star", func() error { _, e := validateNamespace("*", false); return e }, false},
-		{"ns star all", func() error { _, e := validateNamespace("*", true); return e }, true},
-		{"selector dashes", func() error { _, e := validateSelector("a=b,--x", "s"); return e }, false},
-		{"selector ok", func() error { _, e := validateSelector("app=web,tier!=db", "s"); return e }, true},
-		{"chart dotdot", func() error { _, e := validateChart("repo/../x"); return e }, false},
-		{"chart drive", func() error { _, e := validateChart("C:/x"); return e }, false},
-		{"chart oci", func() error { _, e := validateChart("oci://ghcr.io/a/b"); return e }, true},
-		{"chart creds", func() error { _, e := validateChart("https://u:p@h/x"); return e }, false},
-		{"yaml multi", func() error { _, e := validateYAML(manifest + "---\n" + manifest); return e }, true},
-		{"yaml empty doc", func() error { _, e := validateYAML("---\n"); return e }, false},
-		{"yaml list", func() error { _, e := validateYAML("- a\n- b\n"); return e }, false},
-		{"int string", func() error { _, e := integer("12", "n", 0, 100, nil); return e }, true},
-		{"int range", func() error { _, e := integer(101.0, "n", 0, 100, nil); return e }, false},
-		{"int frac", func() error { _, e := integer(1.5, "n", 0, 100, nil); return e }, false},
-		{"text control", func() error { _, e := validateText("a\nb", "x"); return e }, false},
+		{"name ok", func() error { _, e := validate.Name("system:controller:x", "name"); return e }, true},
+		{"name flag", func() error { _, e := validate.Name("--all", "name"); return e }, false},
+		{"resource caps", func() error { _, e := validate.Resource("Pods"); return e }, false},
+		{"ns star", func() error { _, e := validate.Namespace("*", false); return e }, false},
+		{"ns star all", func() error { _, e := validate.Namespace("*", true); return e }, true},
+		{"selector dashes", func() error { _, e := validate.Selector("a=b,--x", "s"); return e }, false},
+		{"selector ok", func() error { _, e := validate.Selector("app=web,tier!=db", "s"); return e }, true},
+		{"chart dotdot", func() error { _, e := validate.Chart("repo/../x"); return e }, false},
+		{"chart drive", func() error { _, e := validate.Chart("C:/x"); return e }, false},
+		{"chart oci", func() error { _, e := validate.Chart("oci://ghcr.io/a/b"); return e }, true},
+		{"chart creds", func() error { _, e := validate.Chart("https://u:p@h/x"); return e }, false},
+		{"yaml multi", func() error { _, e := validate.YAML(manifest + "---\n" + manifest); return e }, true},
+		{"yaml empty doc", func() error { _, e := validate.YAML("---\n"); return e }, false},
+		{"yaml list", func() error { _, e := validate.YAML("- a\n- b\n"); return e }, false},
+		{"int string", func() error { _, e := validate.Integer("12", "n", 0, 100, nil); return e }, true},
+		{"int range", func() error { _, e := validate.Integer(101.0, "n", 0, 100, nil); return e }, false},
+		{"int frac", func() error { _, e := validate.Integer(1.5, "n", 0, 100, nil); return e }, false},
+		{"text control", func() error { _, e := validate.Text("a\nb", "x"); return e }, false},
 	} {
 		if err := tc.fn(); (err == nil) != tc.ok {
 			t.Errorf("%s: err=%v", tc.name, err)
 		}
-	}
-}
-
-func TestObjectYAMLOrder(t *testing.T) {
-	got, err := objectYAML([]byte(`{"spec":{"b":1,"a":[1,2]},"metadata":{"name":"x"},"kind":"Pod","apiVersion":"v1","status":{}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: x\nspec:\n  b: 1\n  a:\n    - 1\n    - 2\nstatus: {}\n"
-	if got != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 

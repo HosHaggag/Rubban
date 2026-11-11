@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 func TestAccessChecksHaveUniqueIDsAndNeedARealVerb(t *testing.T) {
@@ -208,7 +210,7 @@ func TestAccessCheckThroughSelfSubjectAccessReviews(t *testing.T) {
 		}
 		switch apiPath {
 		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
-			attrs := body.(obj)["spec"].(obj)["resourceAttributes"].(obj)
+			attrs := body.(kobj.Obj)["spec"].(kobj.Obj)["resourceAttributes"].(kobj.Obj)
 			mu.Lock()
 			reviews = append(reviews, attrs)
 			mu.Unlock()

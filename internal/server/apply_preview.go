@@ -6,6 +6,9 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Apply with a review: no YAML reaches a cluster without the user having seen the exact change and the
@@ -73,12 +76,12 @@ func createdFiles(diff string) map[string]bool {
 
 // previewObjects lists the objects of a dry-run answer (one object, or a List of them) and marks the
 // ones the diff shows as new.
-func previewObjects(doc obj, diff string) []previewObject {
-	items := []obj{doc}
-	if strOf(doc["kind"]) == "List" {
+func previewObjects(doc kobj.Obj, diff string) []previewObject {
+	items := []kobj.Obj{doc}
+	if kobj.StrOf(doc["kind"]) == "List" {
 		items = nil
-		for _, it := range listOf(doc["items"]) {
-			if m := objOf(it); m != nil {
+		for _, it := range kobj.ListOf(doc["items"]) {
+			if m := kobj.ObjOf(it); m != nil {
 				items = append(items, m)
 			}
 		}
@@ -86,8 +89,8 @@ func previewObjects(doc obj, diff string) []previewObject {
 	files := createdFiles(diff)
 	objects := []previewObject{}
 	for _, item := range items {
-		meta := objOf(item["metadata"])
-		o := previewObject{Kind: strOf(item["kind"]), Namespace: strOf(meta["namespace"]), Name: strOf(meta["name"])}
+		meta := kobj.ObjOf(item["metadata"])
+		o := previewObject{Kind: kobj.StrOf(item["kind"]), Namespace: kobj.StrOf(meta["namespace"]), Name: kobj.StrOf(meta["name"])}
 		suffix := "." + o.Kind + "." + o.Name
 		if o.Namespace != "" {
 			suffix = "." + o.Kind + "." + o.Namespace + "." + o.Name
@@ -125,23 +128,23 @@ func inlineFailure(err error) (string, bool) {
 	return strings.TrimSpace(strings.Join(kept, "\n")), true
 }
 
-func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
-	input, err := validateYAML(q.body["yaml"])
+func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
+	input, err := validate.YAML(q.Body["yaml"])
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := contextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.Body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := namespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.Body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}
 	base := append(append([]string{}, ctxArgs...), nsArgs...)
-	answer := obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
+	answer := kobj.Obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
 
-	diffRes, err := b.kube(q.ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
+	diffRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
@@ -155,7 +158,7 @@ func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
 	}
 	answer["diff"], answer["changed"] = diffRes.Stdout, diffRes.Code == 1
 
-	dryRes, err := b.kube(q.ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
+	dryRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
@@ -174,12 +177,12 @@ func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
 	}
 	answer["objects"] = previewObjects(doc, diffRes.Stdout)
 	answer["warnings"] = warningLines(diffRes.Stderr, dryRes.Stderr)
-	answer["previewHash"] = manifestHash(q.body["context"].(string), nsOf(q), input)
+	answer["previewHash"] = manifestHash(q.Body["context"].(string), nsOf(q), input)
 	return answer, 200, nil
 }
 
 // nsOf is the validated namespace of a request ("" when none).
-func nsOf(q *request) string {
-	ns, _ := q.body["namespace"].(string)
+func nsOf(q *Request) string {
+	ns, _ := q.Body["namespace"].(string)
 	return ns
 }

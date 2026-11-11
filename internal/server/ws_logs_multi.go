@@ -9,6 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
 
@@ -49,28 +52,28 @@ func parseMultiLog(query map[string]string) (multiLog, error) {
 	}
 	var m multiLog
 	var err error
-	if m.context, err = validateText(get("context"), "context"); err != nil {
+	if m.context, err = validate.Text(get("context"), "context"); err != nil {
 		return m, err
 	}
-	if m.namespace, err = validateNamespace(get("namespace"), false); err != nil {
+	if m.namespace, err = validate.Namespace(get("namespace"), false); err != nil {
 		return m, err
 	}
 	if m.namespace == "" {
-		return m, bad("Choose one namespace for pod logs")
+		return m, apierr.Bad("Choose one namespace for pod logs")
 	}
-	sel, err := validateTextOpt(query["selector"], "selector", true, 2000)
+	sel, err := validate.TextOpt(query["selector"], "selector", true, 2000)
 	if err != nil {
 		return m, err
 	}
-	if !selectorRE.MatchString(sel) || strings.Contains(sel, "--") {
-		return m, bad("Invalid label selector")
+	if !validate.SelectorRE.MatchString(sel) || strings.Contains(sel, "--") {
+		return m, apierr.Bad("Invalid label selector")
 	}
 	m.selector = sel
 	switch c := query["container"]; c {
 	case "", "*":
 		m.container = ""
 	default:
-		if m.container, err = validateName(c, "container"); err != nil {
+		if m.container, err = validate.Name(c, "container"); err != nil {
 			return m, err
 		}
 	}
@@ -79,17 +82,17 @@ func parseMultiLog(query map[string]string) (multiLog, error) {
 	if p := query["previous"]; p == "true" {
 		m.previous, m.follow = true, false
 	} else if p != "" && p != "false" {
-		return m, bad("Invalid previous-log flag")
+		return m, apierr.Bad("Invalid previous-log flag")
 	}
-	if m.tail, err = integer(get("tail"), "tail lines", -1, 100000, fb(100)); err != nil {
+	if m.tail, err = validate.Integer(get("tail"), "tail lines", -1, 100000, validate.Fallback(100)); err != nil {
 		return m, err
 	}
 	if query["since"] != "" {
-		if m.since, err = integer(get("since"), "since seconds", 1, 30*86400, nil); err != nil {
+		if m.since, err = validate.Integer(get("since"), "since seconds", 1, 30*86400, nil); err != nil {
 			return m, err
 		}
 	}
-	max, err := integer(get("maxRequests"), "max log requests", 1, 50, fb(20))
+	max, err := validate.Integer(get("maxRequests"), "max log requests", 1, 50, validate.Fallback(20))
 	if err != nil {
 		return m, err
 	}
@@ -242,7 +245,7 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 	}
 	child, err := s.b.spawnLogChild(s.tool, s.req.readerArgs(pod, container, restarted), s.b.kubeEnv(), hooks)
 	if err != nil {
-		s.writeText(fmt.Sprintf("[%s/%s] could not start kubectl logs: %s\n", pod, container, shortError(err)))
+		s.writeText(fmt.Sprintf("[%s/%s] could not start kubectl logs: %s\n", pod, container, apierr.ShortError(err)))
 		s.mu.Lock()
 		s.live--
 		delete(s.readers, key)
@@ -299,22 +302,22 @@ func (s *multiLogSession) signalIdle() {
 	}
 }
 
-func podsOf(doc obj) []logPod {
+func podsOf(doc kobj.Obj) []logPod {
 	var out []logPod
-	for _, it := range listOf(doc["items"]) {
-		item := objOf(it)
-		meta := objOf(item["metadata"])
-		name := strOf(meta["name"])
+	for _, it := range kobj.ListOf(doc["items"]) {
+		item := kobj.ObjOf(it)
+		meta := kobj.ObjOf(item["metadata"])
+		name := kobj.StrOf(meta["name"])
 		if name == "" {
 			continue
 		}
 		containers := []string{}
-		for _, c := range listOf(objOf(item["spec"])["containers"]) {
-			if n := strOf(objOf(c)["name"]); n != "" {
+		for _, c := range kobj.ListOf(kobj.ObjOf(item["spec"])["containers"]) {
+			if n := kobj.StrOf(kobj.ObjOf(c)["name"]); n != "" {
 				containers = append(containers, n)
 			}
 		}
-		out = append(out, logPod{Pod: name, Containers: containers, Phase: strOf(objOf(item["status"])["phase"])})
+		out = append(out, logPod{Pod: name, Containers: containers, Phase: kobj.StrOf(kobj.ObjOf(item["status"])["phase"])})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Pod < out[j].Pod })
 	return out
@@ -436,7 +439,7 @@ func (s *multiLogSession) killAll() {
 
 func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, cancel context.CancelFunc, query map[string]string) {
 	fail := func(code websocket.StatusCode, reason string, err error) {
-		_ = conn.Write(ctx, websocket.MessageText, []byte("[error] "+shortError(err)+"\n"))
+		_ = conn.Write(ctx, websocket.MessageText, []byte("[error] "+apierr.ShortError(err)+"\n"))
 		_ = conn.Close(code, reason)
 	}
 	req, err := parseMultiLog(query)

@@ -4,6 +4,10 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Bounded log reads for the incident snapshot (/api/logs/tail): the last N lines of one container,
@@ -16,8 +20,8 @@ const (
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "GET" || q.route != "/api/logs/tail" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "GET" || q.Route != "/api/logs/tail" {
 			return nil, 0, false, nil
 		}
 		v, err := b.routeLogTail(q)
@@ -28,16 +32,16 @@ func init() {
 // logTailArgs builds the kubectl command for one container's bounded tail.
 func logTailArgs(query map[string]string) ([]string, error) {
 	if query["selector"] != "" {
-		return nil, bad("A log tail reads one pod; selectors are not supported")
+		return nil, apierr.Bad("A log tail reads one pod; selectors are not supported")
 	}
 	if query["container"] == "" || query["container"] == "*" {
-		return nil, bad("Name the container to read")
+		return nil, apierr.Bad("Name the container to read")
 	}
 	var tail any
 	if v, ok := query["tail"]; ok {
 		tail = v
 	}
-	if _, err := integer(tail, "tail lines", 1, 5000, fb(100)); err != nil {
+	if _, err := validate.Integer(tail, "tail lines", 1, 5000, validate.Fallback(100)); err != nil {
 		return nil, err
 	}
 	params := map[string]string{}
@@ -54,29 +58,29 @@ func logTailArgs(query map[string]string) ([]string, error) {
 	return append(args, "--limit-bytes="+itoa(logTailBytes)), nil
 }
 
-func (b *Backend) routeLogTail(q *request) (any, error) {
-	args, err := logTailArgs(q.query)
+func (b *Backend) routeLogTail(q *Request) (any, error) {
+	args, err := logTailArgs(q.Query)
 	if err != nil {
 		return nil, err
 	}
-	previous := q.query["previous"] == "true"
-	res, err := b.kube(q.ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
+	previous := q.Query["previous"] == "true"
+	res, err := b.kube(q.Ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
 	if err != nil {
 		// A container that has not started yet, or has no previous run, has no logs to read: that is an
 		// answer for the report, not a failure.
 		var re *runError
 		if errors.As(err, &re) {
 			if detail := strings.TrimSpace(re.Result.Stderr); logsUnavailable(detail) {
-				return obj{"text": "", "unavailable": firstLine(detail), "previous": previous}, nil
+				return kobj.Obj{"text": "", "unavailable": apierr.FirstLine(detail), "previous": previous}, nil
 			}
 		}
 		return nil, err
 	}
 	// The kubelet answers with this single line, as log text, when the container is already gone.
 	if line := strings.TrimSpace(res.Stdout); strings.HasPrefix(line, "unable to retrieve container logs for ") && !strings.Contains(line, "\n") {
-		return obj{"text": "", "unavailable": "the container was removed before its logs could be read", "previous": previous}, nil
+		return kobj.Obj{"text": "", "unavailable": "the container was removed before its logs could be read", "previous": previous}, nil
 	}
-	return obj{"text": res.Stdout, "truncated": len(res.Stdout) >= logTailBytes, "previous": previous}, nil
+	return kobj.Obj{"text": res.Stdout, "truncated": len(res.Stdout) >= logTailBytes, "previous": previous}, nil
 }
 
 // logsUnavailable reports kubectl's answer for a container without logs: no previous run yet, or a

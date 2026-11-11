@@ -6,6 +6,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 // DesktopHooks is what the desktop shell provides to the /api/desktop/* routes (PLAN-GO.md §3.3).
@@ -34,7 +37,7 @@ const maxSaveFileBytes = 32 * 1024 * 1024
 func externalURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		return "", bad("Only web links can open externally.")
+		return "", apierr.Bad("Only web links can open externally.")
 	}
 	return u.String(), nil
 }
@@ -60,8 +63,8 @@ func safeFileName(name string) string {
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if !strings.HasPrefix(q.route, "/api/desktop/") {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if !strings.HasPrefix(q.Route, "/api/desktop/") {
 			return nil, 0, false, nil
 		}
 		d := b.opts.Desktop
@@ -69,54 +72,54 @@ func init() {
 			return nil, 0, false, nil // 404 in web mode
 		}
 		switch {
-		case q.method == "GET" && q.route == "/api/desktop/updates":
+		case q.Method == "GET" && q.Route == "/api/desktop/updates":
 			return d.UpdateState(), 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/updates/check":
-			return d.UpdateCheck(q.ctx), 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/updates/download":
-			return d.UpdateDownload(q.ctx), 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/updates/install":
-			state, err := d.UpdateInstall(q.ctx)
+		case q.Method == "POST" && q.Route == "/api/desktop/updates/check":
+			return d.UpdateCheck(q.Ctx), 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/updates/download":
+			return d.UpdateDownload(q.Ctx), 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/updates/install":
+			state, err := d.UpdateInstall(q.Ctx)
 			return state, 200, true, err
-		case q.method == "POST" && q.route == "/api/desktop/updates/dismiss":
+		case q.Method == "POST" && q.Route == "/api/desktop/updates/dismiss":
 			return d.UpdateDismiss(), 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/open-external":
-			raw, _ := q.body["url"].(string)
+		case q.Method == "POST" && q.Route == "/api/desktop/open-external":
+			raw, _ := q.Body["url"].(string)
 			target, err := externalURL(raw)
 			if err != nil {
 				return nil, 0, true, err
 			}
 			if err := d.OpenExternal(target); err != nil {
-				return nil, 0, true, problem(err.Error(), 500)
+				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
-			return obj{"ok": true}, 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/theme":
-			theme, _ := q.body["theme"].(string)
+			return kobj.Obj{"ok": true}, 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/theme":
+			theme, _ := q.Body["theme"].(string)
 			if theme == "system" || theme == "light" || theme == "dark" {
 				if err := d.SetTheme(theme); err != nil {
-					return nil, 0, true, problem(err.Error(), 500)
+					return nil, 0, true, apierr.New(err.Error(), 500)
 				}
 			}
-			return obj{"ok": true}, 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/save-file":
-			name, _ := q.body["name"].(string)
-			text, ok := q.body["text"].(string)
+			return kobj.Obj{"ok": true}, 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/save-file":
+			name, _ := q.Body["name"].(string)
+			text, ok := q.Body["text"].(string)
 			if !ok || len(text) > maxSaveFileBytes {
-				return nil, 0, true, bad("Invalid file contents")
+				return nil, 0, true, apierr.Bad("Invalid file contents")
 			}
 			saved, err := d.SaveFile(safeFileName(name), text)
 			if err != nil {
-				return nil, 0, true, problem(err.Error(), 500)
+				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
-			return obj{"saved": saved}, 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/renderer-error" && b.opts.Smoke:
-			message, _ := q.body["message"].(string)
-			stack, _ := q.body["stack"].(string)
+			return kobj.Obj{"saved": saved}, 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/renderer-error" && b.opts.Smoke:
+			message, _ := q.Body["message"].(string)
+			stack, _ := q.Body["stack"].(string)
 			d.RendererError(clip(message, 2000), clip(stack, 4000))
-			return obj{"ok": true}, 200, true, nil
-		case q.method == "POST" && q.route == "/api/desktop/smoke-report" && b.opts.Smoke:
-			d.SmokeReport(q.body)
-			return obj{"ok": true}, 200, true, nil
+			return kobj.Obj{"ok": true}, 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/smoke-report" && b.opts.Smoke:
+			d.SmokeReport(q.Body)
+			return kobj.Obj{"ok": true}, 200, true, nil
 		}
 		return nil, 0, false, nil
 	})

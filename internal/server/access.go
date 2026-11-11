@@ -9,7 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Cluster access used by route handlers. Every helper prefers the live layer (internal/live: a
@@ -45,7 +48,7 @@ func liveProblem(err error) error {
 		if status == 0 {
 			status = 502
 		}
-		p := problem(le.Message, status)
+		p := apierr.New(le.Message, status)
 		if failure, ok := classifyAuthFailure(le.Message); ok || le.KubeStatus == 401 {
 			if !ok {
 				failure = authFailure{Kind: "unauthorized"}
@@ -76,18 +79,18 @@ func viaLive[T any](b *Backend, read func(l *live.Live) (T, error), fallback fun
 }
 
 // listObjects lists a resource (namespace "" or "*" = all namespaces). The context is already validated.
-func (b *Backend) listObjects(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (obj, error) {
-	namespace, err := validateNamespace(namespace, true)
+func (b *Backend) listObjects(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (kobj.Obj, error) {
+	namespace, err := validate.Namespace(namespace, true)
 	if err != nil {
 		return nil, err
 	}
-	return viaLive(b, func(l *live.Live) (obj, error) {
+	return viaLive(b, func(l *live.Live) (kobj.Obj, error) {
 		return l.List(ctx, kubeContext, resource, namespace, live.ListOptions{LabelSelector: o.LabelSelector, FieldSelector: o.FieldSelector})
-	}, func() (obj, error) { return b.listObjectsKubectl(ctx, kubeContext, resource, namespace, o) })
+	}, func() (kobj.Obj, error) { return b.listObjectsKubectl(ctx, kubeContext, resource, namespace, o) })
 }
 
-func (b *Backend) listObjectsKubectl(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (obj, error) {
-	nsArgs, err := namespaceArgs(namespace, true)
+func (b *Backend) listObjectsKubectl(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (kobj.Obj, error) {
+	nsArgs, err := validate.NamespaceArgs(namespace, true)
 	if err != nil {
 		return nil, err
 	}
@@ -101,18 +104,18 @@ func (b *Backend) listObjectsKubectl(ctx context.Context, kubeContext, resource,
 }
 
 // getObject reads one object. For namespaced resources namespace must be set; "" means cluster scoped.
-func (b *Backend) getObject(ctx context.Context, kubeContext, resource, namespace, name string) (obj, error) {
-	namespace, err := validateNamespace(namespace, false)
+func (b *Backend) getObject(ctx context.Context, kubeContext, resource, namespace, name string) (kobj.Obj, error) {
+	namespace, err := validate.Namespace(namespace, false)
 	if err != nil {
 		return nil, err
 	}
-	return viaLive(b, func(l *live.Live) (obj, error) {
+	return viaLive(b, func(l *live.Live) (kobj.Obj, error) {
 		return l.Get(ctx, kubeContext, resource, namespace, name)
-	}, func() (obj, error) { return b.getObjectKubectl(ctx, kubeContext, resource, namespace, name) })
+	}, func() (kobj.Obj, error) { return b.getObjectKubectl(ctx, kubeContext, resource, namespace, name) })
 }
 
-func (b *Backend) getObjectKubectl(ctx context.Context, kubeContext, resource, namespace, name string) (obj, error) {
-	nsArgs, err := namespaceArgs(namespace, false)
+func (b *Backend) getObjectKubectl(ctx context.Context, kubeContext, resource, namespace, name string) (kobj.Obj, error) {
+	nsArgs, err := validate.NamespaceArgs(namespace, false)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +130,7 @@ func (b *Backend) getObjectKubectl(ctx context.Context, kubeContext, resource, n
 // rawGet reads an API path (for example /apis/metrics.k8s.io/v1beta1/nodes) and decodes the JSON body.
 func (b *Backend) rawGet(ctx context.Context, kubeContext, apiPath string, o RawOptions) (any, error) {
 	if !strings.HasPrefix(apiPath, "/") || strings.ContainsRune(apiPath, 0) {
-		return nil, bad("Invalid Kubernetes API path")
+		return nil, apierr.Bad("Invalid Kubernetes API path")
 	}
 	return viaLive(b, func(l *live.Live) (any, error) {
 		return l.Raw(ctx, kubeContext, apiPath, live.RawOptions{Accept: o.Accept, Timeout: time.Duration(o.TimeoutMs) * time.Millisecond})
@@ -146,7 +149,7 @@ func (b *Backend) rawGet(ctx context.Context, kubeContext, apiPath string, o Raw
 
 // readSecretData returns the (base64) data map of a Secret.
 func (b *Backend) readSecretData(ctx context.Context, kubeContext, namespace, name string) (map[string]any, error) {
-	namespace, err := validateNamespace(namespace, false)
+	namespace, err := validate.Namespace(namespace, false)
 	if err != nil {
 		return nil, err
 	}
@@ -158,9 +161,9 @@ func (b *Backend) readSecretData(ctx context.Context, kubeContext, namespace, na
 	if err != nil {
 		return nil, err
 	}
-	data := objOf(objOf(secret)["data"])
+	data := kobj.ObjOf(kobj.ObjOf(secret)["data"])
 	if data == nil {
-		data = obj{}
+		data = kobj.Obj{}
 	}
 	return data, nil
 }
@@ -171,16 +174,16 @@ func (b *Backend) readSecretData(ctx context.Context, kubeContext, namespace, na
 // explains the feature needs the live connection.
 func (b *Backend) liveRequest(ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error) {
 	if b.live == nil {
-		return nil, 0, problem("This action needs the live cluster connection, which is not available.", 503)
+		return nil, 0, apierr.New("This action needs the live cluster connection, which is not available.", 503)
 	}
 	if !strings.HasPrefix(apiPath, "/") || strings.ContainsRune(apiPath, 0) {
-		return nil, 0, bad("Invalid Kubernetes API path")
+		return nil, 0, apierr.Bad("Invalid Kubernetes API path")
 	}
 	var payload []byte
 	if body != nil {
 		var err error
 		if payload, err = json.Marshal(body); err != nil {
-			return nil, 0, bad("Invalid request body")
+			return nil, 0, apierr.Bad("Invalid request body")
 		}
 	}
 	raw, status, err := b.live.Do(ctx, kubeContext, method, apiPath, payload, live.RawOptions{Accept: o.Accept, Timeout: time.Duration(o.TimeoutMs) * time.Millisecond})

@@ -3,6 +3,8 @@ package server
 import (
 	"fmt"
 	"strings"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
 // Ctrl+K commands ("restart storefront", "scale cart 3") resolve their target with /api/search, asking only
@@ -21,7 +23,7 @@ func narrowSearchKinds(kinds []searchKind, list string) ([]searchKind, error) {
 		return kinds, nil
 	}
 	if len(list) > 512 {
-		return nil, bad("Too many kinds to search")
+		return nil, apierr.Bad("Too many kinds to search")
 	}
 	universe := append(append([]searchKind{argoSearchKind}, searchKinds...), optionalSearchKinds...)
 	want := map[string]bool{}
@@ -35,7 +37,7 @@ func narrowSearchKinds(kinds []searchKind, list string) ([]searchKind, error) {
 			known = known || k.resource == name
 		}
 		if !known {
-			return nil, bad(fmt.Sprintf("Search cannot look through %q", name))
+			return nil, apierr.Bad(fmt.Sprintf("Search cannot look through %q", name))
 		}
 		want[name] = true
 	}

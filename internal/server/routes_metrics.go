@@ -6,11 +6,16 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method == "GET" && q.route == "/api/metrics" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method == "GET" && q.Route == "/api/metrics" {
 			v, status, err := b.routeMetrics(q)
 			return v, status, true, err
 		}
@@ -33,12 +38,12 @@ type kubeletFailure struct {
 
 // metricsResponse is the /api/metrics payload while it is being assembled.
 type metricsResponse struct {
-	nodes, pods  obj
+	nodes, pods  kobj.Obj
 	warnings     []string
-	missingNodes obj
+	missingNodes kobj.Obj
 }
 
-func (r *metricsResponse) items(doc obj) []any { return listOf(doc["items"]) }
+func (r *metricsResponse) items(doc kobj.Obj) []any { return kobj.ListOf(doc["items"]) }
 
 // nodeNames lists node names through a metadata-only request (a full list when only kubectl is available).
 func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, error) {
@@ -47,26 +52,26 @@ func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, 
 		return nil, err
 	}
 	var names []string
-	for _, it := range listOf(objOf(raw)["items"]) {
-		if n := strOf(objOf(objOf(it)["metadata"])["name"]); n != "" {
+	for _, it := range kobj.ListOf(kobj.ObjOf(raw)["items"]) {
+		if n := kobj.StrOf(kobj.ObjOf(kobj.ObjOf(it)["metadata"])["name"]); n != "" {
 			names = append(names, n)
 		}
 	}
 	return names, nil
 }
 
-func (b *Backend) routeMetrics(q *request) (any, int, error) {
-	kubeContext, err := validateText(q.q("context"), "context")
+func (b *Backend) routeMetrics(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validateNamespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.Q("namespace"), true)
 	if err != nil {
 		return nil, 0, err
 	}
 	podPath := "/apis/metrics.k8s.io/v1beta1/pods"
 	if namespace != "" && namespace != "*" {
-		podPath = "/apis/metrics.k8s.io/v1beta1/namespaces/" + encodeURIComponent(namespace) + "/pods"
+		podPath = "/apis/metrics.k8s.io/v1beta1/namespaces/" + textutil.EncodeURIComponent(namespace) + "/pods"
 	}
 	var (
 		wg          sync.WaitGroup
@@ -78,7 +83,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 		namesErr    error
 		readRawInto = func(path string, out *any, outErr *error) {
 			defer wg.Done()
-			*out, *outErr = b.rawGet(q.ctx, kubeContext, path, RawOptions{})
+			*out, *outErr = b.rawGet(q.Ctx, kubeContext, path, RawOptions{})
 		}
 	)
 	wg.Add(3)
@@ -86,20 +91,20 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 	go readRawInto(podPath, &podsRaw, &podsErr)
 	go func() {
 		defer wg.Done()
-		names, namesErr = b.nodeNames(q.ctx, kubeContext)
+		names, namesErr = b.nodeNames(q.Ctx, kubeContext)
 	}()
 	wg.Wait()
 
-	resp := &metricsResponse{nodes: obj{"items": []any{}}, pods: obj{"items": []any{}}, warnings: []string{}, missingNodes: obj{}}
+	resp := &metricsResponse{nodes: kobj.Obj{"items": []any{}}, pods: kobj.Obj{"items": []any{}}, warnings: []string{}, missingNodes: kobj.Obj{}}
 	for i, label := range []string{"nodes", "pods"} {
 		value, rerr := nodesRaw, nodesErr
 		if i == 1 {
 			value, rerr = podsRaw, podsErr
 		}
 		if rerr == nil {
-			doc, ok := value.(obj)
+			doc, ok := value.(kobj.Obj)
 			if !ok {
-				rerr = problem("Kubernetes metrics API returned invalid JSON", 502)
+				rerr = apierr.New("Kubernetes metrics API returned invalid JSON", 502)
 			} else if i == 0 {
 				resp.nodes = doc
 			} else {
@@ -107,7 +112,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 			}
 		}
 		if rerr != nil {
-			resp.warnings = append(resp.warnings, label+" metrics unavailable: "+shortError(rerr))
+			resp.warnings = append(resp.warnings, label+" metrics unavailable: "+apierr.ShortError(rerr))
 		}
 	}
 	// metrics-server leaves out nodes it failed to scrape (and their pods). Read those from the
@@ -115,7 +120,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 	if nodesErr == nil && namesErr == nil {
 		reported := map[string]bool{}
 		for _, it := range resp.items(resp.nodes) {
-			reported[strOf(objOf(objOf(it)["metadata"])["name"])] = true
+			reported[kobj.StrOf(kobj.ObjOf(kobj.ObjOf(it)["metadata"])["name"])] = true
 		}
 		var missing []string
 		for _, n := range names {
@@ -124,23 +129,23 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 			}
 		}
 		if len(missing) > 0 {
-			b.kubeletUsage(q.ctx, kubeContext, missing, namespace, resp)
+			b.kubeletUsage(q.Ctx, kubeContext, missing, namespace, resp)
 		}
 	}
-	return obj{"nodes": resp.nodes, "pods": resp.pods, "warnings": resp.warnings, "missingNodes": resp.missingNodes}, 200, nil
+	return kobj.Obj{"nodes": resp.nodes, "pods": resp.pods, "warnings": resp.warnings, "missingNodes": resp.missingNodes}, 200, nil
 }
 
 // field reads a number the way Number(object[key]) does: absent is NaN, null is 0.
-func sampleNumber(m obj, key string) float64 {
+func sampleNumber(m kobj.Obj, key string) float64 {
 	v, ok := m[key]
 	if !ok {
 		return math.NaN()
 	}
-	return numOf(v)
+	return textutil.NumOf(v)
 }
 
 func roundedUnits(v any, suffix string) string {
-	n := numOf(v)
+	n := textutil.NumOf(v)
 	if math.IsNaN(n) {
 		n = 0
 	}
@@ -155,14 +160,14 @@ func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []
 	now := st.now()
 	known := map[string]bool{}
 	for _, it := range resp.items(resp.pods) {
-		meta := objOf(objOf(it)["metadata"])
-		known[strOf(meta["namespace"])+"/"+strOf(meta["name"])] = true
+		meta := kobj.ObjOf(kobj.ObjOf(it)["metadata"])
+		known[kobj.StrOf(meta["namespace"])+"/"+kobj.StrOf(meta["name"])] = true
 	}
 	if len(names) > kubeletMaxNodes {
 		names = names[:kubeletMaxNodes]
 	}
 	type outcome struct {
-		node    obj
+		node    kobj.Obj
 		pods    []any
 		reason  string
 		skipped bool
@@ -181,14 +186,14 @@ func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []
 				results[i].reason = failure.reason
 				return
 			}
-			apiPath := "/api/v1/nodes/" + encodeURIComponent(name) + "/proxy/stats/summary?only_cpu_and_memory=true"
+			apiPath := "/api/v1/nodes/" + textutil.EncodeURIComponent(name) + "/proxy/stats/summary?only_cpu_and_memory=true"
 			node, pods, err := b.readKubeletSummary(ctx, kubeContext, name, apiPath, namespace, known)
 			if err != nil {
 				if ctx.Err() != nil {
 					results[i].skipped = true
 					return
 				}
-				reason := "metrics-server has no sample for this node, and its kubelet could not be read: " + firstChars(firstLine(shortError(err)), 300)
+				reason := "metrics-server has no sample for this node, and its kubelet could not be read: " + textutil.FirstChars(apierr.FirstLine(apierr.ShortError(err)), 300)
 				st.mu.Lock()
 				st.kubelet[key] = kubeletFailure{until: now.Add(kubeletFailureTTL), reason: reason}
 				st.mu.Unlock()
@@ -218,8 +223,8 @@ func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []
 	resp.pods = withItems(resp.pods, podItems)
 }
 
-func withItems(doc obj, items []any) obj {
-	out := obj{}
+func withItems(doc kobj.Obj, items []any) kobj.Obj {
+	out := kobj.Obj{}
 	for k, v := range doc {
 		out[k] = v
 	}
@@ -228,44 +233,44 @@ func withItems(doc obj, items []any) obj {
 }
 
 // readKubeletSummary reads one node's summary and converts it to metrics-server's item format.
-func (b *Backend) readKubeletSummary(ctx context.Context, kubeContext, name, apiPath, namespace string, known map[string]bool) (obj, []any, error) {
+func (b *Backend) readKubeletSummary(ctx context.Context, kubeContext, name, apiPath, namespace string, known map[string]bool) (kobj.Obj, []any, error) {
 	raw, err := b.rawGet(ctx, kubeContext, apiPath, RawOptions{TimeoutMs: kubeletRequestLimit})
 	if err != nil {
 		return nil, nil, err
 	}
-	summary := objOf(raw)
-	node := objOf(summary["node"])
-	cpu, memory := objOf(node["cpu"]), objOf(node["memory"])
+	summary := kobj.ObjOf(raw)
+	node := kobj.ObjOf(summary["node"])
+	cpu, memory := kobj.ObjOf(node["cpu"]), kobj.ObjOf(node["memory"])
 	cpuN, memN := sampleNumber(cpu, "usageNanoCores"), sampleNumber(memory, "workingSetBytes")
 	if math.IsNaN(cpuN) || math.IsInf(cpuN, 0) || math.IsNaN(memN) || math.IsInf(memN, 0) {
-		return nil, nil, problem("the kubelet summary has no CPU or memory sample", 502)
+		return nil, nil, apierr.New("the kubelet summary has no CPU or memory sample", 502)
 	}
-	nodeItem := obj{"metadata": obj{"name": name}, "usage": obj{"cpu": roundedUnits(cpu["usageNanoCores"], "n"), "memory": roundedUnits(memory["workingSetBytes"], "")}, "source": "kubelet"}
-	if truthy(cpu["time"]) {
+	nodeItem := kobj.Obj{"metadata": kobj.Obj{"name": name}, "usage": kobj.Obj{"cpu": roundedUnits(cpu["usageNanoCores"], "n"), "memory": roundedUnits(memory["workingSetBytes"], "")}, "source": "kubelet"}
+	if textutil.Truthy(cpu["time"]) {
 		nodeItem["timestamp"] = cpu["time"]
 	} else if memory["time"] != nil {
 		nodeItem["timestamp"] = memory["time"]
 	}
 	var pods []any
-	for _, p := range listOf(summary["pods"]) {
-		pod := objOf(p)
-		ref := objOf(pod["podRef"])
-		refName, refNamespace := strOf(ref["name"]), strOf(ref["namespace"])
+	for _, p := range kobj.ListOf(summary["pods"]) {
+		pod := kobj.ObjOf(p)
+		ref := kobj.ObjOf(pod["podRef"])
+		refName, refNamespace := kobj.StrOf(ref["name"]), kobj.StrOf(ref["namespace"])
 		if refName == "" || (namespace != "" && namespace != "*" && refNamespace != namespace) || known[refNamespace+"/"+refName] {
 			continue
 		}
 		var containers []any
-		for _, c := range listOf(pod["containers"]) {
-			container := objOf(c)
+		for _, c := range kobj.ListOf(pod["containers"]) {
+			container := kobj.ObjOf(c)
 			if container["cpu"] == nil && container["memory"] == nil {
 				continue
 			}
-			ccpu, cmem := objOf(container["cpu"]), objOf(container["memory"])
-			containers = append(containers, obj{"name": container["name"], "usage": obj{"cpu": roundedUnits(ccpu["usageNanoCores"], "n"), "memory": roundedUnits(cmem["workingSetBytes"], "")}})
+			ccpu, cmem := kobj.ObjOf(container["cpu"]), kobj.ObjOf(container["memory"])
+			containers = append(containers, kobj.Obj{"name": container["name"], "usage": kobj.Obj{"cpu": roundedUnits(ccpu["usageNanoCores"], "n"), "memory": roundedUnits(cmem["workingSetBytes"], "")}})
 		}
 		if len(containers) > 0 {
-			item := obj{"metadata": obj{"name": refName, "namespace": refNamespace}, "containers": containers, "source": "kubelet"}
-			if t := objOf(pod["cpu"])["time"]; t != nil {
+			item := kobj.Obj{"metadata": kobj.Obj{"name": refName, "namespace": refNamespace}, "containers": containers, "source": "kubelet"}
+			if t := kobj.ObjOf(pod["cpu"])["time"]; t != nil {
 				item["timestamp"] = t
 			}
 			pods = append(pods, item)

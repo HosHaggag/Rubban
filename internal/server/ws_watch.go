@@ -8,7 +8,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 const (
@@ -137,7 +140,7 @@ type watchListener struct {
 }
 
 func (l watchListener) Status(st live.Status) {
-	m := obj{"type": "status", "state": st.State, "message": st.Message}
+	m := kobj.Obj{"type": "status", "state": st.State, "message": st.Message}
 	if st.Attempt > 0 {
 		m["attempt"] = st.Attempt
 	}
@@ -158,11 +161,11 @@ func chunked(items []live.Object) [][]live.Object {
 
 func (l watchListener) Reset(items []live.Object, resourceVersion string) {
 	l.b.clearAuth(l.context)
-	l.s.send(obj{"type": "reset"})
+	l.s.send(kobj.Obj{"type": "reset"})
 	for _, part := range chunked(items) {
-		l.s.send(obj{"type": "items", "items": part})
+		l.s.send(kobj.Obj{"type": "items", "items": part})
 	}
-	l.s.send(obj{"type": "synced", "resourceVersion": resourceVersion, "count": len(items)})
+	l.s.send(kobj.Obj{"type": "synced", "resourceVersion": resourceVersion, "count": len(items)})
 }
 
 func (l watchListener) Changes(upserts []live.Object, deletes []string) {
@@ -178,7 +181,7 @@ func (l watchListener) Changes(upserts []live.Object, deletes []string) {
 		if i == 0 {
 			d = deletes
 		}
-		l.s.send(obj{"type": "changes", "upserts": part, "deletes": d})
+		l.s.send(kobj.Obj{"type": "changes", "upserts": part, "deletes": d})
 	}
 }
 
@@ -186,14 +189,14 @@ func (l watchListener) Fatal(err error) { l.s.end(l.b.watchError(err, 502, l.con
 
 // watchError is the final message of a failed watch; credential failures carry code and plugin and
 // mark the context as expired.
-func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) obj {
+func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) kobj.Obj {
 	err = b.tagCredentials(liveProblem(err), kubeContext)
-	status := statusOf(err)
+	status := apierr.StatusOf(err)
 	if status == 500 {
 		status = fallbackStatus
 	}
-	msg := obj{"type": "error", "error": shortError(err), "status": status}
-	var p *Problem
+	msg := kobj.Obj{"type": "error", "error": apierr.ShortError(err), "status": status}
+	var p *apierr.Problem
 	if errors.As(err, &p) && p.Code != "" {
 		msg["code"] = p.Code
 		if p.Plugin != "" {
@@ -227,7 +230,7 @@ func (b *Backend) serveWatch(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	if b.live == nil {
-		s.end(obj{"type": "unavailable", "message": "Live updates are not available in this mode; showing a snapshot."})
+		s.end(kobj.Obj{"type": "unavailable", "message": "Live updates are not available in this mode; showing a snapshot."})
 	} else if err := b.startWatch(ctx, s, r, func(stop func()) {
 		unsubMu.Lock()
 		defer unsubMu.Unlock()
@@ -266,27 +269,27 @@ func (b *Backend) startWatch(ctx context.Context, s *watchSession, r *http.Reque
 		}
 		return nil
 	}
-	kubeContext, err := validateText(get("context"), "context")
+	kubeContext, err := validate.Text(get("context"), "context")
 	if err != nil {
 		return err
 	}
-	resource, err := validateResource(get("resource"))
+	resource, err := validate.Resource(get("resource"))
 	if err != nil {
 		return err
 	}
-	namespace, err := validateNamespace(get("namespace"), true)
+	namespace, err := validate.Namespace(get("namespace"), true)
 	if err != nil {
 		return err
 	}
 	var opts live.WatchOptions
 	opts.Resync = query.Get("resync") == "1"
 	if query.Get("labelSelector") != "" {
-		if opts.LabelSelector, err = validateSelector(query.Get("labelSelector"), "label selector"); err != nil {
+		if opts.LabelSelector, err = validate.Selector(query.Get("labelSelector"), "label selector"); err != nil {
 			return err
 		}
 	}
 	if query.Get("fieldSelector") != "" {
-		if opts.FieldSelector, err = validateSelector(query.Get("fieldSelector"), "field selector"); err != nil {
+		if opts.FieldSelector, err = validate.Selector(query.Get("fieldSelector"), "field selector"); err != nil {
 			return err
 		}
 	}

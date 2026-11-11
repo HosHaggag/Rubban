@@ -13,6 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/procutil"
 )
 
 const (
@@ -72,7 +75,7 @@ func (p *processes) killAll() {
 	p.done = true
 	p.mu.Unlock()
 	for _, proc := range all {
-		killProcess(proc)
+		procutil.Kill(proc)
 	}
 }
 
@@ -101,19 +104,19 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 
 func (b *Backend) execRunner(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
 	cmd := exec.Command(command, args...)
-	configureCommand(cmd)
+	procutil.Configure(cmd)
 	cmd.Env = opts.Env
 	cmd.Dir = opts.Dir
 	cmd.Stdin = strings.NewReader(opts.Input)
 	var total atomic.Int64
 	var once sync.Once
-	kill := func() { once.Do(func() { killProcess(cmd.Process) }) }
+	kill := func() { once.Do(func() { procutil.Kill(cmd.Process) }) }
 	out := &limitedBuffer{max: int64(opts.MaxBytes), shared: &total, onLimit: kill}
 	errb := &limitedBuffer{max: int64(opts.MaxBytes), shared: &total, onLimit: kill}
 	cmd.Stdout = out
 	cmd.Stderr = errb
 	if err := cmd.Start(); err != nil {
-		return Result{}, problem(fmt.Sprintf("Unable to start %s: %s", filepath.Base(command), err.Error()), 503)
+		return Result{}, apierr.New(fmt.Sprintf("Unable to start %s: %s", filepath.Base(command), err.Error()), 503)
 	}
 	b.procs.add(cmd.Process)
 	defer b.procs.remove(cmd.Process)
@@ -122,7 +125,7 @@ func (b *Backend) execRunner(ctx context.Context, command string, args []string,
 	select {
 	case err := <-waited:
 		if out.exceeded.Load() || errb.exceeded.Load() {
-			return Result{}, problem("Command output exceeded the configured limit", 502)
+			return Result{}, apierr.New("Command output exceeded the configured limit", 502)
 		}
 		code := 0
 		if err != nil {
@@ -130,7 +133,7 @@ func (b *Backend) execRunner(ctx context.Context, command string, args []string,
 			if errors.As(err, &ee) {
 				code = ee.ExitCode()
 			} else {
-				return Result{}, problem(fmt.Sprintf("Unable to run %s: %s", filepath.Base(command), err.Error()), 503)
+				return Result{}, apierr.New(fmt.Sprintf("Unable to run %s: %s", filepath.Base(command), err.Error()), 503)
 			}
 		}
 		return Result{Stdout: out.buf.String(), Stderr: errb.buf.String(), Code: code}, nil
@@ -144,27 +147,27 @@ func (b *Backend) execRunner(ctx context.Context, command string, args []string,
 // run validates arguments, applies timeout and limits, and enforces allowed exit codes.
 func (b *Backend) run(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
 	if b.isClosed() {
-		return Result{}, problem("Backend is closed", 503)
+		return Result{}, apierr.New("Backend is closed", 503)
 	}
 	if command == "" || strings.ContainsRune(command, 0) {
-		return Result{}, bad("Invalid process arguments")
+		return Result{}, apierr.Bad("Invalid process arguments")
 	}
 	for _, a := range args {
 		if strings.ContainsRune(a, 0) {
-			return Result{}, bad("Invalid process arguments")
+			return Result{}, apierr.Bad("Invalid process arguments")
 		}
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 60 * time.Second
 	}
 	if opts.Timeout > 600*time.Second {
-		return Result{}, bad("Invalid process timeout")
+		return Result{}, apierr.Bad("Invalid process timeout")
 	}
 	if opts.MaxBytes <= 0 {
 		opts.MaxBytes = outputLimit
 	}
 	if opts.MaxBytes > 64*1024*1024 {
-		return Result{}, bad("Invalid output limit")
+		return Result{}, apierr.Bad("Invalid output limit")
 	}
 	allow := opts.AllowExit
 	if allow == nil {
@@ -180,20 +183,20 @@ func (b *Backend) run(ctx context.Context, command string, args []string, opts R
 	defer cancelTimer()
 	res, err := b.runner(deadline, command, append([]string(nil), args...), opts)
 	if err != nil {
-		var p *Problem
+		var p *apierr.Problem
 		if errors.As(err, &p) {
 			return Result{}, err
 		}
 		if ctx.Err() != nil {
-			return Result{}, problem("Command canceled", 499)
+			return Result{}, apierr.New("Command canceled", 499)
 		}
 		if deadline.Err() != nil {
-			return Result{}, problem(fmt.Sprintf("Command timed out after %d ms", opts.Timeout.Milliseconds()), 504)
+			return Result{}, apierr.New(fmt.Sprintf("Command timed out after %d ms", opts.Timeout.Milliseconds()), 504)
 		}
-		return Result{}, problem(fmt.Sprintf("Unable to start %s: %s", filepath.Base(command), err.Error()), 503)
+		return Result{}, apierr.New(fmt.Sprintf("Unable to start %s: %s", filepath.Base(command), err.Error()), 503)
 	}
 	if len(res.Stdout)+len(res.Stderr) > opts.MaxBytes {
-		return Result{}, problem("Command output exceeded the configured limit", 502)
+		return Result{}, apierr.New("Command output exceeded the configured limit", 502)
 	}
 	ok := false
 	for _, c := range allow {
@@ -213,10 +216,10 @@ func (b *Backend) run(ctx context.Context, command string, args []string, opts R
 		if detail != "" {
 			msg += ": " + detail
 		}
-		p := problem(msg, 502)
+		p := apierr.New(msg, 502)
 		if failure, ok := classifyAuthFailure(detail); ok {
 			p.Code, p.Plugin = "credentials", failure.Plugin
-			b.noteAuthFailure(contextOfArgs(args), authFailure{Kind: failure.Kind, Plugin: failure.Plugin, Message: firstLine(detail)})
+			b.noteAuthFailure(contextOfArgs(args), authFailure{Kind: failure.Kind, Plugin: failure.Plugin, Message: apierr.FirstLine(detail)})
 		}
 		return res, &runError{Problem: p, Result: res}
 	}
@@ -225,7 +228,7 @@ func (b *Backend) run(ctx context.Context, command string, args []string, opts R
 
 // runError is a 502 for a non-zero exit that still exposes the captured output.
 type runError struct {
-	*Problem
+	*apierr.Problem
 	Result Result
 }
 

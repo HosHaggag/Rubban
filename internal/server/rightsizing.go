@@ -1,11 +1,17 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/textutil"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Rightsizing history: per container, the 95th percentile of CPU and the peak working-set memory
@@ -14,8 +20,8 @@ import (
 // series) through the API server's service proxy, like the other Prometheus routes.
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method == "POST" && q.route == "/api/rightsizing/history" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method == "POST" && q.Route == "/api/rightsizing/history" {
 			v, err := b.routeRightsizingHistory(q)
 			return v, 200, true, err
 		}
@@ -51,34 +57,34 @@ type rightsizingRow struct {
 	Memory    any    `json:"memory"`
 }
 
-func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
-	body := q.body
-	kubeContext, err := validateText(body["context"], "context")
+func (b *Backend) routeRightsizingHistory(q *Request) (any, error) {
+	body := q.Body
+	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validateNamespace(body["namespace"], true)
+	namespace, err := validate.Namespace(body["namespace"], true)
 	if err != nil {
 		return nil, err
 	}
-	days, err := integer(body["days"], "days", 1, 30, fb(7))
+	days, err := validate.Integer(body["days"], "days", 1, 30, validate.Fallback(7))
 	if err != nil {
 		return nil, err
 	}
 	if !liveReady(b) {
-		return nil, problem("Prometheus queries need the live cluster connection", 503)
+		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
 	prefs, err := b.readPreferences()
 	if err != nil {
 		return nil, err
 	}
-	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, false)
+	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, false)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().Unix()
 	results := map[string][]any{}
-	errs := obj{}
+	errs := kobj.Obj{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for key, query := range rightsizingQueries(namespace, days) {
@@ -89,7 +95,7 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				errs[key] = shortError(err)
+				errs[key] = apierr.ShortError(err)
 				return
 			}
 			results[key] = result
@@ -106,9 +112,9 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 				truncated = true
 				break
 			}
-			sample := objOf(r)
-			metric := objOf(sample["metric"])
-			ns, pod, container := strOf(metric["namespace"]), strOf(metric["pod"]), strOf(metric["container"])
+			sample := kobj.ObjOf(r)
+			metric := kobj.ObjOf(sample["metric"])
+			ns, pod, container := kobj.StrOf(metric["namespace"]), kobj.StrOf(metric["pod"]), kobj.StrOf(metric["container"])
 			if ns == "" || pod == "" || container == "" {
 				continue
 			}
@@ -119,7 +125,7 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 				rows[id] = row
 				order = append(order, id)
 			}
-			value := jsonUnit(sampleValue(sample))
+			value := textutil.JSONUnit(sampleValue(sample))
 			if key == "cpu" {
 				row.CPU = value
 			} else {
@@ -133,40 +139,40 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 	}
 	var coverage any
 	if list := results["coverage"]; len(list) > 0 {
-		coverage = jsonUnit(sampleValue(objOf(list[0])))
+		coverage = textutil.JSONUnit(sampleValue(kobj.ObjOf(list[0])))
 	}
-	return obj{"provider": provider, "days": days, "time": now, "coverageSeconds": coverage, "containers": containers, "errors": errs, "truncated": truncated}, nil
+	return kobj.Obj{"provider": provider, "days": days, "time": now, "coverageSeconds": coverage, "containers": containers, "errors": errs, "truncated": truncated}, nil
 }
 
 // sampleValue is the number of an instant-vector sample ({"value": [time, "number"]}).
-func sampleValue(sample obj) float64 {
-	pair := listOf(sample["value"])
+func sampleValue(sample kobj.Obj) float64 {
+	pair := kobj.ListOf(sample["value"])
 	if len(pair) < 2 {
 		return math.NaN()
 	}
-	return numOf(pair[1])
+	return textutil.NumOf(pair[1])
 }
 
 // prometheusInstant runs one instant query and returns its vector (or a scalar as a one-sample vector).
-func (b *Backend) prometheusInstant(q *request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
-	search := "query=" + formEncode(query) + "&time=" + strconv.FormatInt(at, 10)
-	raw, err := b.rawGet(q.ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
+func (b *Backend) prometheusInstant(q *Request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
+	search := "query=" + textutil.FormEncode(query) + "&time=" + strconv.FormatInt(at, 10)
+	raw, err := b.rawGet(q.Ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
 	if err != nil {
 		return nil, err
 	}
-	response := objOf(raw)
+	response := kobj.ObjOf(raw)
 	if response["status"] != "success" {
-		if msg := strOf(response["error"]); msg != "" {
-			return nil, errf("%s", msg)
+		if msg := kobj.StrOf(response["error"]); msg != "" {
+			return nil, fmt.Errorf("%s", msg)
 		}
-		return nil, errf("Prometheus query failed")
+		return nil, fmt.Errorf("Prometheus query failed")
 	}
-	data := objOf(response["data"])
-	switch strings.ToLower(strOf(data["resultType"])) {
+	data := kobj.ObjOf(response["data"])
+	switch strings.ToLower(kobj.StrOf(data["resultType"])) {
 	case "scalar":
-		return []any{obj{"metric": obj{}, "value": data["result"]}}, nil
+		return []any{kobj.Obj{"metric": kobj.Obj{}, "value": data["result"]}}, nil
 	case "vector", "":
-		return listOf(data["result"]), nil
+		return kobj.ListOf(data["result"]), nil
 	}
-	return nil, errf("Unexpected Prometheus result type %s", strOf(data["resultType"]))
+	return nil, fmt.Errorf("Unexpected Prometheus result type %s", kobj.StrOf(data["resultType"]))
 }

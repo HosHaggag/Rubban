@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 func TestMatchRankPrefersPrefixThenWordStartThenSubstring(t *testing.T) {
@@ -62,19 +64,19 @@ func TestSearchEntriesRankLimitAndTruncate(t *testing.T) {
 func TestSearchStatusText(t *testing.T) {
 	cases := []struct {
 		resource string
-		item     obj
+		item     kobj.Obj
 		want     string
 	}{
-		{"pods", obj{"status": obj{"phase": "Running", "containerStatuses": []any{obj{"ready": true}, obj{"ready": false}}}}, "Running 1/2"},
-		{"pods", obj{"status": obj{"phase": "Pending"}}, "Pending"},
-		{"deployments", obj{"spec": obj{"replicas": 3.0}, "status": obj{"readyReplicas": 2.0}}, "2/3 ready"},
-		{"deployments", obj{"status": obj{}}, "0/1 ready"},
-		{"daemonsets", obj{"status": obj{"numberReady": 4.0, "desiredNumberScheduled": 5.0}}, "4/5 ready"},
-		{"jobs", obj{"status": obj{"conditions": []any{obj{"type": "Complete", "status": "True"}}}}, "Complete"},
-		{"nodes", obj{"status": obj{"conditions": []any{obj{"type": "Ready", "status": "False"}}}}, "NotReady"},
-		{"persistentvolumeclaims", obj{"status": obj{"phase": "Bound"}}, "Bound"},
-		{"applications.argoproj.io", obj{"status": obj{"sync": obj{"status": "OutOfSync"}, "health": obj{"status": "Degraded"}}}, "Degraded OutOfSync"},
-		{"services", obj{}, ""},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": true}, kobj.Obj{"ready": false}}}}, "Running 1/2"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Pending"}}, "Pending"},
+		{"deployments", kobj.Obj{"spec": kobj.Obj{"replicas": 3.0}, "status": kobj.Obj{"readyReplicas": 2.0}}, "2/3 ready"},
+		{"deployments", kobj.Obj{"status": kobj.Obj{}}, "0/1 ready"},
+		{"daemonsets", kobj.Obj{"status": kobj.Obj{"numberReady": 4.0, "desiredNumberScheduled": 5.0}}, "4/5 ready"},
+		{"jobs", kobj.Obj{"status": kobj.Obj{"conditions": []any{kobj.Obj{"type": "Complete", "status": "True"}}}}, "Complete"},
+		{"nodes", kobj.Obj{"status": kobj.Obj{"conditions": []any{kobj.Obj{"type": "Ready", "status": "False"}}}}, "NotReady"},
+		{"persistentvolumeclaims", kobj.Obj{"status": kobj.Obj{"phase": "Bound"}}, "Bound"},
+		{"applications.argoproj.io", kobj.Obj{"status": kobj.Obj{"sync": kobj.Obj{"status": "OutOfSync"}, "health": kobj.Obj{"status": "Degraded"}}}, "Degraded OutOfSync"},
+		{"services", kobj.Obj{}, ""},
 	}
 	for _, c := range cases {
 		if got := searchStatus(c.resource, c.item); got != c.want {

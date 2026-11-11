@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/logging"
 	"github.com/HosHaggag/rubban/internal/version"
@@ -179,13 +180,13 @@ func (b *Backend) helm(ctx context.Context, args []string, opts RunOptions) (Res
 // Start listens on 127.0.0.1:port (0 picks a free port).
 func (b *Backend) Start(port int) (Connection, error) {
 	if b.isClosed() {
-		return Connection{}, problem("Backend is closed", 503)
+		return Connection{}, apierr.New("Backend is closed", 503)
 	}
 	if b.listener != nil {
 		return b.connection(), nil
 	}
 	if port < 0 || port > 65535 {
-		return Connection{}, bad("Invalid port")
+		return Connection{}, apierr.Bad("Invalid port")
 	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -237,15 +238,15 @@ func (b *Backend) Close() error {
 func (b *Backend) authorize(r *http.Request, websocket bool) error {
 	port := b.port.Load()
 	if port == 0 {
-		return problem("Invalid local Host header", 403)
+		return apierr.New("Invalid local Host header", 403)
 	}
 	host := r.Host
 	if host != fmt.Sprintf("127.0.0.1:%d", port) && host != fmt.Sprintf("localhost:%d", port) {
-		return problem("Invalid local Host header", 403)
+		return apierr.New("Invalid local Host header", 403)
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		if origin != fmt.Sprintf("http://127.0.0.1:%d", port) && origin != fmt.Sprintf("http://localhost:%d", port) {
-			return problem("Invalid local Origin", 403)
+			return apierr.New("Invalid local Origin", 403)
 		}
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -261,7 +262,7 @@ func (b *Backend) authorize(r *http.Request, websocket bool) error {
 			}
 		}
 		if !tokenRE.MatchString(supplied) || subtle.ConstantTimeCompare([]byte(supplied), []byte(b.token)) != 1 {
-			return problem("Unauthorized", 401)
+			return apierr.New("Unauthorized", 401)
 		}
 	}
 	return nil
@@ -314,18 +315,22 @@ func rejectUpgrade(w http.ResponseWriter, status int) {
 	_ = conn.Close()
 }
 
-// request is the parsed view of an API call handed to route handlers.
-type request struct {
-	ctx    context.Context
-	method string
-	route  string
-	query  map[string]string
-	body   map[string]any
-	r      *http.Request
+// Request is the parsed view of an API call handed to route handlers.
+// Request is one API call as the route handlers see it: the context, method and path, the parsed
+// query and JSON body, and the underlying *http.Request for handlers that upgrade to a WebSocket.
+// It is exported so that feature packages can register handlers through RegisterRoutes.
+type Request struct {
+	Ctx    context.Context
+	Method string
+	Route  string
+	Query  map[string]string
+	Body   map[string]any
+	HTTP   *http.Request
 }
 
-func (q *request) q(key string) any {
-	if v, ok := q.query[key]; ok {
+// Q is the query parameter key, or nil when it is absent.
+func (q *Request) Q(key string) any {
+	if v, ok := q.Query[key]; ok {
 		return v
 	}
 	return nil
@@ -348,12 +353,12 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if err := b.authorize(r, false); err != nil {
-		writeJSON(w, map[string]string{"error": err.Error()}, statusOf(err))
+		writeJSON(w, map[string]string{"error": err.Error()}, apierr.StatusOf(err))
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		if err := b.serveUI(w, r); err != nil {
-			writeJSON(w, map[string]string{"error": err.Error()}, statusOf(err))
+			writeJSON(w, map[string]string{"error": err.Error()}, apierr.StatusOf(err))
 		}
 		return
 	}
@@ -364,7 +369,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if hasBody {
 		var err error
 		if body, err = readJSONBody(r); err != nil {
-			writeJSON(w, map[string]string{"error": shortError(err)}, statusOf(err))
+			writeJSON(w, map[string]string{"error": apierr.ShortError(err)}, apierr.StatusOf(err))
 			return
 		}
 	}
@@ -377,17 +382,17 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			query[k] = v[len(v)-1]
 		}
 	}
-	req := &request{ctx: ctx, method: method, route: r.URL.Path, query: query, body: body, r: r}
+	req := &Request{Ctx: ctx, Method: method, Route: r.URL.Path, Query: query, Body: body, HTTP: r}
 	result, status, err := b.dispatch(req)
 	if err != nil {
-		if statusOf(err) >= 500 {
+		if apierr.StatusOf(err) >= 500 {
 			b.logger.Error(err, map[string]any{"route": r.URL.Path})
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		err = b.tagCredentials(err, requestContext(req))
-		writeJSON(w, errorBody(err), statusOf(err))
+		writeJSON(w, errorBody(err), apierr.StatusOf(err))
 		return
 	}
 	if ctx.Err() != nil {
@@ -397,18 +402,18 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // requestContext is the kubeconfig context a request is about, when it names one.
-func requestContext(q *request) string {
-	if v := q.query["context"]; v != "" {
+func requestContext(q *Request) string {
+	if v := q.Query["context"]; v != "" {
 		return v
 	}
-	v, _ := q.body["context"].(string)
+	v, _ := q.Body["context"].(string)
 	return v
 }
 
 // errorBody is the JSON answer for a failed request; credential failures carry their code.
 func errorBody(err error) map[string]string {
-	body := map[string]string{"error": shortError(err)}
-	var p *Problem
+	body := map[string]string{"error": apierr.ShortError(err)}
+	var p *apierr.Problem
 	if errors.As(err, &p) && p.Code != "" {
 		body["code"] = p.Code
 		if p.Plugin != "" {
@@ -421,26 +426,26 @@ func errorBody(err error) map[string]string {
 func readJSONBody(r *http.Request) (map[string]any, error) {
 	if r.ContentLength > bodyLimit {
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, bodyLimit))
-		return nil, problem("Request body is too large", 413)
+		return nil, apierr.New("Request body is too large", 413)
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, bodyLimit+1))
 	if err != nil {
-		return nil, problem("Request aborted", 400)
+		return nil, apierr.New("Request aborted", 400)
 	}
 	if len(data) > bodyLimit {
-		return nil, problem("Request body is too large", 413)
+		return nil, apierr.New("Request body is too large", 413)
 	}
 	if len(data) == 0 {
 		return map[string]any{}, nil
 	}
 	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
 	if ct != "application/json" && !jsonTypeRE.MatchString(ct) {
-		return nil, problem("Use application/json for request bodies", 415)
+		return nil, apierr.New("Use application/json for request bodies", 415)
 	}
 	var out map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&out); err != nil || out == nil || dec.More() {
-		return nil, bad("Invalid JSON object")
+		return nil, apierr.Bad("Invalid JSON object")
 	}
 	return out, nil
 }
@@ -459,11 +464,11 @@ func (b *Backend) csp() string {
 
 func (b *Backend) serveUI(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return problem("Method not allowed", 405)
+		return apierr.New("Method not allowed", 405)
 	}
 	name := r.URL.Path
 	if strings.ContainsRune(name, 0) || strings.Contains(name, `\`) {
-		return bad("Invalid request path")
+		return apierr.Bad("Invalid request path")
 	}
 	var contents []byte
 	ext := strings.ToLower(path.Ext(name))
@@ -474,23 +479,23 @@ func (b *Backend) serveUI(w http.ResponseWriter, r *http.Request) error {
 	case name == "/desktop-bridge.js":
 		contents, ext = b.opts.DesktopBridge, ".js"
 	case b.opts.UI == nil:
-		return problem("File not found", 404)
+		return apierr.New("File not found", 404)
 	default:
 		file := "index.html"
 		if name != "/" {
 			file = strings.TrimPrefix(path.Clean(name), "/")
 		}
 		if _, ok := contentTypes[ext]; !ok || !fs.ValidPath(file) {
-			return problem("File not found", 404)
+			return apierr.New("File not found", 404)
 		}
 		data, err := fs.ReadFile(b.opts.UI, file)
 		if err != nil || len(data) > 15*1024*1024 {
-			return problem("File not found", 404)
+			return apierr.New("File not found", 404)
 		}
 		contents = data
 	}
 	if _, ok := contentTypes[ext]; !ok {
-		return problem("File not found", 404)
+		return apierr.New("File not found", 404)
 	}
 	w.Header().Set("Content-Security-Policy", b.csp())
 	if ext == ".html" {
@@ -507,7 +512,7 @@ func (b *Backend) serveUI(w http.ResponseWriter, r *http.Request) error {
 
 func (b *Backend) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	if err := b.authorize(r, true); err != nil {
-		rejectUpgrade(w, statusOf(err))
+		rejectUpgrade(w, apierr.StatusOf(err))
 		return
 	}
 	switch r.URL.Path {

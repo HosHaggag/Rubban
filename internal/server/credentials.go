@@ -9,6 +9,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/validate"
 )
 
 // Credential health: when a context's credentials are expired or its exec plugin fails, the API says
@@ -67,7 +71,7 @@ func classifyAuthFailure(message string) (authFailure, bool) {
 		if !rule.re.MatchString(message) {
 			continue
 		}
-		failure := authFailure{Kind: rule.kind, Plugin: rule.plugin, Message: firstLine(strings.TrimSpace(message))}
+		failure := authFailure{Kind: rule.kind, Plugin: rule.plugin, Message: apierr.FirstLine(strings.TrimSpace(message))}
 		if m := execFailedRE.FindStringSubmatch(message); m != nil {
 			if plugin, ok := knownPlugins[commandBase(m[1])]; ok {
 				failure.Plugin = plugin
@@ -140,7 +144,7 @@ func (b *Backend) forgetAuth(kubeContext string) {
 // tagCredentials marks a failed request's Problem with the credentials code when its message
 // classifies, and remembers the request's context (when it names one) as expired.
 func (b *Backend) tagCredentials(err error, kubeContext string) error {
-	var p *Problem
+	var p *apierr.Problem
 	if !errors.As(err, &p) {
 		return err
 	}
@@ -152,7 +156,7 @@ func (b *Backend) tagCredentials(err error, kubeContext string) error {
 		p.Code, p.Plugin = "credentials", failure.Plugin
 	}
 	if p.Code == "credentials" {
-		b.noteAuthFailure(kubeContext, authFailure{Kind: "exec-plugin", Plugin: p.Plugin, Message: firstLine(p.Msg)})
+		b.noteAuthFailure(kubeContext, authFailure{Kind: "exec-plugin", Plugin: p.Plugin, Message: apierr.FirstLine(p.Msg)})
 	}
 	return err
 }
@@ -181,8 +185,8 @@ type remedy struct {
 	Profile string
 }
 
-func (r remedy) view() obj {
-	out := obj{"preset": r.Preset, "label": r.Label}
+func (r remedy) view() kobj.Obj {
+	out := kobj.Obj{"preset": r.Preset, "label": r.Label}
 	if r.Profile != "" {
 		out["profile"] = r.Profile
 	}
@@ -193,12 +197,12 @@ var genericRemedy = remedy{Label: "Sign in with your identity provider, then ret
 
 // remedyForUser reads the exec plugin of a kubeconfig user (users[].user). Only the command, its
 // arguments and its environment names/values are looked at; tokens are never part of an exec config.
-func remedyForUser(user obj) remedy {
-	exe := objOf(user["exec"])
+func remedyForUser(user kobj.Obj) remedy {
+	exe := kobj.ObjOf(user["exec"])
 	if exe == nil {
 		return genericRemedy
 	}
-	command := commandBase(strOf(exe["command"]))
+	command := commandBase(kobj.StrOf(exe["command"]))
 	switch command {
 	case "gke-gcloud-auth-plugin", "gcloud":
 		return remedy{Preset: "gcloud-login", Label: "gcloud auth login"}
@@ -206,17 +210,17 @@ func remedyForUser(user obj) remedy {
 		return remedy{Preset: "az-login", Label: "az login"}
 	case "aws", "aws-iam-authenticator":
 		profile := ""
-		for _, item := range listOf(exe["env"]) {
-			e := objOf(item)
-			if strOf(e["name"]) == "AWS_PROFILE" {
-				profile = strOf(e["value"])
+		for _, item := range kobj.ListOf(exe["env"]) {
+			e := kobj.ObjOf(item)
+			if kobj.StrOf(e["name"]) == "AWS_PROFILE" {
+				profile = kobj.StrOf(e["value"])
 			}
 		}
 		if profile == "" {
-			args := listOf(exe["args"])
+			args := kobj.ListOf(exe["args"])
 			for i, a := range args {
-				if strOf(a) == "--profile" && i+1 < len(args) {
-					profile = strOf(args[i+1])
+				if kobj.StrOf(a) == "--profile" && i+1 < len(args) {
+					profile = kobj.StrOf(args[i+1])
 				}
 			}
 		}
@@ -233,16 +237,16 @@ func remedyForUser(user obj) remedy {
 }
 
 // remediesOf maps every context of a `kubectl config view` document to its remedy.
-func remediesOf(doc obj) map[string]remedy {
-	users := map[string]obj{}
-	for _, it := range listOf(doc["users"]) {
-		item := objOf(it)
-		users[strOf(item["name"])] = objOf(item["user"])
+func remediesOf(doc kobj.Obj) map[string]remedy {
+	users := map[string]kobj.Obj{}
+	for _, it := range kobj.ListOf(doc["users"]) {
+		item := kobj.ObjOf(it)
+		users[kobj.StrOf(item["name"])] = kobj.ObjOf(item["user"])
 	}
 	out := map[string]remedy{}
-	for _, it := range listOf(doc["contexts"]) {
-		item := objOf(it)
-		out[strOf(item["name"])] = remedyForUser(users[strOf(objOf(item["context"])["user"])])
+	for _, it := range kobj.ListOf(doc["contexts"]) {
+		item := kobj.ObjOf(it)
+		out[kobj.StrOf(item["name"])] = remedyForUser(users[kobj.StrOf(kobj.ObjOf(item["context"])["user"])])
 	}
 	return out
 }
@@ -259,19 +263,19 @@ func (b *Backend) remedyOfContext(ctx context.Context, kubeContext string) (reme
 	}
 	r, ok := remediesOf(doc)[kubeContext]
 	if !ok {
-		return remedy{}, bad("Unknown context")
+		return remedy{}, apierr.Bad("Unknown context")
 	}
 	return r, nil
 }
 
 // authView is the auth block of /api/contexts.
-func (b *Backend) authView(kubeContext string, r remedy) obj {
+func (b *Backend) authView(kubeContext string, r remedy) kobj.Obj {
 	st := b.authOf(kubeContext)
 	status := st.Status
 	if status == "" {
 		status = "unknown"
 	}
-	return obj{"status": status, "message": st.Message, "plugin": st.Plugin, "remedy": r.view()}
+	return kobj.Obj{"status": status, "message": st.Message, "plugin": st.Plugin, "remedy": r.view()}
 }
 
 // --- terminal presets -----------------------------------------------------------------------
@@ -290,7 +294,7 @@ func (b *Backend) signInPlan(ctx context.Context, preset, kubeContext string) (s
 			return "", nil, err
 		}
 		if r.Preset != "aws-sso-login" {
-			return "", nil, bad("This cluster does not sign in with AWS")
+			return "", nil, apierr.Bad("This cluster does not sign in with AWS")
 		}
 		args := []string{"sso", "login"}
 		if r.Profile != "" {
@@ -298,7 +302,7 @@ func (b *Backend) signInPlan(ctx context.Context, preset, kubeContext string) (s
 		}
 		return lookSignInTool("aws", args...)
 	}
-	return "", nil, bad("Unknown sign-in command")
+	return "", nil, apierr.Bad("Unknown sign-in command")
 }
 
 // lookPath is replaced in tests.
@@ -307,7 +311,7 @@ var lookPath = exec.LookPath
 func lookSignInTool(name string, args ...string) (string, []string, error) {
 	p, err := lookPath(name)
 	if err != nil {
-		return "", nil, problem(name+" was not found on your PATH; install it or sign in from your own terminal.", 400)
+		return "", nil, apierr.New(name+" was not found on your PATH; install it or sign in from your own terminal.", 400)
 	}
 	return p, args, nil
 }
@@ -315,11 +319,11 @@ func lookSignInTool(name string, args ...string) (string, []string, error) {
 // --- routes ---------------------------------------------------------------------------------
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "POST" || q.route != "/api/contexts/recheck" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "POST" || q.Route != "/api/contexts/recheck" {
 			return nil, 0, false, nil
 		}
-		kubeContext, err := validateText(q.body["context"], "context")
+		kubeContext, err := validate.Text(q.Body["context"], "context")
 		if err != nil {
 			return nil, 0, true, err
 		}
@@ -327,6 +331,6 @@ func init() {
 		if b.live != nil {
 			b.live.Invalidate(kubeContext)
 		}
-		return obj{"ok": true}, 200, true, nil
+		return kobj.Obj{"ok": true}, 200, true, nil
 	})
 }

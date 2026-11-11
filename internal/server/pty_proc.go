@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync/atomic"
 
+	"github.com/HosHaggag/rubban/internal/procutil"
 	gopty "github.com/aymanbagabas/go-pty"
 )
 
@@ -55,7 +56,7 @@ func (p *ptyProcess) Wait() (int, error) {
 func (p *ptyProcess) Kill() {
 	if !p.exited.Load() {
 		hangupProcess(p.cmd.Process)
-		killProcess(p.cmd.Process)
+		procutil.Kill(p.cmd.Process)
 	}
 }
 

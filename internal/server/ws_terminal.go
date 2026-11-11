@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
 
@@ -52,7 +54,7 @@ func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
 		b.term.remove(s)
 	}()
 	if b.isClosed() {
-		s.fail(websocket.StatusInternalError, "Terminal failed", problem("Backend is closed", 503))
+		s.fail(websocket.StatusInternalError, "Terminal failed", apierr.New("Backend is closed", 503))
 		return
 	}
 	query := map[string]string{}
@@ -75,17 +77,17 @@ func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
 func (s *terminalSession) send(v any) { _ = sendWS(s.ctx, s.conn, v) }
 
 func (s *terminalSession) fail(code websocket.StatusCode, reason string, err error) {
-	s.send(map[string]any{"type": "error", "error": shortError(err)})
+	s.send(map[string]any{"type": "error", "error": apierr.ShortError(err)})
 	_ = s.conn.Close(code, reason)
 }
 
 // open validates the request and starts the command, falling back to pipes when no PTY is available.
 func (s *terminalSession) open(query map[string]string) (websocket.StatusCode, error) {
-	cols, err := integer(query["cols"], "terminal columns", 20, 500, fb(100))
+	cols, err := validate.Integer(query["cols"], "terminal columns", 20, 500, validate.Fallback(100))
 	if err != nil {
 		return websocket.StatusPolicyViolation, err
 	}
-	rows, err := integer(query["rows"], "terminal rows", 5, 300, fb(30))
+	rows, err := validate.Integer(query["rows"], "terminal rows", 5, 300, validate.Fallback(30))
 	if err != nil {
 		return websocket.StatusPolicyViolation, err
 	}
@@ -103,7 +105,7 @@ func (s *terminalSession) open(query map[string]string) (websocket.StatusCode, e
 			s.send(map[string]any{"type": "status", "mode": "pty", "message": plan.statusMessage()})
 			return 0, nil
 		}
-		s.send(map[string]any{"type": "status", "mode": "pipes", "message": "PTY unavailable; using command pipes without terminal resize: " + shortError(err)})
+		s.send(map[string]any{"type": "status", "mode": "pipes", "message": "PTY unavailable; using command pipes without terminal resize: " + apierr.ShortError(err)})
 	}
 	spec.PTY, spec.Args = false, plan.args(false)
 	proc, err := s.b.startTerminalProcess(spec)
@@ -207,7 +209,7 @@ func (s *terminalSession) handle(data []byte) {
 		return
 	}
 	if err := s.apply(msg); err != nil {
-		s.send(map[string]any{"type": "error", "error": shortError(err)})
+		s.send(map[string]any{"type": "error", "error": apierr.ShortError(err)})
 	}
 }
 
@@ -216,25 +218,25 @@ func (s *terminalSession) apply(msg map[string]any) error {
 	case "input":
 		text, ok := msg["data"].(string)
 		if !ok || len(text) > terminalInputLimit {
-			return problem("Terminal input exceeds 32 KiB", 400)
+			return apierr.New("Terminal input exceeds 32 KiB", 400)
 		}
 		select {
 		case s.input <- []byte(text):
 		default:
-			return problem("Terminal input is backed up", 400)
+			return apierr.New("Terminal input is backed up", 400)
 		}
 	case "resize":
-		cols, err := integer(msg["cols"], "terminal columns", 20, 500, nil)
+		cols, err := validate.Integer(msg["cols"], "terminal columns", 20, 500, nil)
 		if err != nil {
 			return err
 		}
-		rows, err := integer(msg["rows"], "terminal rows", 5, 300, nil)
+		rows, err := validate.Integer(msg["rows"], "terminal rows", 5, 300, nil)
 		if err != nil {
 			return err
 		}
 		return s.proc.Resize(int(cols), int(rows))
 	default:
-		return problem("Unsupported terminal message", 400)
+		return apierr.New("Unsupported terminal message", 400)
 	}
 	return nil
 }
@@ -313,7 +315,7 @@ func (s *terminalSession) removeDebugPod() {
 	if pod == "" || s.b.isClosed() {
 		return
 	}
-	args, err := contextArgs(s.plan.kubeCtx)
+	args, err := validate.ContextArgs(s.plan.kubeCtx)
 	if err != nil {
 		return
 	}

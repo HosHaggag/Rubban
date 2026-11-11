@@ -17,6 +17,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/live/livetest"
 )
@@ -236,7 +238,7 @@ func TestLiveReadsUseTheSharedConnection(t *testing.T) {
 		h.api.Put("ADDED", lvConfigMap(name))
 	}
 	h.api.Put("ADDED", livetest.Object{"kind": "Secret", "metadata": livetest.Object{"name": "token", "namespace": "default",
-		"annotations": livetest.Object{lastApplied: `{"data":{"password":"c2VjcmV0"}}`}}, "data": livetest.Object{"password": "c2VjcmV0"}})
+		"annotations": livetest.Object{kobj.LastApplied: `{"data":{"password":"c2VjcmV0"}}`}}, "data": livetest.Object{"password": "c2VjcmV0"}})
 
 	if health := h.get("/api/health"); health.Value["live"] != true {
 		t.Fatalf("health %v", health.Value)
@@ -600,7 +602,7 @@ func TestLiveSessionTerminatesWhenTheQueueOverflows(t *testing.T) {
 	defer conn.CloseNow()
 	<-ready
 	for i := 0; i < watchQueueMax+3; i++ {
-		sess.send(obj{"type": "items", "items": []any{}})
+		sess.send(kobj.Obj{"type": "items", "items": []any{}})
 	}
 	sess.mu.Lock()
 	closed, queued := sess.closed, len(sess.queue)
@@ -704,14 +706,14 @@ func TestLiveAccessHelpers(t *testing.T) {
 	if err != nil || len(list["items"].([]any)) != 1 {
 		t.Fatalf("list %v %v", list, err)
 	}
-	if _, err := h.b.listObjects(ctx, "fake", "configmaps", "Bad NS", ListOptions{}); statusOf(err) != 400 {
+	if _, err := h.b.listObjects(ctx, "fake", "configmaps", "Bad NS", ListOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("namespace validation: %v", err)
 	}
 	object, err := h.b.getObject(ctx, "fake", "configmaps", "default", "a")
 	if err != nil || object["kind"] != "ConfigMap" && object["metadata"] == nil {
 		t.Fatalf("get %v %v", object, err)
 	}
-	if _, err := h.b.getObject(ctx, "fake", "configmaps", "default", "missing"); statusOf(err) != 404 {
+	if _, err := h.b.getObject(ctx, "fake", "configmaps", "default", "missing"); apierr.StatusOf(err) != 404 {
 		t.Fatalf("missing object should be 404: %v", err)
 	}
 	data, err := h.b.readSecretData(ctx, "fake", "default", "db")
@@ -725,7 +727,7 @@ func TestLiveAccessHelpers(t *testing.T) {
 	if err != nil || v.(map[string]any)["kind"] != "ConfigMapList" {
 		t.Fatalf("rawGet %v %v", v, err)
 	}
-	if _, err := h.b.rawGet(ctx, "fake", "no-slash", RawOptions{}); statusOf(err) != 400 {
+	if _, err := h.b.rawGet(ctx, "fake", "no-slash", RawOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("raw path validation: %v", err)
 	}
 
@@ -739,7 +741,7 @@ func TestLiveAccessHelpers(t *testing.T) {
 	}
 	h.api.SetEvictStatus(429)
 	_, _, err = h.b.liveRequest(ctx, "fake", "POST", "/api/v1/namespaces/default/pods/web/eviction", body, RawOptions{})
-	if statusOf(err) != 429 || !strings.Contains(err.Error(), "disruption budget") {
+	if apierr.StatusOf(err) != 429 || !strings.Contains(err.Error(), "disruption budget") {
 		t.Fatalf("PDB rejections pass through as 429: %v", err)
 	}
 }
@@ -754,7 +756,7 @@ func TestLiveHelpersWithoutLiveLayerUseKubectl(t *testing.T) {
 	if f.b.liveAvailable() {
 		t.Fatal("no live layer with an injected runner")
 	}
-	if _, _, err := f.b.liveRequest(context.Background(), "x", "POST", "/api", nil, RawOptions{}); statusOf(err) != 503 {
+	if _, _, err := f.b.liveRequest(context.Background(), "x", "POST", "/api", nil, RawOptions{}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("liveRequest needs the live layer: %v", err)
 	}
 	data, err := f.b.readSecretData(context.Background(), "x", "default", "s")

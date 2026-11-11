@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/procutil"
 )
 
 var proxyReadyRE = regexp.MustCompile(`Starting to serve on 127\.0\.0\.1:(\d+)`)
@@ -74,7 +76,7 @@ type kubectlProxy struct {
 
 func (p *kubectlProxy) BaseURL() string       { return p.baseURL }
 func (p *kubectlProxy) Done() <-chan struct{} { return p.done }
-func (p *kubectlProxy) Stop()                 { p.once.Do(func() { killProcess(p.cmd.Process) }) }
+func (p *kubectlProxy) Stop()                 { p.once.Do(func() { procutil.Kill(p.cmd.Process) }) }
 
 // Start launches the proxy and waits for the line announcing its port.
 func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (live.Proxy, error) {
@@ -84,7 +86,7 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 	}
 	tool, err := b.requireTool("kubectl")
 	if err != nil {
-		return nil, &live.Error{Status: statusOf(err), Message: err.Error()}
+		return nil, &live.Error{Status: apierr.StatusOf(err), Message: err.Error()}
 	}
 	if strings.ContainsRune(kubeContext, 0) {
 		return nil, &live.Error{Status: 400, Message: "Invalid process arguments"}
@@ -94,7 +96,7 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 	prefix := "/rubban-" + hex.EncodeToString(token)
 	args := []string{"--context=" + kubeContext, "proxy", "--address=127.0.0.1", "--port=0", "--api-prefix=" + prefix + "/", `--accept-hosts=^127\.0\.0\.1$`}
 	cmd := exec.Command(tool, args...)
-	configureCommand(cmd)
+	procutil.Configure(cmd)
 	cmd.Env = b.kubeEnv()
 	out := &proxyOutput{ready: make(chan string, 1)}
 	errOut := &proxyOutput{ready: make(chan string, 1)}

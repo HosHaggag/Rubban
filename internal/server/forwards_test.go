@@ -15,6 +15,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/kobj"
 )
 
 // fwdFakeChild stands in for one `kubectl port-forward` process.
@@ -210,7 +213,7 @@ func TestForwardsStopWhenTheBackendCloses(t *testing.T) {
 	}
 	_ = f.b.Close()
 	fwdWaitFor(t, "kubectl to be killed", spawner.child(0).wasKilled)
-	if _, err := fwdStateOf(f.b).create(map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); statusOf(err) != 503 {
+	if _, err := fwdStateOf(f.b).create(map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("forward after close: %v", err)
 	}
 }
@@ -224,16 +227,16 @@ func TestForwardsNeedKubectl(t *testing.T) {
 }
 
 func TestEmbeddedConsoleOutlivesItsPortForward(t *testing.T) {
-	services := obj{"items": []any{obj{"metadata": obj{"name": "orders", "namespace": "mq"}, "spec": obj{"selector": obj{"app": "orders"}, "ports": []any{obj{"name": "management", "port": 15672}}}}}}
-	mqPod := obj{"metadata": obj{"name": "orders-0", "namespace": "mq", "labels": obj{"app": "orders"}}, "spec": obj{"containers": []any{obj{"name": "rabbitmq", "image": "rabbitmq:4.1-management"}}}, "status": obj{"phase": "Running", "conditions": []any{obj{"type": "Ready", "status": "True"}}}}
+	services := kobj.Obj{"items": []any{kobj.Obj{"metadata": kobj.Obj{"name": "orders", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "orders"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}}}}
+	mqPod := kobj.Obj{"metadata": kobj.Obj{"name": "orders-0", "namespace": "mq", "labels": kobj.Obj{"app": "orders"}}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "rabbitmq", "image": "rabbitmq:4.1-management"}}}, "status": kobj.Obj{"phase": "Running", "conditions": []any{kobj.Obj{"type": "Ready", "status": "True"}}}}
 	f, spawner := fwdFixture(t, func(args []string, _ RunOptions) Result {
 		switch {
 		case args[0] == "get" && args[1] == "services":
 			return out(services, 0)
 		case args[0] == "get" && args[1] == "pods":
-			return out(obj{"items": []any{mqPod}}, 0)
+			return out(kobj.Obj{"items": []any{mqPod}}, 0)
 		}
-		return out(obj{"items": []any{}}, 0)
+		return out(kobj.Obj{"items": []any{}}, 0)
 	})
 	// Stands in for the management console at the forward's local port.
 	var mu sync.Mutex
@@ -356,18 +359,18 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	if _, err := b.spawnChild("/nonexistent/kubectl", nil, nil, childHooks{}); err == nil {
 		t.Fatal("missing program started")
 	}
-	if _, err := b.spawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); statusOf(err) != 400 {
+	if _, err := b.spawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("NUL argument: %v", err)
 	}
 }
 
 func TestEmbeddedConsoleReportsAForwardThatDoesNotStart(t *testing.T) {
-	services := obj{"items": []any{obj{"metadata": obj{"name": "orders", "namespace": "mq"}, "spec": obj{"selector": obj{"app": "orders"}, "ports": []any{obj{"name": "management", "port": 15672}}}}}}
+	services := kobj.Obj{"items": []any{kobj.Obj{"metadata": kobj.Obj{"name": "orders", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "orders"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}}}}
 	f, spawner := fwdFixture(t, func(args []string, _ RunOptions) Result {
 		if args[0] == "get" && args[1] == "services" {
 			return out(services, 0)
 		}
-		return out(obj{"items": []any{}}, 0)
+		return out(kobj.Obj{"items": []any{}}, 0)
 	})
 	opening := make(chan response, 1)
 	go func() {
