@@ -108,7 +108,7 @@ func previewObjects(doc kobj.Obj, diff string) []previewObject {
 // inlineFailure turns a failed kubectl run into text for the review panel. Failures that are not about
 // the manifest (credentials, a missing kubectl, a cancelled request) stay real errors.
 func inlineFailure(err error) (string, bool) {
-	var re *runError
+	var re *RunError
 	if !errors.As(err, &re) || re.Code == "credentials" {
 		return "", false
 	}
@@ -151,7 +151,7 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 			return nil, 0, err
 		}
 		answer["error"] = text
-		var re *runError
+		var re *RunError
 		errors.As(err, &re)
 		answer["warnings"] = warningLines(re.Result.Stderr)
 		return answer, 200, nil
@@ -165,7 +165,7 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 			return nil, 0, err
 		}
 		answer["error"] = text
-		var re *runError
+		var re *RunError
 		errors.As(err, &re)
 		answer["warnings"] = warningLines(diffRes.Stderr, re.Result.Stderr)
 		return answer, 200, nil

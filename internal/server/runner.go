@@ -221,17 +221,17 @@ func (b *Backend) Run(ctx context.Context, command string, args []string, opts R
 			p.Code, p.Plugin = "credentials", failure.Plugin
 			b.noteAuthFailure(contextOfArgs(args), authFailure{Kind: failure.Kind, Plugin: failure.Plugin, Message: apierr.FirstLine(detail)})
 		}
-		return res, &runError{Problem: p, Result: res}
+		return res, &RunError{Problem: p, Result: res}
 	}
 	return res, nil
 }
 
-// runError is a 502 for a non-zero exit that still exposes the captured output.
-type runError struct {
+// RunError is a 502 for a non-zero exit that still exposes the captured output.
+type RunError struct {
 	*apierr.Problem
 	Result Result
 }
 
-func (e *runError) Unwrap() error { return e.Problem }
+func (e *RunError) Unwrap() error { return e.Problem }
 
 var _ io.Writer = (*limitedBuffer)(nil)

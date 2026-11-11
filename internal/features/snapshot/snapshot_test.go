@@ -1,9 +1,12 @@
-package server
+package snapshot
 
 import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 func TestLogTailArgs(t *testing.T) {
@@ -29,52 +32,52 @@ func TestLogTailArgs(t *testing.T) {
 }
 
 func TestLogTailRoute(t *testing.T) {
-	f := newFixture(t, func(args []string, opts RunOptions) Result {
+	f := servertest.NewArgs(t, func(args []string, opts server.RunOptions) server.Result {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "logs crashing") && strings.Contains(joined, "--previous=true"):
-			return Result{Stdout: "starting\npanic: connection refused\n"}
+			return server.Result{Stdout: "starting\npanic: connection refused\n"}
 		case strings.Contains(joined, "logs fresh") && strings.Contains(joined, "--previous=true"):
-			return Result{Stderr: `Error from server (BadRequest): previous terminated container "app" in pod "fresh" not found`, Code: 1}
+			return server.Result{Stderr: `Error from server (BadRequest): previous terminated container "app" in pod "fresh" not found`, Code: 1}
 		case strings.Contains(joined, "logs pulling"):
-			return Result{Stderr: `Error from server (BadRequest): container "app" in pod "pulling" is waiting to start: trying and failing to pull image`, Code: 1}
+			return server.Result{Stderr: `Error from server (BadRequest): container "app" in pod "pulling" is waiting to start: trying and failing to pull image`, Code: 1}
 		case strings.Contains(joined, "logs removed"):
-			return Result{Stdout: "unable to retrieve container logs for containerd://c60c7bda\n"}
+			return server.Result{Stdout: "unable to retrieve container logs for containerd://c60c7bda\n"}
 		case strings.Contains(joined, "logs broken"):
-			return Result{Stderr: "error: You must be logged in to the server (Unauthorized)", Code: 1}
+			return server.Result{Stderr: "error: You must be logged in to the server (Unauthorized)", Code: 1}
 		}
-		return Result{Stdout: "line 1\nline 2\n"}
+		return server.Result{Stdout: "line 1\nline 2\n"}
 	})
-	res := f.get("/api/logs/tail?context=dev&namespace=shop&pod=web-1&container=app&tail=2")
+	res := f.Get("/api/logs/tail?context=dev&namespace=shop&pod=web-1&container=app&tail=2")
 	if res.Status != 200 || res.Value["text"] != "line 1\nline 2\n" || res.Value["previous"] != false || res.Value["truncated"] != false {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	if call := f.last(); call.Opts.Timeout != logTailTimeout || !reflect.DeepEqual(call.Args[len(call.Args)-1], "--limit-bytes=524288") || !strings.Contains(strings.Join(call.Args, " "), "--follow=false --tail=2") {
+	if call := f.Last(); call.Opts.Timeout != logTailTimeout || !reflect.DeepEqual(call.Args[len(call.Args)-1], "--limit-bytes=524288") || !strings.Contains(strings.Join(call.Args, " "), "--follow=false --tail=2") {
 		t.Fatalf("%+v", call)
 	}
-	res = f.get("/api/logs/tail?context=dev&namespace=shop&pod=crashing&container=app&previous=true")
+	res = f.Get("/api/logs/tail?context=dev&namespace=shop&pod=crashing&container=app&previous=true")
 	if res.Status != 200 || !strings.Contains(res.Value["text"].(string), "panic") || res.Value["previous"] != true {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	res = f.get("/api/logs/tail?context=dev&namespace=shop&pod=fresh&container=app&previous=true")
+	res = f.Get("/api/logs/tail?context=dev&namespace=shop&pod=fresh&container=app&previous=true")
 	if res.Status != 200 || res.Value["text"] != "" || !strings.Contains(res.Value["unavailable"].(string), "previous terminated container") {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	res = f.get("/api/logs/tail?context=dev&namespace=shop&pod=pulling&container=app")
+	res = f.Get("/api/logs/tail?context=dev&namespace=shop&pod=pulling&container=app")
 	if res.Status != 200 || !strings.Contains(res.Value["unavailable"].(string), "waiting to start") {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	res = f.get("/api/logs/tail?context=dev&namespace=shop&pod=removed&container=app&previous=true")
+	res = f.Get("/api/logs/tail?context=dev&namespace=shop&pod=removed&container=app&previous=true")
 	if res.Status != 200 || res.Value["text"] != "" || !strings.Contains(res.Value["unavailable"].(string), "removed") {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	if res = f.get("/api/logs/tail?context=dev&namespace=shop&pod=broken&container=app"); res.Status != 502 {
+	if res = f.Get("/api/logs/tail?context=dev&namespace=shop&pod=broken&container=app"); res.Status != 502 {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	if res = f.get("/api/logs/tail?context=dev&namespace=shop&selector=app%3Dweb&container=app"); res.Status != 400 {
+	if res = f.Get("/api/logs/tail?context=dev&namespace=shop&selector=app%3Dweb&container=app"); res.Status != 400 {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
-	if res = f.do("POST", "/api/logs/tail?context=dev&namespace=shop&pod=web-1&container=app", map[string]any{}, nil); res.Status == 200 {
+	if res = f.Do("POST", "/api/logs/tail?context=dev&namespace=shop&pod=web-1&container=app", map[string]any{}, nil); res.Status == 200 {
 		t.Fatalf("POST accepted: %v", res.Value)
 	}
 }
