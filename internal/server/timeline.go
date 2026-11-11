@@ -137,7 +137,7 @@ func (b *Backend) routeTimelineConfig(q *Request) (any, error) {
 // included) never leave the API server. The kubectl fallback cannot ask for that and reads the full
 // list, which configEntries reduces to metadata before anything is returned.
 func (b *Backend) metadataList(ctx context.Context, kubeContext, apiPath string) (any, error) {
-	return b.RawGet(ctx, kubeContext, apiPath, RawOptions{Accept: metadataOnlyAccept})
+	return b.RawGet(ctx, kubeContext, apiPath, RawOptions{Accept: MetadataOnlyAccept})
 }
 
 // helmRevision is one entry of `helm history`.

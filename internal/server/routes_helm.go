@@ -59,7 +59,7 @@ func (b *Backend) routeHelmList(q *Request) (any, error) {
 		return nil, err
 	}
 	args := append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...)
-	r := settle(
+	r := Settle(
 		func() (Result, error) { return b.Helm(q.Ctx, args, RunOptions{}) },
 		func() (Result, error) {
 			return b.Helm(q.Ctx, []string{"repo", "list", "--output=json"}, RunOptions{AllowExit: []int{0, 1}})
@@ -88,13 +88,13 @@ func (b *Backend) routeHelmList(q *Request) (any, error) {
 // repositories themselves.
 func (b *Backend) routeHelmCharts(q *Request) (any, error) {
 	allow := RunOptions{AllowExit: []int{0, 1}}
-	r := settle(
+	r := Settle(
 		func() (Result, error) { return b.Helm(q.Ctx, []string{"search", "repo", "--output=json"}, allow) },
 		func() (Result, error) { return b.Helm(q.Ctx, []string{"repo", "list", "--output=json"}, allow) },
 	)
 	warnings := []string{}
 	var parseErr error
-	parse := func(s settled) []any {
+	parse := func(s Settled) []any {
 		if s.Err != nil {
 			warnings = append(warnings, apierr.ShortError(s.Err))
 			return []any{}
@@ -146,7 +146,7 @@ func (b *Backend) routeHelmChart(q *Request) (any, error) {
 		versionArgs = []string{"--version=" + version}
 	}
 	limit := RunOptions{MaxBytes: 4 * 1024 * 1024}
-	r := settle(
+	r := Settle(
 		func() (Result, error) {
 			return b.Helm(q.Ctx, append([]string{"show", "readme", chart}, versionArgs...), limit)
 		},
@@ -191,7 +191,7 @@ func (b *Backend) routeHelmChart(q *Request) (any, error) {
 			warnings = append(warnings, apierr.ShortError(s.Err))
 		}
 	}
-	text := func(s settled) string {
+	text := func(s Settled) string {
 		if s.Err != nil {
 			return ""
 		}
@@ -243,7 +243,7 @@ func (b *Backend) routeHelmRelease(q *Request) (any, error) {
 	withBase := func(head []string, tail ...string) []string {
 		return append(append(append(append([]string{}, head...), name), base...), tail...)
 	}
-	r := settle(
+	r := Settle(
 		func() (Result, error) {
 			return b.Helm(q.Ctx, withBase([]string{"get", "values"}, "--output=yaml"), RunOptions{})
 		},
@@ -267,7 +267,7 @@ func (b *Backend) routeHelmRelease(q *Request) (any, error) {
 	if r[4].Err != nil {
 		return nil, r[4].Err
 	}
-	text := func(s settled) string {
+	text := func(s Settled) string {
 		if s.Err != nil {
 			return ""
 		}

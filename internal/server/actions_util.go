@@ -39,25 +39,25 @@ func (b *Backend) xstate() *backendState {
 	return v.(*backendState)
 }
 
-// trimOutput is (stdout + stderr).trim().
-func trimOutput(res Result) string { return strings.TrimSpace(res.Stdout + res.Stderr) }
+// TrimOutput is (stdout + stderr).trim().
+func TrimOutput(res Result) string { return strings.TrimSpace(res.Stdout + res.Stderr) }
 
-// settled is one result of a group of concurrent commands.
-type settled struct {
+// Settled is one result of a group of concurrent commands.
+type Settled struct {
 	Res Result
 	Err error
 }
 
-// settle runs the thunks concurrently and returns every outcome in order (Promise.allSettled).
-func settle(thunks ...func() (Result, error)) []settled {
-	out := make([]settled, len(thunks))
+// Settle runs the thunks concurrently and returns every outcome in order (Promise.allSettled).
+func Settle(thunks ...func() (Result, error)) []Settled {
+	out := make([]Settled, len(thunks))
 	var wg sync.WaitGroup
 	for i, thunk := range thunks {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			res, err := thunk()
-			out[i] = settled{res, err}
+			out[i] = Settled{res, err}
 		}()
 	}
 	wg.Wait()

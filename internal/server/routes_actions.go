@@ -54,7 +54,7 @@ func (b *Backend) kubeOutput(ctx context.Context, args []string, opts RunOptions
 	if err != nil {
 		return nil, err
 	}
-	return kobj.Obj{"output": trimOutput(res)}, nil
+	return kobj.Obj{"output": TrimOutput(res)}, nil
 }
 
 func (b *Backend) routeNode(q *Request) (any, error) {
@@ -395,7 +395,7 @@ func (b *Backend) routeServiceAccountKubeconfig(q *Request) (any, error) {
 	}
 	ctxArgs, _ := validate.ContextArgs(kubeContext)
 	nsArgs, _ := validate.NamespaceArgs(namespace, false)
-	r := settle(
+	r := Settle(
 		func() (Result, error) {
 			args := append(append(append([]string{}, ctxArgs...), nsArgs...), "create", "token", name, fmt.Sprintf("--duration=%dh", hours))
 			return b.Kube(q.Ctx, args, RunOptions{})

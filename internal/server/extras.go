@@ -204,7 +204,7 @@ func (b *Backend) routeAI(q *Request) (any, error) {
 // runExternal runs a CLI found on PATH. On Windows a .cmd or .bat wrapper is refused when any argument
 // could be reinterpreted by cmd.exe.
 func (b *Backend) runExternal(ctx context.Context, name string, args []string, opts RunOptions) (Result, error) {
-	command := findExecutable(name, "")
+	command := FindExecutable(name, "")
 	if command == "" {
 		return Result{}, fmt.Errorf("%s CLI is not installed or is not on PATH. Install it and authenticate with your own account.", name)
 	}

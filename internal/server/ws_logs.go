@@ -15,8 +15,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-// logArgs builds the kubectl logs command for a /api/logs request.
-func logArgs(query map[string]string) ([]string, error) {
+// LogArgs builds the kubectl logs command for a /api/logs request.
+func LogArgs(query map[string]string) ([]string, error) {
 	get := func(k string) any {
 		if v, ok := query[k]; ok {
 			return v
@@ -117,7 +117,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 		b.serveMultiLogs(conn, ctx, cancel, query)
 		return
 	}
-	args, err := logArgs(query)
+	args, err := LogArgs(query)
 	if err != nil {
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return

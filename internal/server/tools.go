@@ -9,9 +9,9 @@ import (
 	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
-// findExecutable resolves a program like the Node backend did: an explicit path, or PATH with
+// FindExecutable resolves a program like the Node backend did: an explicit path, or PATH with
 // PATHEXT on Windows and the executable bit elsewhere.
-func findExecutable(requested, fallback string) string {
+func FindExecutable(requested, fallback string) string {
 	if requested == "" || strings.ContainsRune(requested, 0) {
 		return ""
 	}
@@ -54,7 +54,7 @@ func findExecutable(requested, fallback string) string {
 		}
 	}
 	if fallback != "" && fallback != requested {
-		return findExecutable(fallback, "")
+		return FindExecutable(fallback, "")
 	}
 	return ""
 }
@@ -92,7 +92,7 @@ func resolveTool(opts Options, name string) (string, ToolInfo) {
 	if explicit != "" {
 		requested = explicit
 	}
-	resolved := findExecutable(requested, fallback)
+	resolved := FindExecutable(requested, fallback)
 	info := ToolInfo{Available: resolved != "" || opts.Runner != nil}
 	if resolved != "" {
 		info.Path = &resolved

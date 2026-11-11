@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	rubban "github.com/HosHaggag/rubban"
+	_ "github.com/HosHaggag/rubban/internal/features" // registers every feature's routes
 	"github.com/HosHaggag/rubban/internal/logging"
 	"github.com/HosHaggag/rubban/internal/server"
 )

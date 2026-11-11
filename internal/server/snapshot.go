@@ -51,7 +51,7 @@ func logTailArgs(query map[string]string) ([]string, error) {
 	params["follow"] = "false"
 	delete(params, "since")
 	delete(params, "timestamps")
-	args, err := logArgs(params)
+	args, err := LogArgs(params)
 	if err != nil {
 		return nil, err
 	}
