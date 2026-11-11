@@ -1,4 +1,4 @@
-package server
+package extras
 
 import (
 	"io"
@@ -11,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 // installFakeCLI puts an executable named name on PATH (the runner is mocked, so its content is irrelevant).
@@ -29,13 +32,13 @@ func installFakeCLI(t *testing.T, name string) {
 
 func TestCodexAssistantKeepsReadOnlySandboxAndPromptOnStdin(t *testing.T) {
 	installFakeCLI(t, "codex")
-	x := newXFixture(t, func(call) Result { return Result{Stdout: "Hello from the fixture"} })
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stdout: "Hello from the fixture"} })
 	prompt := "hello --dangerously-bypass-approvals-and-sandbox"
-	res := x.post("/api/ai", map[string]any{"command": "codex", "prompt": prompt})
+	res := x.Post("/api/ai", map[string]any{"command": "codex", "prompt": prompt})
 	if res.Status != 200 || res.Value["output"] != "Hello from the fixture" {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
-	c := x.last()
+	c := x.Last()
 	if strings.TrimSuffix(filepath.Base(c.Command), ".exe") != "codex" {
 		t.Fatalf("command %q", c.Command)
 	}
@@ -59,32 +62,32 @@ func TestCodexAssistantKeepsReadOnlySandboxAndPromptOnStdin(t *testing.T) {
 func TestAIAssistantCommandsContextAndValidation(t *testing.T) {
 	for _, name := range []string{"claude", "gemini", "opencode"} {
 		installFakeCLI(t, name)
-		x := newXFixture(t, func(call) Result { return Result{Stderr: "only stderr"} })
-		res := x.post("/api/ai", map[string]any{"command": name, "prompt": "  why is it down?  ", "context": "prod-eu: 1"})
+		x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stderr: "only stderr"} })
+		res := x.Post("/api/ai", map[string]any{"command": name, "prompt": "  why is it down?  ", "context": "prod-eu: 1"})
 		if res.Status != 200 || res.Value["output"] != "only stderr" {
 			t.Fatalf("%s: %d %s", name, res.Status, res.Raw)
 		}
 		want := map[string]string{"claude": "-p", "gemini": "", "opencode": "run"}[name]
-		if got := strings.Join(x.last().Args, " "); got != want {
+		if got := strings.Join(x.Last().Args, " "); got != want {
 			t.Fatalf("%s args %q", name, got)
 		}
-		if !strings.Contains(x.last().Opts.Input, "\nSelected Kubernetes context: prod-eu: 1.\n\nwhy is it down?\n") {
-			t.Fatalf("input %q", x.last().Opts.Input)
+		if !strings.Contains(x.Last().Opts.Input, "\nSelected Kubernetes context: prod-eu: 1.\n\nwhy is it down?\n") {
+			t.Fatalf("input %q", x.Last().Opts.Input)
 		}
 	}
 	installFakeCLI(t, "codex")
-	x := newXFixture(t, func(call) Result { return Result{Stdout: "ok"} })
-	if r := x.post("/api/ai", map[string]any{"prompt": "hi"}); r.Status != 200 || strings.TrimSuffix(filepath.Base(x.last().Command), ".exe") != "codex" {
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stdout: "ok"} })
+	if r := x.Post("/api/ai", map[string]any{"prompt": "hi"}); r.Status != 200 || strings.TrimSuffix(filepath.Base(x.Last().Command), ".exe") != "codex" {
 		t.Fatalf("default command: %d %s", r.Status, r.Raw)
 	}
 	// The preference decides when the request names no command.
 	installFakeCLI(t, "claude")
-	x.do("PUT", "/api/preferences", map[string]any{"aiCommand": "claude"}, nil)
-	x.post("/api/ai", map[string]any{"prompt": "hi"})
-	if got := strings.Join(x.last().Args, " "); got != "-p" {
+	x.Do("PUT", "/api/preferences", map[string]any{"aiCommand": "claude"}, nil)
+	x.Post("/api/ai", map[string]any{"prompt": "hi"})
+	if got := strings.Join(x.Last().Args, " "); got != "-p" {
 		t.Fatalf("preferred command args %q", got)
 	}
-	before := len(x.commands())
+	before := len(x.Commands())
 	for name, body := range map[string]map[string]any{
 		"unknown cli":    {"command": "bash", "prompt": "hi"},
 		"inherited name": {"command": "constructor", "prompt": "hi"},
@@ -93,16 +96,16 @@ func TestAIAssistantCommandsContextAndValidation(t *testing.T) {
 		"long prompt":    {"command": "claude", "prompt": strings.Repeat("x", 32001)},
 		"bad context":    {"command": "claude", "prompt": "hi", "context": "bad\ncontext"},
 	} {
-		r := x.post("/api/ai", body)
+		r := x.Post("/api/ai", body)
 		if r.Status != 500 || r.Value["error"] == "" {
 			t.Fatalf("%s: %d %s", name, r.Status, r.Raw)
 		}
 	}
-	if len(x.commands()) != before {
+	if len(x.Commands()) != before {
 		t.Fatal("rejected requests must not run a CLI")
 	}
 	t.Setenv("PATH", t.TempDir())
-	r := x.post("/api/ai", map[string]any{"command": "claude", "prompt": "hi"})
+	r := x.Post("/api/ai", map[string]any{"command": "claude", "prompt": "hi"})
 	if r.Status != 500 || r.Value["error"] != "claude CLI is not installed or is not on PATH. Install it and authenticate with your own account." {
 		t.Fatalf("missing CLI: %d %s", r.Status, r.Raw)
 	}
@@ -110,8 +113,8 @@ func TestAIAssistantCommandsContextAndValidation(t *testing.T) {
 
 func TestAICLIFailureIsReported(t *testing.T) {
 	installFakeCLI(t, "claude")
-	x := newXFixture(t, func(call) Result { return Result{Stderr: "not logged in", Code: 1} })
-	r := x.post("/api/ai", map[string]any{"command": "claude", "prompt": "hi"})
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stderr: "not logged in", Code: 1} })
+	r := x.Post("/api/ai", map[string]any{"command": "claude", "prompt": "hi"})
 	if r.Status != 502 || !strings.Contains(r.Value["error"].(string), "not logged in") {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
@@ -132,10 +135,10 @@ func TestServiceURLsRejectEmbeddedPasswordsAndNonWebSchemes(t *testing.T) {
 	}
 }
 
-func prometheusBackend(t *testing.T, endpoint string) *xfixture {
-	x := newXFixture(t, func(call) Result { return Result{} })
+func prometheusBackend(t *testing.T, endpoint string) *servertest.Fixture {
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{} })
 	if endpoint != "" {
-		if r := x.do("PUT", "/api/preferences", map[string]any{"prometheusUrl": endpoint}, nil); r.Status != 200 {
+		if r := x.Do("PUT", "/api/preferences", map[string]any{"prometheusUrl": endpoint}, nil); r.Status != 200 {
 			t.Fatalf("prefs %d", r.Status)
 		}
 	}
@@ -173,7 +176,7 @@ func TestDirectPrometheusQueries(t *testing.T) {
 	}))
 	defer prom.Close()
 	x := prometheusBackend(t, prom.URL+"/prom/")
-	res := x.post("/api/prometheus", map[string]any{"query": "up{job=\"a\"}"})
+	res := x.Post("/api/prometheus", map[string]any{"query": "up{job=\"a\"}"})
 	if res.Status != 200 || res.Value["status"] != "success" {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
@@ -183,14 +186,14 @@ func TestDirectPrometheusQueries(t *testing.T) {
 	if got != "/prom/api/v1/query?query=up%7Bjob%3D%22a%22%7D" {
 		t.Fatalf("instant query %q", got)
 	}
-	x.post("/api/prometheus", map[string]any{"query": "up", "start": 1700000000, "end": 1700003600, "step": 15})
+	x.Post("/api/prometheus", map[string]any{"query": "up", "start": 1700000000, "end": 1700003600, "step": 15})
 	mu.Lock()
 	got = seen[1]
 	mu.Unlock()
 	if got != "/prom/api/v1/query_range?end=1700003600&query=up&start=1700000000&step=15" {
 		t.Fatalf("range query %q", got)
 	}
-	x.post("/api/prometheus", map[string]any{"query": "up", "start": "1700000000", "end": "1700003600"})
+	x.Post("/api/prometheus", map[string]any{"query": "up", "start": "1700000000", "end": "1700003600"})
 	mu.Lock()
 	got = seen[2]
 	mu.Unlock()
@@ -204,13 +207,13 @@ func TestDirectPrometheusQueries(t *testing.T) {
 		"teapot":   "Service returned HTTP 418",
 		"huge":     "Service response exceeds 12 MiB.",
 	} {
-		r := x.post("/api/prometheus", map[string]any{"query": query})
+		r := x.Post("/api/prometheus", map[string]any{"query": query})
 		if r.Status != 500 || !strings.Contains(r.Value["error"].(string), want) {
 			t.Fatalf("%s: %d %s", query, r.Status, r.Raw)
 		}
 	}
 	for name, body := range map[string]map[string]any{"missing": {}, "blank": {"query": ""}, "long": {"query": strings.Repeat("x", 16001)}} {
-		if r := x.post("/api/prometheus", body); r.Status != 500 || !strings.Contains(r.Value["error"].(string), "PromQL query") {
+		if r := x.Post("/api/prometheus", body); r.Status != 500 || !strings.Contains(r.Value["error"].(string), "PromQL query") {
 			t.Fatalf("%s: %d %s", name, r.Status, r.Raw)
 		}
 	}
@@ -218,12 +221,12 @@ func TestDirectPrometheusQueries(t *testing.T) {
 
 func TestDirectPrometheusNeedsAValidConfiguredEndpoint(t *testing.T) {
 	x := prometheusBackend(t, "")
-	if r := x.post("/api/prometheus", map[string]any{"query": "up"}); r.Status != 500 || r.Value["error"] != "Configure your Prometheus endpoint in Settings first." {
+	if r := x.Post("/api/prometheus", map[string]any{"query": "up"}); r.Status != 500 || r.Value["error"] != "Configure your Prometheus endpoint in Settings first." {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
 	for _, endpoint := range []string{"http://user:pw@127.0.0.1:1/", "file:///etc/passwd", "http://127.0.0.1:1/#x"} {
 		y := prometheusBackend(t, endpoint)
-		if r := y.post("/api/prometheus", map[string]any{"query": "up"}); r.Status != 500 || !strings.Contains(r.Value["error"].(string), "HTTP(S) service URL") {
+		if r := y.Post("/api/prometheus", map[string]any{"query": "up"}); r.Status != 500 || !strings.Contains(r.Value["error"].(string), "HTTP(S) service URL") {
 			t.Fatalf("%s: %d %s", endpoint, r.Status, r.Raw)
 		}
 	}
