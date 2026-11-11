@@ -1,4 +1,4 @@
-package server
+package argocd_test
 
 import (
 	"encoding/json"
@@ -6,6 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	_ "github.com/HosHaggag/rubban/internal/features/argocd"
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 // argoNorm round-trips a value through JSON so numbers and maps compare the way the API sees them.
@@ -22,7 +26,7 @@ func argoNorm(t *testing.T, v any) any {
 	return out
 }
 
-func argoPatchOf(t *testing.T, c call) any {
+func argoPatchOf(t *testing.T, c servertest.Call) any {
 	t.Helper()
 	for _, a := range c.Args {
 		if text, ok := strings.CutPrefix(a, "--patch="); ok {
@@ -58,18 +62,18 @@ func TestArgoCDActions(t *testing.T) {
 		return out
 	}
 	current := app
-	f := newFixture(t, func(args []string, _ RunOptions) Result {
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
 		if slices.Contains(args, "get") {
-			return out(current, 0)
+			return servertest.Out(current, 0)
 		}
-		return out("done", 0)
+		return servertest.Out("done", 0)
 	})
-	post := func(body map[string]any) response {
+	post := func(body map[string]any) servertest.Response {
 		merged := map[string]any{"context": "dev", "namespace": "argocd", "name": "web"}
 		for k, v := range body {
 			merged[k] = v
 		}
-		return f.post("/api/argocd", merged)
+		return f.Post("/api/argocd", merged)
 	}
 	base := []string{"--context=dev", "--namespace=argocd"}
 	want := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
@@ -77,11 +81,11 @@ func TestArgoCDActions(t *testing.T) {
 	if r := post(map[string]any{"action": "hard-refresh"}); r.Status != 200 {
 		t.Fatalf("hard-refresh %d %v", r.Status, r.Value)
 	}
-	if got := f.last().Args; !reflect.DeepEqual(got, want("annotate", "applications.argoproj.io", "web", "argocd.argoproj.io/refresh=hard", "--overwrite")) {
+	if got := f.Last().Args; !reflect.DeepEqual(got, want("annotate", "applications.argoproj.io", "web", "argocd.argoproj.io/refresh=hard", "--overwrite")) {
 		t.Fatalf("hard refresh args %v", got)
 	}
 	post(map[string]any{"action": "refresh"})
-	if args := f.last().Args; args[len(args)-2] != "argocd.argoproj.io/refresh=normal" {
+	if args := f.Last().Args; args[len(args)-2] != "argocd.argoproj.io/refresh=normal" {
 		t.Fatalf("refresh args %v", args)
 	}
 
@@ -92,7 +96,7 @@ func TestArgoCDActions(t *testing.T) {
 	if r.Status != 200 || r.Value["output"] != "web: sync requested to v1.2.3" {
 		t.Fatalf("sync %d %v", r.Status, r.Value)
 	}
-	if got := f.last().Args[:6]; !reflect.DeepEqual(got, want("patch", "applications.argoproj.io", "web", "--type=merge")) {
+	if got := f.Last().Args[:6]; !reflect.DeepEqual(got, want("patch", "applications.argoproj.io", "web", "--type=merge")) {
 		t.Fatalf("patch args %v", got)
 	}
 	wantOp := map[string]any{"metadata": map[string]any{"resourceVersion": "42"}, "operation": map[string]any{
@@ -104,14 +108,14 @@ func TestArgoCDActions(t *testing.T) {
 		},
 		"retry": map[string]any{"limit": 3, "backoff": map[string]any{"duration": "5s", "factor": 2, "maxDuration": "3m"}},
 	}}
-	if got := argoPatchOf(t, f.last()); !reflect.DeepEqual(got, argoNorm(t, wantOp)) {
+	if got := argoPatchOf(t, f.Last()); !reflect.DeepEqual(got, argoNorm(t, wantOp)) {
 		t.Fatalf("sync patch %v", got)
 	}
 	r = post(map[string]any{"action": "sync", "options": map[string]any{"applyOnly": true, "force": true, "dryRun": true}})
 	if r.Value["output"] != "web: dry-run sync requested" {
 		t.Fatalf("dry run message %v", r.Value)
 	}
-	op := argoPatchOf(t, f.last()).(map[string]any)["operation"].(map[string]any)["sync"]
+	op := argoPatchOf(t, f.Last()).(map[string]any)["operation"].(map[string]any)["sync"]
 	if !reflect.DeepEqual(op, argoNorm(t, map[string]any{"prune": false, "dryRun": true, "syncStrategy": map[string]any{"apply": map[string]any{"force": true}}})) {
 		t.Fatalf("apply-only sync %v", op)
 	}
@@ -125,7 +129,7 @@ func TestArgoCDActions(t *testing.T) {
 	}
 
 	post(map[string]any{"action": "rollback", "id": 3, "prune": true})
-	op = argoPatchOf(t, f.last()).(map[string]any)["operation"].(map[string]any)["sync"]
+	op = argoPatchOf(t, f.Last()).(map[string]any)["operation"].(map[string]any)["sync"]
 	wantRollback := map[string]any{"prune": true, "dryRun": false, "syncStrategy": map[string]any{"hook": map[string]any{}}, "revision": "abc123", "source": map[string]any{"repoURL": "https://git.example/apps.git", "path": "web"}}
 	if !reflect.DeepEqual(op, argoNorm(t, wantRollback)) {
 		t.Fatalf("rollback %v", op)
@@ -135,13 +139,13 @@ func TestArgoCDActions(t *testing.T) {
 	}
 
 	post(map[string]any{"action": "auto-sync", "enabled": true, "prune": true, "selfHeal": false})
-	if got := argoPatchOf(t, f.last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"spec": map[string]any{"syncPolicy": map[string]any{"automated": map[string]any{"prune": true, "selfHeal": false}}}})) {
+	if got := argoPatchOf(t, f.Last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"spec": map[string]any{"syncPolicy": map[string]any{"automated": map[string]any{"prune": true, "selfHeal": false}}}})) {
 		t.Fatalf("auto-sync on %v", got)
 	}
 	if r := post(map[string]any{"action": "auto-sync", "enabled": false}); r.Value["output"] != "web: auto-sync off" {
 		t.Fatalf("auto-sync off %v", r.Value)
 	}
-	if got := argoPatchOf(t, f.last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"spec": map[string]any{"syncPolicy": map[string]any{"automated": nil}}})) {
+	if got := argoPatchOf(t, f.Last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"spec": map[string]any{"syncPolicy": map[string]any{"automated": nil}}})) {
 		t.Fatalf("auto-sync off patch %v", got)
 	}
 
@@ -159,7 +163,7 @@ func TestArgoCDActions(t *testing.T) {
 	}
 	current = with(map[string]any{"status": map[string]any{"operationState": map[string]any{"phase": "Running"}}})
 	post(map[string]any{"action": "terminate"})
-	if got := argoPatchOf(t, f.last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"metadata": map[string]any{"resourceVersion": "42"}, "status": map[string]any{"operationState": map[string]any{"phase": "Terminating"}}})) {
+	if got := argoPatchOf(t, f.Last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"metadata": map[string]any{"resourceVersion": "42"}, "status": map[string]any{"operationState": map[string]any{"phase": "Terminating"}}})) {
 		t.Fatalf("terminate %v", got)
 	}
 
@@ -176,11 +180,12 @@ func TestArgoCDActions(t *testing.T) {
 		if r := post(map[string]any{"action": "delete", "cascade": c.cascade}); r.Status != 200 {
 			t.Fatalf("delete %s %d", c.cascade, r.Status)
 		}
-		patch := f.calls[len(f.calls)-2]
+		cmds := f.Commands()
+		patch := cmds[len(cmds)-2]
 		if got := argoPatchOf(t, patch); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"metadata": map[string]any{"resourceVersion": "42", "finalizers": c.finalizers}})) {
 			t.Fatalf("delete %s patch %v", c.cascade, got)
 		}
-		if got := f.last().Args; !reflect.DeepEqual(got, want("delete", "applications.argoproj.io", "web", "--wait=false")) {
+		if got := f.Last().Args; !reflect.DeepEqual(got, want("delete", "applications.argoproj.io", "web", "--wait=false")) {
 			t.Fatalf("delete args %v", got)
 		}
 	}
@@ -190,13 +195,13 @@ func TestArgoCDActions(t *testing.T) {
 	if r := post(map[string]any{"action": "restart"}); r.Status != 400 {
 		t.Fatalf("bad action %d", r.Status)
 	}
-	if r := f.post("/api/argocd", map[string]any{"context": "dev", "namespace": "argocd", "name": "-web", "action": "refresh"}); r.Status != 400 {
+	if r := f.Post("/api/argocd", map[string]any{"context": "dev", "namespace": "argocd", "name": "-web", "action": "refresh"}); r.Status != 400 {
 		t.Fatalf("bad name %d", r.Status)
 	}
 	if r := post(map[string]any{"namespace": "*", "action": "refresh"}); r.Status != 400 {
 		t.Fatalf("wildcard namespace %d", r.Status)
 	}
-	if r := f.get("/api/argocd"); r.Status != 404 {
+	if r := f.Get("/api/argocd"); r.Status != 404 {
 		t.Fatalf("GET %d", r.Status)
 	}
 }

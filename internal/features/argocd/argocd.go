@@ -1,4 +1,5 @@
-package server
+// Package argocd manages Argo CD applications through the Kubernetes API: POST /api/argocd.
+package argocd
 
 import (
 	"context"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -168,8 +170,8 @@ func argoSyncOperation(options map[string]any) (kobj.Obj, error) {
 	return operation, nil
 }
 
-// argoCD handles POST /api/argocd.
-func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) {
+// run handles POST /api/argocd with the kubectl runner of the Backend.
+func run(ctx context.Context, kubectl server.Kubectl, body map[string]any) (any, error) {
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -186,15 +188,15 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 	if namespace != "" {
 		base = append(base, "--namespace="+namespace)
 	}
-	kube := func(args ...string) (Result, error) {
-		return b.kube(ctx, append(append([]string{}, base...), args...), RunOptions{})
+	kube := func(args ...string) (server.Result, error) {
+		return kubectl.Kube(ctx, append(append([]string{}, base...), args...), server.RunOptions{})
 	}
 	read := func() (kobj.Obj, error) {
 		res, err := kube("get", argoApps, name, "--output=json")
 		if err != nil {
 			return nil, err
 		}
-		return parseObject(res, "kubectl")
+		return kobj.ParseObject(res.Stdout, "kubectl")
 	}
 	patch := func(value any) error {
 		data, err := json.Marshal(value)
@@ -388,11 +390,11 @@ func argoNumber(v any) int64 {
 }
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "POST" || q.Route != "/api/argocd" {
 			return nil, 0, false, nil
 		}
-		result, err := b.argoCD(q.Ctx, q.Body)
+		result, err := run(q.Ctx, b, q.Body)
 		return result, 200, true, err
 	})
 }

@@ -25,7 +25,7 @@ func init() {
 
 const (
 	metricsNodesPath    = "/apis/metrics.k8s.io/v1beta1/nodes"
-	metadataOnlyAccept  = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
+	MetadataOnlyAccept  = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 	kubeletFailureTTL   = 60 * time.Second
 	kubeletMaxNodes     = 20
 	kubeletRequestLimit = 8000 // ms
@@ -47,7 +47,7 @@ func (r *metricsResponse) items(doc kobj.Obj) []any { return kobj.ListOf(doc["it
 
 // nodeNames lists node names through a metadata-only request (a full list when only kubectl is available).
 func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, error) {
-	raw, err := b.rawGet(ctx, kubeContext, "/api/v1/nodes", RawOptions{Accept: metadataOnlyAccept})
+	raw, err := b.RawGet(ctx, kubeContext, "/api/v1/nodes", RawOptions{Accept: MetadataOnlyAccept})
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (b *Backend) routeMetrics(q *Request) (any, int, error) {
 		namesErr    error
 		readRawInto = func(path string, out *any, outErr *error) {
 			defer wg.Done()
-			*out, *outErr = b.rawGet(q.Ctx, kubeContext, path, RawOptions{})
+			*out, *outErr = b.RawGet(q.Ctx, kubeContext, path, RawOptions{})
 		}
 	)
 	wg.Add(3)
@@ -234,7 +234,7 @@ func withItems(doc kobj.Obj, items []any) kobj.Obj {
 
 // readKubeletSummary reads one node's summary and converts it to metrics-server's item format.
 func (b *Backend) readKubeletSummary(ctx context.Context, kubeContext, name, apiPath, namespace string, known map[string]bool) (kobj.Obj, []any, error) {
-	raw, err := b.rawGet(ctx, kubeContext, apiPath, RawOptions{TimeoutMs: kubeletRequestLimit})
+	raw, err := b.RawGet(ctx, kubeContext, apiPath, RawOptions{TimeoutMs: kubeletRequestLimit})
 	if err != nil {
 		return nil, nil, err
 	}

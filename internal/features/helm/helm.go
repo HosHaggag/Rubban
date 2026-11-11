@@ -1,4 +1,6 @@
-package server
+// Package helm serves the Helm pages: releases, charts, one chart, one release, and the
+// install, upgrade, rollback, uninstall and repository actions under /api/helm.
+package helm
 
 import (
 	"errors"
@@ -11,13 +13,14 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/textutil"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"gopkg.in/yaml.v3"
 )
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		var (
 			v      any
 			status = 200
@@ -25,15 +28,15 @@ func init() {
 		)
 		switch {
 		case q.Method == "GET" && q.Route == "/api/helm":
-			v, err = b.routeHelmList(q)
+			v, err = routeHelmList(b, q)
 		case q.Method == "GET" && q.Route == "/api/helm/charts":
-			v, err = b.routeHelmCharts(q)
+			v, err = routeHelmCharts(b, q)
 		case q.Method == "GET" && q.Route == "/api/helm/chart":
-			v, err = b.routeHelmChart(q)
+			v, err = routeHelmChart(b, q)
 		case q.Method == "GET" && q.Route == "/api/helm/release":
-			v, err = b.routeHelmRelease(q)
+			v, err = routeHelmRelease(b, q)
 		case q.Method == "POST" && q.Route == "/api/helm":
-			v, err = b.helmMutation(q)
+			v, err = helmMutation(b, q)
 		default:
 			return nil, 0, false, nil
 		}
@@ -49,7 +52,7 @@ var (
 
 var helmActions = map[string]bool{"install": true, "upgrade": true, "uninstall": true, "repo-add": true, "repo-update": true, "repo-remove": true, "rollback": true}
 
-func (b *Backend) routeHelmList(q *Request) (any, error) {
+func routeHelmList(h server.Helm, q *server.Request) (any, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
@@ -59,10 +62,10 @@ func (b *Backend) routeHelmList(q *Request) (any, error) {
 		return nil, err
 	}
 	args := append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...)
-	r := settle(
-		func() (Result, error) { return b.helm(q.Ctx, args, RunOptions{}) },
-		func() (Result, error) {
-			return b.helm(q.Ctx, []string{"repo", "list", "--output=json"}, RunOptions{AllowExit: []int{0, 1}})
+	r := server.Settle(
+		func() (server.Result, error) { return h.Helm(q.Ctx, args, server.RunOptions{}) },
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, []string{"repo", "list", "--output=json"}, server.RunOptions{AllowExit: []int{0, 1}})
 		},
 	)
 	if r[0].Err != nil {
@@ -73,11 +76,11 @@ func (b *Backend) routeHelmList(q *Request) (any, error) {
 	if r[1].Err != nil {
 		warnings = append(warnings, apierr.ShortError(r[1].Err))
 	} else if r[1].Res.Code == 0 {
-		if repositories, err = parseJSON(r[1].Res, "Helm"); err != nil {
+		if repositories, err = kobj.ParseJSON(r[1].Res.Stdout, "Helm"); err != nil {
 			return nil, err
 		}
 	}
-	releases, err := parseJSON(r[0].Res, "Helm")
+	releases, err := kobj.ParseJSON(r[0].Res.Stdout, "Helm")
 	if err != nil {
 		return nil, err
 	}
@@ -86,15 +89,17 @@ func (b *Backend) routeHelmList(q *Request) (any, error) {
 
 // routeHelmCharts lists the latest version of every chart in the configured repositories, plus the
 // repositories themselves.
-func (b *Backend) routeHelmCharts(q *Request) (any, error) {
-	allow := RunOptions{AllowExit: []int{0, 1}}
-	r := settle(
-		func() (Result, error) { return b.helm(q.Ctx, []string{"search", "repo", "--output=json"}, allow) },
-		func() (Result, error) { return b.helm(q.Ctx, []string{"repo", "list", "--output=json"}, allow) },
+func routeHelmCharts(h server.Helm, q *server.Request) (any, error) {
+	allow := server.RunOptions{AllowExit: []int{0, 1}}
+	r := server.Settle(
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, []string{"search", "repo", "--output=json"}, allow)
+		},
+		func() (server.Result, error) { return h.Helm(q.Ctx, []string{"repo", "list", "--output=json"}, allow) },
 	)
 	warnings := []string{}
 	var parseErr error
-	parse := func(s settled) []any {
+	parse := func(s server.Settled) []any {
 		if s.Err != nil {
 			warnings = append(warnings, apierr.ShortError(s.Err))
 			return []any{}
@@ -109,7 +114,7 @@ func (b *Backend) routeHelmCharts(q *Request) (any, error) {
 			}
 			return []any{}
 		}
-		parsed, err := parseJSON(s.Res, "Helm")
+		parsed, err := kobj.ParseJSON(s.Res.Stdout, "Helm")
 		if err != nil {
 			parseErr = err
 			return []any{}
@@ -127,7 +132,7 @@ func (b *Backend) routeHelmCharts(q *Request) (any, error) {
 	return kobj.Obj{"charts": charts, "repositories": repositories, "warnings": warnings}, nil
 }
 
-func (b *Backend) routeHelmChart(q *Request) (any, error) {
+func routeHelmChart(h server.Helm, q *server.Request) (any, error) {
 	chart, err := validate.TextOpt(q.Q("chart"), "chart", true, 300)
 	if err != nil {
 		return nil, err
@@ -145,21 +150,21 @@ func (b *Backend) routeHelmChart(q *Request) (any, error) {
 	if version != "" {
 		versionArgs = []string{"--version=" + version}
 	}
-	limit := RunOptions{MaxBytes: 4 * 1024 * 1024}
-	r := settle(
-		func() (Result, error) {
-			return b.helm(q.Ctx, append([]string{"show", "readme", chart}, versionArgs...), limit)
+	limit := server.RunOptions{MaxBytes: 4 * 1024 * 1024}
+	r := server.Settle(
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, append([]string{"show", "readme", chart}, versionArgs...), limit)
 		},
-		func() (Result, error) {
-			return b.helm(q.Ctx, append([]string{"show", "values", chart}, versionArgs...), limit)
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, append([]string{"show", "values", chart}, versionArgs...), limit)
 		},
-		func() (Result, error) {
-			return b.helm(q.Ctx, []string{"search", "repo", chart, "--versions", "--output=json"}, RunOptions{})
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, []string{"search", "repo", chart, "--versions", "--output=json"}, server.RunOptions{})
 		},
 	)
 	list := []kobj.Obj{}
 	if r[2].Err == nil {
-		parsed, err := parseJSON(r[2].Res, "Helm")
+		parsed, err := kobj.ParseJSON(r[2].Res.Stdout, "Helm")
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +196,7 @@ func (b *Backend) routeHelmChart(q *Request) (any, error) {
 			warnings = append(warnings, apierr.ShortError(s.Err))
 		}
 	}
-	text := func(s settled) string {
+	text := func(s server.Settled) string {
 		if s.Err != nil {
 			return ""
 		}
@@ -226,7 +231,7 @@ func manifestResources(manifest string) []any {
 	return resources
 }
 
-func (b *Backend) routeHelmRelease(q *Request) (any, error) {
+func routeHelmRelease(h server.Helm, q *server.Request) (any, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
@@ -243,21 +248,21 @@ func (b *Backend) routeHelmRelease(q *Request) (any, error) {
 	withBase := func(head []string, tail ...string) []string {
 		return append(append(append(append([]string{}, head...), name), base...), tail...)
 	}
-	r := settle(
-		func() (Result, error) {
-			return b.helm(q.Ctx, withBase([]string{"get", "values"}, "--output=yaml"), RunOptions{})
+	r := server.Settle(
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, withBase([]string{"get", "values"}, "--output=yaml"), server.RunOptions{})
 		},
-		func() (Result, error) {
-			return b.helm(q.Ctx, withBase([]string{"get", "values"}, "--all", "--output=yaml"), RunOptions{})
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, withBase([]string{"get", "values"}, "--all", "--output=yaml"), server.RunOptions{})
 		},
-		func() (Result, error) {
-			return b.helm(q.Ctx, withBase([]string{"get", "notes"}), RunOptions{AllowExit: []int{0, 1}})
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, withBase([]string{"get", "notes"}), server.RunOptions{AllowExit: []int{0, 1}})
 		},
-		func() (Result, error) {
-			return b.helm(q.Ctx, withBase([]string{"get", "manifest"}), RunOptions{MaxBytes: 16 * 1024 * 1024})
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, withBase([]string{"get", "manifest"}), server.RunOptions{MaxBytes: 16 * 1024 * 1024})
 		},
-		func() (Result, error) {
-			return b.helm(q.Ctx, withBase([]string{"history"}, "--max=50", "--output=json"), RunOptions{})
+		func() (server.Result, error) {
+			return h.Helm(q.Ctx, withBase([]string{"history"}, "--max=50", "--output=json"), server.RunOptions{})
 		},
 	)
 	resources := []any{}
@@ -267,13 +272,13 @@ func (b *Backend) routeHelmRelease(q *Request) (any, error) {
 	if r[4].Err != nil {
 		return nil, r[4].Err
 	}
-	text := func(s settled) string {
+	text := func(s server.Settled) string {
 		if s.Err != nil {
 			return ""
 		}
 		return s.Res.Stdout
 	}
-	history, err := parseJSON(r[4].Res, "Helm")
+	history, err := kobj.ParseJSON(r[4].Res.Stdout, "Helm")
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +321,7 @@ func webURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
-func (b *Backend) helmMutation(q *Request) (any, error) {
+func helmMutation(h server.Helm, q *server.Request) (any, error) {
 	body := q.Body
 	action, _ := body["action"].(string)
 	if !helmActions[action] {
@@ -411,7 +416,7 @@ func (b *Backend) helmMutation(q *Request) (any, error) {
 			input = text
 		}
 	}
-	res, err := b.helm(q.Ctx, args, RunOptions{Input: input, Timeout: 300 * time.Second})
+	res, err := h.Helm(q.Ctx, args, server.RunOptions{Input: input, Timeout: 300 * time.Second})
 	if err != nil {
 		return nil, err
 	}

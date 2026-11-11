@@ -1,4 +1,6 @@
-package server
+// Package extras serves the direct Prometheus queries (/api/prometheus) and the local AI
+// assistant (/api/ai).
+package extras
 
 import (
 	"context"
@@ -14,20 +16,27 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/textutil"
 )
 
 // Direct Prometheus queries (/api/prometheus) and the local AI assistant (/api/ai). Errors here are
 // plain errors, so they answer 500 and are logged, as the Node extras did.
 
+// backend is what the two routes need from the server: the preferences and the command runner.
+type backend interface {
+	server.Preferences
+	server.Runner
+}
+
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		switch {
 		case q.Method == "POST" && q.Route == "/api/prometheus":
-			v, err := b.routePrometheusDirect(q)
+			v, err := routePrometheusDirect(b, q)
 			return v, 200, true, err
 		case q.Method == "POST" && q.Route == "/api/ai":
-			v, err := b.routeAI(q)
+			v, err := routeAI(b, q)
 			return v, 200, true, err
 		}
 		return nil, 0, false, nil
@@ -101,8 +110,8 @@ func jsonFetch(ctx context.Context, target string) (json.RawMessage, error) {
 	return json.RawMessage(data), nil
 }
 
-func (b *Backend) routePrometheusDirect(q *Request) (any, error) {
-	prefs, err := b.readPreferences()
+func routePrometheusDirect(b server.Preferences, q *server.Request) (any, error) {
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +166,8 @@ var aiArgs = map[string][]string{
 // windowsWrapperUnsafeRE matches characters cmd.exe would interpret inside a .cmd or .bat wrapper call.
 var windowsWrapperUnsafeRE = regexp.MustCompile(`[\r\n%!&|<>^"]`)
 
-func (b *Backend) routeAI(q *Request) (any, error) {
-	prefs, err := b.readPreferences()
+func routeAI(b backend, q *server.Request) (any, error) {
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +199,7 @@ func (b *Backend) routeAI(q *Request) (any, error) {
 		contextLine = "Selected Kubernetes context: " + text + ".\n"
 	}
 	input := "You are helping with Kubernetes. This request comes from Rubban. Do not change any resource or execute mutations without asking the user. Do not read or print credentials or secret values.\n" + contextLine + "\n" + prompt + "\n"
-	res, err := b.runExternal(q.Ctx, name, args, RunOptions{Input: input, Timeout: 180 * time.Second, MaxBytes: 2 * 1024 * 1024})
+	res, err := runExternal(q.Ctx, b, name, args, server.RunOptions{Input: input, Timeout: 180 * time.Second, MaxBytes: 2 * 1024 * 1024})
 	if err != nil {
 		return nil, err
 	}
@@ -203,19 +212,19 @@ func (b *Backend) routeAI(q *Request) (any, error) {
 
 // runExternal runs a CLI found on PATH. On Windows a .cmd or .bat wrapper is refused when any argument
 // could be reinterpreted by cmd.exe.
-func (b *Backend) runExternal(ctx context.Context, name string, args []string, opts RunOptions) (Result, error) {
-	command := findExecutable(name, "")
+func runExternal(ctx context.Context, r server.Runner, name string, args []string, opts server.RunOptions) (server.Result, error) {
+	command := server.FindExecutable(name, "")
 	if command == "" {
-		return Result{}, fmt.Errorf("%s CLI is not installed or is not on PATH. Install it and authenticate with your own account.", name)
+		return server.Result{}, fmt.Errorf("%s CLI is not installed or is not on PATH. Install it and authenticate with your own account.", name)
 	}
 	if runtime.GOOS == "windows" {
 		if ext := strings.ToLower(command[max(0, len(command)-4):]); ext == ".cmd" || ext == ".bat" {
 			for _, arg := range append([]string{command}, args...) {
 				if windowsWrapperUnsafeRE.MatchString(arg) {
-					return Result{}, errors.New("This value cannot be passed to a Windows command wrapper.")
+					return server.Result{}, errors.New("This value cannot be passed to a Windows command wrapper.")
 				}
 			}
 		}
 	}
-	return b.run(ctx, command, args, opts)
+	return r.Run(ctx, command, args, opts)
 }

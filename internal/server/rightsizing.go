@@ -74,7 +74,7 @@ func (b *Backend) routeRightsizingHistory(q *Request) (any, error) {
 	if !liveReady(b) {
 		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
-	prefs, err := b.readPreferences()
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func sampleValue(sample kobj.Obj) float64 {
 // prometheusInstant runs one instant query and returns its vector (or a scalar as a one-sample vector).
 func (b *Backend) prometheusInstant(q *Request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
 	search := "query=" + textutil.FormEncode(query) + "&time=" + strconv.FormatInt(at, 10)
-	raw, err := b.rawGet(q.Ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
+	raw, err := b.RawGet(q.Ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
 	if err != nil {
 		return nil, err
 	}

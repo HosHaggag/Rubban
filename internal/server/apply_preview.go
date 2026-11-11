@@ -108,7 +108,7 @@ func previewObjects(doc kobj.Obj, diff string) []previewObject {
 // inlineFailure turns a failed kubectl run into text for the review panel. Failures that are not about
 // the manifest (credentials, a missing kubectl, a cancelled request) stay real errors.
 func inlineFailure(err error) (string, bool) {
-	var re *runError
+	var re *RunError
 	if !errors.As(err, &re) || re.Code == "credentials" {
 		return "", false
 	}
@@ -144,28 +144,28 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 	base := append(append([]string{}, ctxArgs...), nsArgs...)
 	answer := kobj.Obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
 
-	diffRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
+	diffRes, err := b.Kube(q.Ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
 			return nil, 0, err
 		}
 		answer["error"] = text
-		var re *runError
+		var re *RunError
 		errors.As(err, &re)
 		answer["warnings"] = warningLines(re.Result.Stderr)
 		return answer, 200, nil
 	}
 	answer["diff"], answer["changed"] = diffRes.Stdout, diffRes.Code == 1
 
-	dryRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
+	dryRes, err := b.Kube(q.Ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
 			return nil, 0, err
 		}
 		answer["error"] = text
-		var re *runError
+		var re *RunError
 		errors.As(err, &re)
 		answer["warnings"] = warningLines(diffRes.Stderr, re.Result.Stderr)
 		return answer, 200, nil

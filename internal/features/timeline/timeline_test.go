@@ -1,12 +1,17 @@
-package server
+package timeline
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
-func configList(items ...map[string]any) Result { return out(map[string]any{"items": items}, 0) }
+func configList(items ...map[string]any) server.Result {
+	return servertest.Out(map[string]any{"items": items}, 0)
+}
 
 func TestTimelineConfigReturnsNamesAndWriteTimesButNeverSecretData(t *testing.T) {
 	secret := map[string]any{
@@ -21,16 +26,16 @@ func TestTimelineConfigReturnsNamesAndWriteTimesButNeverSecretData(t *testing.T)
 	cm := map[string]any{"metadata": map[string]any{"name": "storefront-config", "namespace": "shop", "creationTimestamp": "2026-11-06T09:00:00Z",
 		"ownerReferences": []any{map[string]any{"kind": "HelmRelease", "name": "x"}, map[string]any{"kind": "Application", "name": "shop", "controller": true}},
 		"managedFields":   []any{map[string]any{"manager": "argocd-controller", "operation": "Apply", "time": "2026-11-06T11:30:00Z"}, map[string]any{"manager": "no-time"}}}}
-	x := newXFixture(t, func(c call) Result {
-		switch rawPath(c.Args) {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		switch servertest.RawPath(c.Args) {
 		case "/api/v1/namespaces/shop/configmaps":
 			return configList(cm)
 		case "/api/v1/namespaces/shop/secrets":
 			return configList(secret)
 		}
-		return fail("unexpected " + strings.Join(c.Args, " "))
+		return servertest.Fail("unexpected " + strings.Join(c.Args, " "))
 	})
-	res := x.get("/api/timeline/config?context=prod&namespace=shop")
+	res := x.Get("/api/timeline/config?context=prod&namespace=shop")
 	if res.Status != 200 {
 		t.Fatalf("status %d %s", res.Status, res.Raw)
 	}
@@ -56,21 +61,21 @@ func TestTimelineConfigReturnsNamesAndWriteTimesButNeverSecretData(t *testing.T)
 	if gotSecret.Kind != "Secret" || gotSecret.Name != "db-credentials" || len(gotSecret.Writes) != 2 || gotSecret.Writes[0].Time != "2026-11-06T10:00:00Z" || gotSecret.Writes[1].Manager != "kubectl-edit" {
 		t.Fatalf("secret writes are sorted by time: %+v", gotSecret)
 	}
-	for _, c := range x.commands() {
-		if !hasArg(c.Args, "--context=prod") {
+	for _, c := range x.Commands() {
+		if !servertest.HasArg(c.Args, "--context=prod") {
 			t.Fatalf("context missing: %v", c.Args)
 		}
 	}
 }
 
 func TestTimelineConfigToleratesAForbiddenSecretListAndValidatesInput(t *testing.T) {
-	x := newXFixture(t, func(c call) Result {
-		if strings.HasSuffix(rawPath(c.Args), "/secrets") {
-			return fail(`Error from server (Forbidden): secrets is forbidden: User "dev" cannot list resource "secrets"`)
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		if strings.HasSuffix(servertest.RawPath(c.Args), "/secrets") {
+			return servertest.Fail(`Error from server (Forbidden): secrets is forbidden: User "dev" cannot list resource "secrets"`)
 		}
 		return configList(map[string]any{"metadata": map[string]any{"name": "app", "namespace": "a"}})
 	})
-	res := x.get("/api/timeline/config?context=dev&namespace=*")
+	res := x.Get("/api/timeline/config?context=dev&namespace=*")
 	if res.Status != 200 {
 		t.Fatalf("status %d %s", res.Status, res.Raw)
 	}
@@ -80,42 +85,42 @@ func TestTimelineConfigToleratesAForbiddenSecretListAndValidatesInput(t *testing
 	if w := res.Value["warnings"].([]any); len(w) != 1 || !strings.HasPrefix(w[0].(string), "Secrets: ") {
 		t.Fatalf("warnings %v", w)
 	}
-	if paths := []string{rawPath(x.commands()[0].Args), rawPath(x.commands()[1].Args)}; !(strings.HasPrefix(paths[0], "/api/v1/configmaps") || strings.HasPrefix(paths[1], "/api/v1/configmaps")) {
+	if paths := []string{servertest.RawPath(x.Commands()[0].Args), servertest.RawPath(x.Commands()[1].Args)}; !(strings.HasPrefix(paths[0], "/api/v1/configmaps") || strings.HasPrefix(paths[1], "/api/v1/configmaps")) {
 		t.Fatalf("all namespaces lists the cluster-wide collection: %v", paths)
 	}
 
-	down := newXFixture(t, func(call) Result { return fail("Unable to connect to the server") })
-	if res := down.get("/api/timeline/config?context=dev&namespace=a"); res.Status < 400 {
+	down := servertest.New(t, func(servertest.Call) server.Result { return servertest.Fail("Unable to connect to the server") })
+	if res := down.Get("/api/timeline/config?context=dev&namespace=a"); res.Status < 400 {
 		t.Fatalf("both lists failing is an error: %d %s", res.Status, res.Raw)
 	}
 	for _, route := range []string{"/api/timeline/config", "/api/timeline/config?context=dev&namespace=Bad_NS", "/api/timeline/helm", "/api/timeline/helm?context=dev&namespace=../x"} {
-		if res := down.get(route); res.Status != 400 {
+		if res := down.Get(route); res.Status != 400 {
 			t.Fatalf("%s: %d", route, res.Status)
 		}
 	}
 }
 
 func TestTimelineHelmReadsTheHistoryOfEveryReleaseInScope(t *testing.T) {
-	x := newXFixture(t, func(c call) Result {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
 		switch c.Args[0] {
 		case "list":
-			return out([]any{
+			return servertest.Out([]any{
 				map[string]any{"name": "search", "namespace": "data", "chart": "shop-search-1.3.0", "status": "deployed", "updated": "2026-11-06 17:16:51.6 +0300 +03"},
 				map[string]any{"name": "recommendations", "namespace": "shop", "chart": "shop-search-1.4.0", "status": "deployed", "updated": "2026-11-06 17:20:00.0 +0300 +03"},
 				map[string]any{"name": "Bad Name", "namespace": "shop"},
 			}, 0)
 		case "history":
-			if hasArg(c.Args, "recommendations") {
-				return out([]any{
+			if servertest.HasArg(c.Args, "recommendations") {
+				return servertest.Out([]any{
 					map[string]any{"revision": 1, "updated": "2026-11-06T17:16:52+03:00", "status": "superseded", "chart": "shop-search-1.3.0", "app_version": "2.4.0", "description": "Install complete"},
 					map[string]any{"revision": 2, "updated": "2026-11-06T17:20:00+03:00", "status": "deployed", "chart": "shop-search-1.4.0", "app_version": "2.5.0", "description": "Upgrade complete"},
 				}, 0)
 			}
-			return fail("Error: release: not found")
+			return servertest.Fail("Error: release: not found")
 		}
-		return fail("unexpected")
+		return servertest.Fail("unexpected")
 	})
-	res := x.get("/api/timeline/helm?context=prod&namespace=*")
+	res := x.Get("/api/timeline/helm?context=prod&namespace=*")
 	if res.Status != 200 {
 		t.Fatalf("status %d %s", res.Status, res.Raw)
 	}
@@ -137,26 +142,26 @@ func TestTimelineHelmReadsTheHistoryOfEveryReleaseInScope(t *testing.T) {
 		t.Fatalf("a failed history is a warning, not a failure: %+v %v", body.Releases[1], body.Warnings)
 	}
 	list := helmCalls(x, "list")
-	if len(list) != 1 || !hasArg(list[0].Args, "--all-namespaces") || !hasArg(list[0].Args, "--kube-context=prod") {
+	if len(list) != 1 || !servertest.HasArg(list[0].Args, "--all-namespaces") || !servertest.HasArg(list[0].Args, "--kube-context=prod") {
 		t.Fatalf("list %v", list)
 	}
 	for _, h := range helmCalls(x, "history") {
-		if !hasArg(h.Args, "--max=10") || !hasArg(h.Args, "--output=json") || !hasArg(h.Args, "--kube-context=prod") {
+		if !servertest.HasArg(h.Args, "--max=10") || !servertest.HasArg(h.Args, "--output=json") || !servertest.HasArg(h.Args, "--kube-context=prod") {
 			t.Fatalf("history args %v", h.Args)
 		}
 	}
-	if !hasArg(helmCalls(x, "history")[0].Args, "--namespace=shop") && !hasArg(helmCalls(x, "history")[1].Args, "--namespace=shop") {
+	if !servertest.HasArg(helmCalls(x, "history")[0].Args, "--namespace=shop") && !servertest.HasArg(helmCalls(x, "history")[1].Args, "--namespace=shop") {
 		t.Fatal("history runs in the release's namespace")
 	}
 }
 
 func TestTimelineHelmDegradesToAWarning(t *testing.T) {
-	x := newXFixture(t, func(call) Result { return fail("Error: Kubernetes cluster unreachable") })
-	res := x.get("/api/timeline/helm?context=prod&namespace=shop")
+	x := servertest.New(t, func(servertest.Call) server.Result { return servertest.Fail("Error: Kubernetes cluster unreachable") })
+	res := x.Get("/api/timeline/helm?context=prod&namespace=shop")
 	if res.Status != 200 || len(res.Value["releases"].([]any)) != 0 || !strings.Contains(res.Value["warnings"].([]any)[0].(string), "cluster unreachable") {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
-	if !hasArg(helmCalls(x, "list")[0].Args, "--namespace=shop") {
+	if !servertest.HasArg(helmCalls(x, "list")[0].Args, "--namespace=shop") {
 		t.Fatalf("namespace scope %v", helmCalls(x, "list")[0].Args)
 	}
 }
@@ -170,4 +175,8 @@ func TestInt64OfAny(t *testing.T) {
 			t.Fatalf("%v: %d", c.in, got)
 		}
 	}
+}
+
+func helmCalls(x *servertest.Fixture, first string) []servertest.Call {
+	return x.Find(func(a []string) bool { return len(a) > 0 && a[0] == first })
 }

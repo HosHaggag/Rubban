@@ -29,7 +29,45 @@ The registration seam is exported, which phase 2 needs and nothing else uses yet
   `Q(key)`.
 - `RouteHandler` and `RegisterRoutes` in `routes_more.go`.
 
-## Phase 2 (to do): one package per feature
+## Phase 2a (done): the seam, the fixture and the six leaf features
+
+Steps 1 to 3 of the order below are done:
+
+- The nineteen Backend methods features call are exported (`Kube`, `Helm`, `Run`,
+  `ListObjects`, `GetObject`, `RawGet`, `ReadSecretData`, `ReadPreferences`, `RequireTool`,
+  `KubeEnv`, `TagCredentials`, `ClearAuth`, `SignInPlan`, `AcceptWS`, `IsClosed`, `TrackRun`,
+  `HasArgoCD`, `DiscoverViaKubectl`, `SpawnChild`), and `capabilities.go` names the slices a
+  feature asks for: `Kubectl`, `Helm`, `Runner`, `Cluster`, `Secrets`, `Preferences`, `Tools`,
+  `Credentials`, `WebSockets`, `Lifecycle`, `ArgoCDPresence`, `Discovery`. A feature that needs
+  two of them declares a small local `backend` interface that embeds both.
+- Shared helpers the leaf features needed are exported from the core: `Settle`, `Settled`,
+  `TrimOutput` (actions_util.go), `LogArgs` (ws_logs.go), `FindExecutable` (tools.go),
+  `MetadataOnlyAccept` (routes_metrics.go), `RunError` (runner.go). `parseJSON`/`parseObject`
+  stay unexported; features call `kobj.ParseJSON(res.Stdout, label)` directly. `pathEscape` and
+  `itoa` were copied (one line each) rather than exported.
+- `internal/server/servertest`: `New(t, Handler)`, `NewArgs`, `Fixture.Do/Get/Post/Commands/
+  Last/Find`, `Out`, `Fail`, `HasArg`, `RawPath`. The server's own tests keep their private
+  fixture: an internal test cannot import a package that imports the package under test, and
+  the private one still carries `withLive`, which swaps the unexported `liveReady`/`liveSend`
+  seams. A feature whose tests used `withLive` (prometheus, rightsizing, metrics, access check)
+  needs either an exported seam on `Options` or a fake `Cluster`; decide that in step 4.
+- `internal/features` blank-imports `argocd`, `compare`, `extras`, `helm`, `snapshot`,
+  `timeline`, and `internal/features/features_test.go` fails when a moved route is not
+  registered. Add every new feature to BOTH files. cmd/rubban and internal/app import the
+  aggregator.
+- Moved, one commit each: `argocd` (Kubectl), `snapshot` (Kubectl), `helm` (Helm),
+  `extras` (Preferences + Runner), `compare` (Cluster + Credentials), `timeline` (Cluster +
+  Tools + Helm). Tests moved with them; feature tests that read unexported helpers are internal
+  tests (`package x`) that import `servertest`, which is allowed because `servertest` does not
+  import the feature.
+
+Lessons for steps 4 and 5: a feature test that still used a helper defined in another server
+test file (`helmCalls`, `vector`, `svc`, `pod`) needs its own copy or a `servertest` helper;
+check with a quick grep before moving. The `init()` of a moved file must call
+`server.RegisterRoutes`, and its handler should take the capability interface, not
+`*server.Backend`, so the package's tests can pass a fake.
+
+## Phase 2 (to do): steps 4 and 5
 
 ### The rule
 
@@ -123,10 +161,9 @@ needs them from outside:
 
 ### Suggested order
 
-1. Export the Backend methods in the table and define the capability interfaces (no moves).
-2. Add `internal/server/servertest` with the fixture, and `internal/features` with no imports.
-3. Move the leaf features that use one or two methods: argocd, snapshot, helm, extras, compare,
-   timeline. Each is one commit: move files and tests, add the blank import, run `go test ./...`.
+1. Done: the Backend methods are exported and the capability interfaces defined.
+2. Done: `internal/server/servertest` and `internal/features`.
+3. Done: argocd, snapshot, helm, extras, compare, timeline live under `internal/features/`.
 4. Move prometheus with rightsizing and metrics together (they share `xstate`), then search and
    accesscheck (they own state in the Backend struct today, which moves into the package).
 5. Move forwards and embedproxy, then rabbitmq (it depends on forwards), then terminal and logs.

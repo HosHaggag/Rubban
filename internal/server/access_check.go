@@ -170,7 +170,7 @@ func (b *Backend) askAccess(ctx context.Context, kubeContext string, c accessChe
 		}
 		return doc.Status.Allowed, reason, nil
 	}
-	res, err := b.kube(ctx, c.canIArgs(kubeContext, allNamespaces), RunOptions{AllowExit: []int{0, 1}, Timeout: accessTimeout})
+	res, err := b.Kube(ctx, c.canIArgs(kubeContext, allNamespaces), RunOptions{AllowExit: []int{0, 1}, Timeout: accessTimeout})
 	if err != nil {
 		return false, "", err
 	}
@@ -194,7 +194,7 @@ func (b *Backend) whoAmI(ctx context.Context, kubeContext string) (string, []str
 			return "", nil
 		}
 	} else {
-		res, err := b.kube(ctx, []string{"--context=" + kubeContext, "auth", "whoami", "--output=json"}, RunOptions{Timeout: accessTimeout})
+		res, err := b.Kube(ctx, []string{"--context=" + kubeContext, "auth", "whoami", "--output=json"}, RunOptions{Timeout: accessTimeout})
 		if err != nil || json.Unmarshal([]byte(res.Stdout), &doc) != nil {
 			return "", nil
 		}
@@ -202,8 +202,8 @@ func (b *Backend) whoAmI(ctx context.Context, kubeContext string) (string, []str
 	return doc.Status.UserInfo.Username, doc.Status.UserInfo.Groups
 }
 
-// hasArgoCD reports whether discovery knows applications.argoproj.io. A discovery failure counts as no.
-func (b *Backend) hasArgoCD(ctx context.Context, kubeContext string) bool {
+// HasArgoCD reports whether discovery knows applications.argoproj.io. A discovery failure counts as no.
+func (b *Backend) HasArgoCD(ctx context.Context, kubeContext string) bool {
 	found := func(group, name string) bool { return group == "argoproj.io" && name == "applications" }
 	has, err := viaLive(b, func(l *live.Live) (bool, error) {
 		d, err := l.Discover(ctx, kubeContext, false)
@@ -217,7 +217,7 @@ func (b *Backend) hasArgoCD(ctx context.Context, kubeContext string) bool {
 		}
 		return false, nil
 	}, func() (bool, error) {
-		v, _, err := b.discoverViaKubectl(ctx, []string{"--context=" + kubeContext})
+		v, _, err := b.DiscoverViaKubectl(ctx, []string{"--context=" + kubeContext})
 		if err != nil {
 			return false, err
 		}
@@ -234,7 +234,7 @@ func (b *Backend) hasArgoCD(ctx context.Context, kubeContext string) bool {
 // prometheusNamespace is where the Prometheus service lives: the namespace chosen in Settings, else
 // the usual one auto-detection looks in first.
 func (b *Backend) prometheusNamespace(kubeContext string) string {
-	prefs, err := b.readPreferences()
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return "monitoring"
 	}
@@ -255,7 +255,7 @@ func (b *Backend) accessCheckAll(ctx context.Context, kubeContext, namespace str
 		requested = ""
 	}
 	promNS := b.prometheusNamespace(kubeContext)
-	argo := b.hasArgoCD(ctx, kubeContext)
+	argo := b.HasArgoCD(ctx, kubeContext)
 	var checks []accessCheck
 	for _, c := range accessChecks {
 		if c.Argo && !argo {

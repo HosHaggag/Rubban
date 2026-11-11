@@ -16,6 +16,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	_ "github.com/HosHaggag/rubban/internal/features" // registers every feature's routes
 	"github.com/HosHaggag/rubban/internal/logging"
 	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/version"

@@ -70,7 +70,7 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 	case method == "POST" && (route == "/api/delete" || route == "/api/scale" || route == "/api/restart"):
 		return b.routeMutate(q)
 	case method == "GET" && route == "/api/preferences":
-		v, err := b.readPreferences()
+		v, err := b.ReadPreferences()
 		return v, 200, err
 	case method == "PUT" && route == "/api/preferences":
 		v, err := b.writePreferences(q.Body)
@@ -80,7 +80,7 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 }
 
 func (b *Backend) routeContexts(q *Request) (any, int, error) {
-	res, err := b.kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{})
+	res, err := b.Kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -108,7 +108,7 @@ func (b *Backend) routeKubeconfigAdd(q *Request) (any, int, error) {
 	// Names already defined: the imported files, plus what kubectl sees (a failure is not fatal,
 	// so a kubeconfig can be imported before kubectl is installed).
 	existing := b.kubecfgs.importedNames()
-	if res, err := b.kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{}); err == nil {
+	if res, err := b.Kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{}); err == nil {
 		if doc, err := parseObject(res, "kubectl"); err == nil {
 			existing.Contexts = append(existing.Contexts, kobj.Names(doc, "contexts")...)
 			existing.Clusters = append(existing.Clusters, kobj.Names(doc, "clusters")...)
@@ -136,7 +136,7 @@ func (b *Backend) routeNamespaces(q *Request) (any, int, error) {
 	doc, err := viaLive(b, func(l *live.Live) (any, error) {
 		return l.List(q.Ctx, kubeContext, "namespaces", "", live.ListOptions{})
 	}, func() (any, error) {
-		res, err := b.kube(q.Ctx, []string{"--context=" + kubeContext, "get", "namespaces", "--output=json"}, RunOptions{})
+		res, err := b.Kube(q.Ctx, []string{"--context=" + kubeContext, "get", "namespaces", "--output=json"}, RunOptions{})
 		if err != nil {
 			return nil, err
 		}
@@ -198,7 +198,7 @@ func (b *Backend) routeResources(q *Request) (any, int, error) {
 		}
 		// --all-namespaces belongs to get, not kubectl's root/plugin parser.
 		args := append(append(append([]string{"get", resource, "--context=" + kubeContext}, nsArgs...), sel.args()...), "--output=json")
-		res, err := b.kube(q.Ctx, args, RunOptions{MaxBytes: listOutputLimit})
+		res, err := b.Kube(q.Ctx, args, RunOptions{MaxBytes: listOutputLimit})
 		if err != nil {
 			return listed{}, err
 		}
@@ -254,7 +254,7 @@ func (b *Backend) routeResource(q *Request) (any, int, error) {
 			}
 			return yamlutil.ObjectYAML(raw)
 		}, func() (string, error) {
-			res, err := b.kube(q.Ctx, append(args, "--output=yaml"), RunOptions{})
+			res, err := b.Kube(q.Ctx, append(args, "--output=yaml"), RunOptions{})
 			return res.Stdout, err
 		})
 		if err != nil {
@@ -266,7 +266,7 @@ func (b *Backend) routeResource(q *Request) (any, int, error) {
 		doc, err := l.Get(q.Ctx, kubeContext, resource, namespace, name)
 		return listed{doc: doc}, err
 	}, func() (listed, error) {
-		res, err := b.kube(q.Ctx, append(args, "--output=json"), RunOptions{})
+		res, err := b.Kube(q.Ctx, append(args, "--output=json"), RunOptions{})
 		if err != nil {
 			return listed{}, err
 		}
@@ -314,7 +314,7 @@ func (b *Backend) routeDiffApply(q *Request) (any, int, error) {
 		}
 	}
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), verb, fieldManager, "--filename=-")
-	res, err := b.kube(q.Ctx, args, RunOptions{Input: input, AllowExit: allow})
+	res, err := b.Kube(q.Ctx, args, RunOptions{Input: input, AllowExit: allow})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -357,7 +357,7 @@ func (b *Backend) routeMutate(q *Request) (any, int, error) {
 		}
 		args = append(args, "rollout", "restart", resource+"/"+name)
 	}
-	res, err := b.kube(q.Ctx, args, RunOptions{})
+	res, err := b.Kube(q.Ctx, args, RunOptions{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -388,7 +388,7 @@ func (b *Backend) routeDiscovery(q *Request) (any, int, error) {
 		}
 		return kobj.Obj{"resources": d.Resources, "warnings": d.Warnings}, nil
 	}, func() (any, error) {
-		v, _, err := b.discoverViaKubectl(q.Ctx, []string{"--context=" + kubeContext})
+		v, _, err := b.DiscoverViaKubectl(q.Ctx, []string{"--context=" + kubeContext})
 		return v, err
 	})
 	return result, 200, err
@@ -404,7 +404,9 @@ func stringsOf(v any) []string {
 	return out
 }
 
-func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, int, error) {
+// DiscoverViaKubectl runs api-resources through kubectl (base is the context arguments) for a
+// cluster the live layer cannot reach. It returns the discovery list, the HTTP status, or an error.
+func (b *Backend) DiscoverViaKubectl(ctx context.Context, base []string) (any, int, error) {
 	type outcome struct {
 		res Result
 		err error
@@ -415,7 +417,7 @@ func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, i
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res, err := b.kube(ctx, append(append([]string{}, base...), "get", raw), RunOptions{})
+			res, err := b.Kube(ctx, append(append([]string{}, base...), "get", raw), RunOptions{})
 			results[i] = outcome{res, err}
 		}()
 	}
@@ -473,7 +475,7 @@ func (b *Backend) discoverViaKubectl(ctx context.Context, base []string) (any, i
 			if ctx.Err() != nil {
 				return
 			}
-			res, err := b.kube(ctx, append(append([]string{}, base...), "get", "--raw=/apis/"+gv), RunOptions{})
+			res, err := b.Kube(ctx, append(append([]string{}, base...), "get", "--raw=/apis/"+gv), RunOptions{})
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

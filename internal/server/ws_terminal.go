@@ -41,7 +41,7 @@ type terminalSession struct {
 }
 
 func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
-	conn, err := b.acceptWS(w, r)
+	conn, err := b.AcceptWS(w, r)
 	if err != nil {
 		return
 	}
@@ -53,7 +53,7 @@ func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
 		s.cleanup()
 		b.term.remove(s)
 	}()
-	if b.isClosed() {
+	if b.IsClosed() {
 		s.fail(websocket.StatusInternalError, "Terminal failed", apierr.New("Backend is closed", 503))
 		return
 	}
@@ -312,7 +312,7 @@ func (s *terminalSession) removeDebugPod() {
 	pod := s.debugPod
 	s.debugPod = ""
 	s.mu.Unlock()
-	if pod == "" || s.b.isClosed() {
+	if pod == "" || s.b.IsClosed() {
 		return
 	}
 	args, err := validate.ContextArgs(s.plan.kubeCtx)
@@ -320,5 +320,5 @@ func (s *terminalSession) removeDebugPod() {
 		return
 	}
 	args = append(args, "--namespace=kube-system", "delete", "pod", pod, "--wait=false", "--ignore-not-found=true")
-	_, _ = s.b.kube(context.Background(), args, RunOptions{Timeout: 30 * time.Second})
+	_, _ = s.b.Kube(context.Background(), args, RunOptions{Timeout: 30 * time.Second})
 }

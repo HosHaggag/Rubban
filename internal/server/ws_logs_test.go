@@ -363,7 +363,7 @@ func TestMultiLogsReportAFailedPodListAndMarkExpiredCredentials(t *testing.T) {
 }
 
 func TestSinglePodLogsKeepTheirOwnPath(t *testing.T) {
-	args, err := logArgs(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "container": "app", "tail": "10"})
+	args, err := LogArgs(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "container": "app", "tail": "10"})
 	if err != nil || !reflect.DeepEqual(args, []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--follow=true", "--tail=10", "--container=app"}) {
 		t.Fatalf("%v %v", args, err)
 	}

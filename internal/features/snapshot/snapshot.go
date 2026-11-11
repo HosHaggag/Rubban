@@ -1,12 +1,15 @@
-package server
+// Package snapshot serves the bounded log reads of the incident snapshot: GET /api/logs/tail.
+package snapshot
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -20,11 +23,11 @@ const (
 )
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "GET" || q.Route != "/api/logs/tail" {
 			return nil, 0, false, nil
 		}
-		v, err := b.routeLogTail(q)
+		v, err := routeLogTail(b, q)
 		return v, 200, true, err
 	})
 }
@@ -51,24 +54,24 @@ func logTailArgs(query map[string]string) ([]string, error) {
 	params["follow"] = "false"
 	delete(params, "since")
 	delete(params, "timestamps")
-	args, err := logArgs(params)
+	args, err := server.LogArgs(params)
 	if err != nil {
 		return nil, err
 	}
-	return append(args, "--limit-bytes="+itoa(logTailBytes)), nil
+	return append(args, "--limit-bytes="+strconv.Itoa(logTailBytes)), nil
 }
 
-func (b *Backend) routeLogTail(q *Request) (any, error) {
+func routeLogTail(kubectl server.Kubectl, q *server.Request) (any, error) {
 	args, err := logTailArgs(q.Query)
 	if err != nil {
 		return nil, err
 	}
 	previous := q.Query["previous"] == "true"
-	res, err := b.kube(q.Ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
+	res, err := kubectl.Kube(q.Ctx, args, server.RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
 	if err != nil {
 		// A container that has not started yet, or has no previous run, has no logs to read: that is an
 		// answer for the report, not a failure.
-		var re *runError
+		var re *server.RunError
 		if errors.As(err, &re) {
 			if detail := strings.TrimSpace(re.Result.Stderr); logsUnavailable(detail) {
 				return kobj.Obj{"text": "", "unavailable": apierr.FirstLine(detail), "previous": previous}, nil

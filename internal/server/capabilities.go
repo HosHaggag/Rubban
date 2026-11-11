@@ -1,0 +1,95 @@
+package server
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/coder/websocket"
+)
+
+// The capability interfaces are the slices of *Backend that feature packages ask for. A feature
+// takes the narrowest one that covers what it calls, so its tests can use a fake with three
+// methods instead of a whole Backend. *Backend satisfies all of them; the assertions at the end
+// keep that true.
+
+// Kubectl runs kubectl for a feature.
+type Kubectl interface {
+	Kube(ctx context.Context, args []string, opts RunOptions) (Result, error)
+}
+
+// Helm runs helm for a feature.
+type Helm interface {
+	Helm(ctx context.Context, args []string, opts RunOptions) (Result, error)
+}
+
+// Runner runs an arbitrary configured command with the server's limits and failure classification.
+type Runner interface {
+	Run(ctx context.Context, command string, args []string, opts RunOptions) (Result, error)
+}
+
+// Cluster reads objects and raw API paths from a cluster, through the live layer when it is on.
+type Cluster interface {
+	ListObjects(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (kobj.Obj, error)
+	GetObject(ctx context.Context, kubeContext, resource, namespace, name string) (kobj.Obj, error)
+	RawGet(ctx context.Context, kubeContext, apiPath string, o RawOptions) (any, error)
+}
+
+// Secrets reads the data of one Secret; nothing else ever returns Secret values.
+type Secrets interface {
+	ReadSecretData(ctx context.Context, kubeContext, namespace, name string) (map[string]any, error)
+}
+
+// Preferences reads the saved preferences.
+type Preferences interface {
+	ReadPreferences() (map[string]any, error)
+}
+
+// Tools resolves configured executables and the environment they run with.
+type Tools interface {
+	RequireTool(name string) (string, error)
+	KubeEnv() []string
+}
+
+// Credentials tracks which contexts need to sign in again and how.
+type Credentials interface {
+	TagCredentials(err error, kubeContext string) error
+	ClearAuth(kubeContext string)
+	SignInPlan(ctx context.Context, preset, kubeContext string) (string, []string, error)
+}
+
+// WebSockets upgrades an authorised request to a socket.
+type WebSockets interface {
+	AcceptWS(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error)
+}
+
+// Lifecycle lets long-running work notice Close and be cancelled by it.
+type Lifecycle interface {
+	IsClosed() bool
+	TrackRun(cancel context.CancelFunc) func()
+}
+
+// ArgoCDPresence answers whether a cluster has Argo CD installed.
+type ArgoCDPresence interface {
+	HasArgoCD(ctx context.Context, kubeContext string) bool
+}
+
+// Discovery lists API resources through kubectl when the live layer cannot.
+type Discovery interface {
+	DiscoverViaKubectl(ctx context.Context, base []string) (any, int, error)
+}
+
+var (
+	_ Kubectl        = (*Backend)(nil)
+	_ Helm           = (*Backend)(nil)
+	_ Runner         = (*Backend)(nil)
+	_ Cluster        = (*Backend)(nil)
+	_ Secrets        = (*Backend)(nil)
+	_ Preferences    = (*Backend)(nil)
+	_ Tools          = (*Backend)(nil)
+	_ Credentials    = (*Backend)(nil)
+	_ WebSockets     = (*Backend)(nil)
+	_ Lifecycle      = (*Backend)(nil)
+	_ ArgoCDPresence = (*Backend)(nil)
+	_ Discovery      = (*Backend)(nil)
+)

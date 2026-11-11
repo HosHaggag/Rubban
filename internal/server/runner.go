@@ -144,9 +144,9 @@ func (b *Backend) execRunner(ctx context.Context, command string, args []string,
 	}
 }
 
-// run validates arguments, applies timeout and limits, and enforces allowed exit codes.
-func (b *Backend) run(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
-	if b.isClosed() {
+// Run validates arguments, applies timeout and limits, and enforces allowed exit codes.
+func (b *Backend) Run(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
+	if b.IsClosed() {
 		return Result{}, apierr.New("Backend is closed", 503)
 	}
 	if command == "" || strings.ContainsRune(command, 0) {
@@ -174,11 +174,11 @@ func (b *Backend) run(ctx context.Context, command string, args []string, opts R
 		allow = []int{0}
 	}
 	if opts.Env == nil {
-		opts.Env = b.kubeEnv()
+		opts.Env = b.KubeEnv()
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	defer b.trackRun(stop)()
+	defer b.TrackRun(stop)()
 	deadline, cancelTimer := context.WithTimeout(ctx, opts.Timeout)
 	defer cancelTimer()
 	res, err := b.runner(deadline, command, append([]string(nil), args...), opts)
@@ -221,17 +221,17 @@ func (b *Backend) run(ctx context.Context, command string, args []string, opts R
 			p.Code, p.Plugin = "credentials", failure.Plugin
 			b.noteAuthFailure(contextOfArgs(args), authFailure{Kind: failure.Kind, Plugin: failure.Plugin, Message: apierr.FirstLine(detail)})
 		}
-		return res, &runError{Problem: p, Result: res}
+		return res, &RunError{Problem: p, Result: res}
 	}
 	return res, nil
 }
 
-// runError is a 502 for a non-zero exit that still exposes the captured output.
-type runError struct {
+// RunError is a 502 for a non-zero exit that still exposes the captured output.
+type RunError struct {
 	*apierr.Problem
 	Result Result
 }
 
-func (e *runError) Unwrap() error { return e.Problem }
+func (e *RunError) Unwrap() error { return e.Problem }
 
 var _ io.Writer = (*limitedBuffer)(nil)
