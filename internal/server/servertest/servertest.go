@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -182,4 +183,39 @@ func RawPath(args []string) string {
 		}
 	}
 	return ""
+}
+
+// WithLive makes every Backend in the test believe the live layer is on, serving LiveSend through
+// send; a nil send keeps the real transport (which, without a proxy, answers 503). The live reads
+// (ListObjects, RawGet) still go through the fake runner. It is undone when the test ends.
+func WithLive(t *testing.T, send func(kubeContext, method, apiPath string, body any) (status int, reply string, err error)) {
+	t.Helper()
+	var wrapped func(ctx context.Context, kubeContext, method, apiPath string, body any, o server.RawOptions) (json.RawMessage, int, error)
+	if send != nil {
+		wrapped = func(_ context.Context, kubeContext, method, apiPath string, body any, _ server.RawOptions) (json.RawMessage, int, error) {
+			status, reply, err := send(kubeContext, method, apiPath, body)
+			return json.RawMessage(reply), status, err
+		}
+	}
+	t.Cleanup(server.OverrideLive(wrapped))
+}
+
+// DiscoveryAnswer serves the kubectl discovery reads (--raw=/apis, /api/v1 and the Argo CD group) a
+// Backend makes when the live layer is off, with or without Argo CD installed. It reports false
+// for any other command so a handler can fall through to its own answers.
+func DiscoveryAnswer(args []string, argo bool) (server.Result, bool) {
+	joined := strings.Join(args, " ")
+	switch {
+	case strings.Contains(joined, "--raw=/apis/argoproj.io/v1alpha1"):
+		return Out(map[string]any{"resources": []any{map[string]any{"name": "applications", "kind": "Application", "namespaced": true, "verbs": []any{"get", "list"}}}}, 0), true
+	case strings.Contains(joined, "--raw=/apis"):
+		groups := []any{}
+		if argo {
+			groups = append(groups, map[string]any{"preferredVersion": map[string]any{"groupVersion": "argoproj.io/v1alpha1"}})
+		}
+		return Out(map[string]any{"groups": groups}, 0), true
+	case strings.Contains(joined, "--raw=/api/v1"):
+		return Out(map[string]any{"resources": []any{}}, 0), true
+	}
+	return server.Result{}, false
 }

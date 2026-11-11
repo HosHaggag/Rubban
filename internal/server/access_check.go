@@ -9,7 +9,6 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
-	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -200,35 +199,6 @@ func (b *Backend) whoAmI(ctx context.Context, kubeContext string) (string, []str
 		}
 	}
 	return doc.Status.UserInfo.Username, doc.Status.UserInfo.Groups
-}
-
-// HasArgoCD reports whether discovery knows applications.argoproj.io. A discovery failure counts as no.
-func (b *Backend) HasArgoCD(ctx context.Context, kubeContext string) bool {
-	found := func(group, name string) bool { return group == "argoproj.io" && name == "applications" }
-	has, err := viaLive(b, func(l *live.Live) (bool, error) {
-		d, err := l.Discover(ctx, kubeContext, false)
-		if err != nil {
-			return false, err
-		}
-		for _, r := range d.Resources {
-			if found(r.Group, r.Name) {
-				return true, nil
-			}
-		}
-		return false, nil
-	}, func() (bool, error) {
-		v, _, err := b.DiscoverViaKubectl(ctx, []string{"--context=" + kubeContext})
-		if err != nil {
-			return false, err
-		}
-		for _, r := range kobj.ObjOf(v)["resources"].([]discoveredResource) {
-			if found(r.Group, r.Name) {
-				return true, nil
-			}
-		}
-		return false, nil
-	})
-	return err == nil && has
 }
 
 // prometheusNamespace is where the Prometheus service lives: the namespace chosen in Settings, else

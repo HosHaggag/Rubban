@@ -23,6 +23,9 @@ import (
 // ListOptions filters a list request.
 type ListOptions struct{ LabelSelector, FieldSelector string }
 
+// MetadataOnlyAccept asks the API server for a PartialObjectMetadataList: names and metadata only.
+const MetadataOnlyAccept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
+
 // RawOptions tunes a raw API request.
 type RawOptions struct {
 	Accept    string // Accept header for the live transport; ignored by the kubectl fallback
@@ -200,3 +203,32 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // pathEscape escapes one URL path segment like encodeURIComponent.
 func pathEscape(s string) string { return strings.ReplaceAll(url.PathEscape(s), "+", "%2B") }
+
+// HasArgoCD reports whether discovery knows applications.argoproj.io. A discovery failure counts as no.
+func (b *Backend) HasArgoCD(ctx context.Context, kubeContext string) bool {
+	found := func(group, name string) bool { return group == "argoproj.io" && name == "applications" }
+	has, err := viaLive(b, func(l *live.Live) (bool, error) {
+		d, err := l.Discover(ctx, kubeContext, false)
+		if err != nil {
+			return false, err
+		}
+		for _, r := range d.Resources {
+			if found(r.Group, r.Name) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}, func() (bool, error) {
+		v, _, err := b.DiscoverViaKubectl(ctx, []string{"--context=" + kubeContext})
+		if err != nil {
+			return false, err
+		}
+		for _, r := range kobj.ObjOf(v)["resources"].([]discoveredResource) {
+			if found(r.Group, r.Name) {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return err == nil && has
+}

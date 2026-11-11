@@ -25,7 +25,6 @@ func init() {
 
 const (
 	metricsNodesPath    = "/apis/metrics.k8s.io/v1beta1/nodes"
-	MetadataOnlyAccept  = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 	kubeletFailureTTL   = 60 * time.Second
 	kubeletMaxNodes     = 20
 	kubeletRequestLimit = 8000 // ms

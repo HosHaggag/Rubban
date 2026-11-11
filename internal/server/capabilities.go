@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
@@ -74,6 +75,14 @@ type ArgoCDPresence interface {
 	HasArgoCD(ctx context.Context, kubeContext string) bool
 }
 
+// LiveAPI sends one request through the live layer (the kubectl-proxy transport), for features
+// that need a verb other than GET or the HTTP status of the answer. LiveReady reports whether
+// the layer is on; without it LiveSend answers 503.
+type LiveAPI interface {
+	LiveReady() bool
+	LiveSend(ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error)
+}
+
 // Discovery lists API resources through kubectl when the live layer cannot.
 type Discovery interface {
 	DiscoverViaKubectl(ctx context.Context, base []string) (any, int, error)
@@ -92,4 +101,5 @@ var (
 	_ Lifecycle      = (*Backend)(nil)
 	_ ArgoCDPresence = (*Backend)(nil)
 	_ Discovery      = (*Backend)(nil)
+	_ LiveAPI        = (*Backend)(nil)
 )

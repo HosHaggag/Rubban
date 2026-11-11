@@ -21,6 +21,28 @@ var liveSend = func(b *Backend, ctx context.Context, kubeContext, method, apiPat
 	return b.liveRequest(ctx, kubeContext, method, apiPath, body, o)
 }
 
+// LiveReady reports whether the live layer is on.
+func (b *Backend) LiveReady() bool { return liveReady(b) }
+
+// LiveSend sends one request through the live layer; see LiveAPI.
+func (b *Backend) LiveSend(ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error) {
+	return liveSend(b, ctx, kubeContext, method, apiPath, body, o)
+}
+
+// OverrideLive replaces the live layer for tests: every Backend reports ready, and send answers
+// LiveSend (a nil send keeps the real transport). It returns the function that restores the real
+// one. It is for tests only; servertest.WithLive wraps it with the cleanup.
+func OverrideLive(send func(ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error)) (restore func()) {
+	oldReady, oldSend := liveReady, liveSend
+	liveReady = func(*Backend) bool { return true }
+	if send != nil {
+		liveSend = func(_ *Backend, ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error) {
+			return send(ctx, kubeContext, method, apiPath, body, o)
+		}
+	}
+	return func() { liveReady, liveSend = oldReady, oldSend }
+}
+
 // backendState is the per-backend memory of these routes (kubelet failures, Prometheus providers).
 type backendState struct {
 	mu      sync.Mutex

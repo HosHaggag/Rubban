@@ -83,13 +83,12 @@ func fail(stderr string) Result { return Result{Stderr: stderr, Code: 1} }
 // withLive pretends the live layer is available for the test, serving requests through send.
 func withLive(t *testing.T, send func(kubeContext, method, apiPath string, body any) (status int, reply string, err error)) {
 	t.Helper()
-	oldReady, oldSend := liveReady, liveSend
-	liveReady = func(*Backend) bool { return true }
+	var wrapped func(ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error)
 	if send != nil {
-		liveSend = func(b *Backend, ctx context.Context, kubeContext, method, apiPath string, body any, o RawOptions) (json.RawMessage, int, error) {
+		wrapped = func(_ context.Context, kubeContext, method, apiPath string, body any, _ RawOptions) (json.RawMessage, int, error) {
 			status, reply, err := send(kubeContext, method, apiPath, body)
 			return json.RawMessage(reply), status, err
 		}
 	}
-	t.Cleanup(func() { liveReady, liveSend = oldReady, oldSend })
+	t.Cleanup(OverrideLive(wrapped))
 }
