@@ -1,4 +1,4 @@
-package server
+package search
 
 import (
 	"reflect"
@@ -43,7 +43,7 @@ func TestSearchOnlyListsTheKindsAskedFor(t *testing.T) {
 	h := &searchHandler{}
 	f := searchFixture(t, h)
 	h.items["replicasets"] = []any{item("payments-api-5f6d8", "shop", nil, map[string]any{"spec": map[string]any{"replicas": 2.0}, "status": map[string]any{"readyReplicas": 1.0}})}
-	got := results(t, f.get("/api/search?context=dev&q=payments&kinds=deployments,replicasets"))
+	got := results(t, f.Get("/api/search?context=dev&q=payments&kinds=deployments,replicasets"))
 	// payments-api, its ReplicaSet, then checkout (matched by its app label).
 	if len(got) != 3 || got[0]["kind"] != "Deployment" || got[2]["name"] != "checkout" || got[1]["kind"] != "ReplicaSet" || got[1]["status"] != "1/2 ready" {
 		t.Fatalf("%v", got)
@@ -52,14 +52,14 @@ func TestSearchOnlyListsTheKindsAskedFor(t *testing.T) {
 		t.Fatalf("listed kinds that were not asked for: pods=%d secrets=%d", h.count("pods"), h.count("secrets"))
 	}
 	// A plain search never looks at ReplicaSets.
-	results(t, f.get("/api/search?context=dev&q=payments"))
+	results(t, f.Get("/api/search?context=dev&q=payments"))
 	if h.count("replicasets") != 1 {
 		t.Fatalf("replicasets listed %d times", h.count("replicasets"))
 	}
-	if res := f.get("/api/search?context=dev&q=payments&kinds=widgets"); res.Status != 400 {
+	if res := f.Get("/api/search?context=dev&q=payments&kinds=widgets"); res.Status != 400 {
 		t.Fatalf("unknown kind: %d", res.Status)
 	}
-	if got := results(t, f.get("/api/search?context=dev&q=payments&kinds=applications.argoproj.io")); len(got) != 0 {
+	if got := results(t, f.Get("/api/search?context=dev&q=payments&kinds=applications.argoproj.io")); len(got) != 0 {
 		t.Fatalf("argo on a cluster without it: %v", got)
 	}
 }

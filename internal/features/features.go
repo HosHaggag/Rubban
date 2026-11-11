@@ -10,6 +10,7 @@ import (
 	_ "github.com/HosHaggag/rubban/internal/features/extras"
 	_ "github.com/HosHaggag/rubban/internal/features/helm"
 	_ "github.com/HosHaggag/rubban/internal/features/prometheus"
+	_ "github.com/HosHaggag/rubban/internal/features/search"
 	_ "github.com/HosHaggag/rubban/internal/features/snapshot"
 	_ "github.com/HosHaggag/rubban/internal/features/timeline"
 )

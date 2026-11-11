@@ -1,4 +1,4 @@
-package server
+package search
 
 import (
 	"fmt"
@@ -7,6 +7,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
 )
@@ -94,11 +97,13 @@ type searchHandler struct {
 	fail  map[string]string
 }
 
-func (h *searchHandler) handle(args []string, _ RunOptions) Result {
+func (h *searchHandler) handle(args []string, _ server.RunOptions) server.Result {
 	joined := strings.Join(args, " ")
 	switch {
 	case strings.Contains(joined, "--raw="):
-		return (&canIHandler{argo: h.argo}).handle(args, RunOptions{})
+		if r, ok := servertest.DiscoveryAnswer(args, h.argo); ok {
+			return r
+		}
 	case len(args) > 2 && args[0] == "get":
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -107,11 +112,11 @@ func (h *searchHandler) handle(args []string, _ RunOptions) Result {
 		}
 		h.lists[args[1]]++
 		if msg := h.fail[args[1]]; msg != "" {
-			return Result{Stderr: msg, Code: 1}
+			return server.Result{Stderr: msg, Code: 1}
 		}
-		return out(map[string]any{"items": h.items[args[1]]}, 0)
+		return servertest.Out(map[string]any{"items": h.items[args[1]]}, 0)
 	}
-	return Result{Stderr: "unexpected " + joined, Code: 1}
+	return server.Result{Stderr: "unexpected " + joined, Code: 1}
 }
 
 func (h *searchHandler) count(resource string) int {
@@ -135,7 +140,7 @@ func item(name, namespace string, labels map[string]any, extra map[string]any) m
 	return m
 }
 
-func searchFixture(t *testing.T, h *searchHandler) *fixture {
+func searchFixture(t *testing.T, h *searchHandler) *servertest.Fixture {
 	t.Helper()
 	if h.items == nil {
 		h.items = map[string][]any{
@@ -146,10 +151,10 @@ func searchFixture(t *testing.T, h *searchHandler) *fixture {
 			"secrets":     {item("payments-db-password", "shop", nil, map[string]any{"data": map[string]any{"password": "c3VwZXItc2VjcmV0"}, "stringData": map[string]any{"x": "hunter2"}})},
 		}
 	}
-	return newFixture(t, h.handle)
+	return servertest.NewArgs(t, h.handle)
 }
 
-func results(t *testing.T, res response) []map[string]any {
+func results(t *testing.T, res servertest.Response) []map[string]any {
 	t.Helper()
 	if res.Status != 200 {
 		t.Fatalf("%d %v", res.Status, res.Value)
@@ -164,7 +169,7 @@ func results(t *testing.T, res response) []map[string]any {
 func TestSearchFindsAndRanksAcrossKinds(t *testing.T) {
 	h := &searchHandler{}
 	f := searchFixture(t, h)
-	got := results(t, f.get("/api/search?context=dev&q=payments"))
+	got := results(t, f.Get("/api/search?context=dev&q=payments"))
 	var order []string
 	for _, r := range got {
 		order = append(order, fmt.Sprintf("%s/%s", r["kind"], r["name"]))
@@ -189,14 +194,14 @@ func TestSearchFindsAndRanksAcrossKinds(t *testing.T) {
 
 func TestSearchNeverReturnsSecretValues(t *testing.T) {
 	f := searchFixture(t, &searchHandler{})
-	res := f.get("/api/search?context=dev&q=password")
+	res := f.Get("/api/search?context=dev&q=password")
 	got := results(t, res)
 	if len(got) != 1 || got[0]["kind"] != "Secret" || got[0]["name"] != "payments-db-password" {
 		t.Fatalf("%v", got)
 	}
 	for _, leak := range []string{"c3VwZXItc2VjcmV0", "hunter2", "stringData", `"data"`} {
 		if strings.Contains(string(res.Raw), leak) {
-			t.Fatalf("response contains %q: %s", leak, res.Raw)
+			t.Fatalf("servertest.Response contains %q: %s", leak, res.Raw)
 		}
 	}
 }
@@ -207,15 +212,15 @@ func TestSearchLimitAndTruncation(t *testing.T) {
 		pods = append(pods, item(fmt.Sprintf("worker-%02d", i), "jobs", nil, nil))
 	}
 	f := searchFixture(t, &searchHandler{items: map[string][]any{"pods": pods}})
-	res := f.get("/api/search?context=dev&q=worker&limit=5")
+	res := f.Get("/api/search?context=dev&q=worker&limit=5")
 	if got := results(t, res); len(got) != 5 || res.Value["truncated"] != true || got[0]["name"] != "worker-00" {
 		t.Fatalf("%v %v", got, res.Value["truncated"])
 	}
-	res = f.get("/api/search?context=dev&q=worker")
+	res = f.Get("/api/search?context=dev&q=worker")
 	if len(results(t, res)) != searchDefault || res.Value["truncated"] != true {
 		t.Fatal("default limit")
 	}
-	res = f.get("/api/search?context=dev&q=worker-0&limit=50")
+	res = f.Get("/api/search?context=dev&q=worker-0&limit=50")
 	if len(results(t, res)) != 10 || res.Value["truncated"] != false {
 		t.Fatalf("%v", res.Value["truncated"])
 	}
@@ -225,12 +230,12 @@ func TestSearchIncludesArgoApplicationsOnlyWhenDiscovered(t *testing.T) {
 	apps := []any{item("payments-app", "argocd", nil, map[string]any{"status": map[string]any{"health": map[string]any{"status": "Healthy"}, "sync": map[string]any{"status": "Synced"}}})}
 	without := &searchHandler{items: map[string][]any{"applications.argoproj.io": apps}}
 	f := searchFixture(t, without)
-	if got := results(t, f.get("/api/search?context=dev&q=payments")); len(got) != 0 || without.count("applications.argoproj.io") != 0 {
+	if got := results(t, f.Get("/api/search?context=dev&q=payments")); len(got) != 0 || without.count("applications.argoproj.io") != 0 {
 		t.Fatalf("%v", got)
 	}
 	with := &searchHandler{argo: true, items: map[string][]any{"applications.argoproj.io": apps}}
 	g := searchFixture(t, with)
-	got := results(t, g.get("/api/search?context=dev&q=payments"))
+	got := results(t, g.Get("/api/search?context=dev&q=payments"))
 	if len(got) != 1 || got[0]["kind"] != "Application" || got[0]["resource"] != "applications.argoproj.io" || got[0]["status"] != "Healthy Synced" {
 		t.Fatalf("%v", got)
 	}
@@ -239,7 +244,7 @@ func TestSearchIncludesArgoApplicationsOnlyWhenDiscovered(t *testing.T) {
 func TestSearchSkipsKindsItCannotListButReportsTotalFailure(t *testing.T) {
 	h := &searchHandler{fail: map[string]string{"secrets": `secrets is forbidden: User "x" cannot list`, "nodes": "forbidden"}}
 	f := searchFixture(t, h)
-	if got := results(t, f.get("/api/search?context=dev&q=payments")); len(got) < 3 {
+	if got := results(t, f.Get("/api/search?context=dev&q=payments")); len(got) < 3 {
 		t.Fatalf("%v", got)
 	}
 	all := map[string]string{}
@@ -247,7 +252,7 @@ func TestSearchSkipsKindsItCannotListButReportsTotalFailure(t *testing.T) {
 		all[k.resource] = "Unable to connect to the server: getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1"
 	}
 	g := searchFixture(t, &searchHandler{fail: all})
-	res := g.get("/api/search?context=dev&q=payments")
+	res := g.Get("/api/search?context=dev&q=payments")
 	if res.Status != 502 || res.Value["code"] != "credentials" {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
@@ -259,17 +264,17 @@ func TestSearchIndexIsKeptForTwentySecondsPerContext(t *testing.T) {
 	now := time.Now()
 	searchNow = func() time.Time { return now }
 	t.Cleanup(func() { searchNow = time.Now })
-	f.get("/api/search?context=dev&q=payments")
-	f.get("/api/search?context=dev&q=pay")
+	f.Get("/api/search?context=dev&q=payments")
+	f.Get("/api/search?context=dev&q=pay")
 	if h.count("pods") != 1 {
 		t.Fatalf("keystrokes must not relist: %d", h.count("pods"))
 	}
-	f.get("/api/search?context=prod&q=pay")
+	f.Get("/api/search?context=prod&q=pay")
 	if h.count("pods") != 2 {
 		t.Fatal("another context is another index")
 	}
 	now = now.Add(21 * time.Second)
-	f.get("/api/search?context=dev&q=pay")
+	f.Get("/api/search?context=dev&q=pay")
 	if h.count("pods") != 3 {
 		t.Fatal("an old index is rebuilt")
 	}
@@ -289,11 +294,11 @@ func TestSearchValidatesItsInput(t *testing.T) {
 		"limit text": "/api/search?context=dev&q=pay&limit=ten",
 		"control":    "/api/search?context=dev&q=pa%00y",
 	} {
-		if res := f.get(route); res.Status != 400 {
+		if res := f.Get(route); res.Status != 400 {
 			t.Errorf("%s: %d", name, res.Status)
 		}
 	}
-	if len(f.calls) != 0 {
+	if len(f.Commands()) != 0 {
 		t.Fatal("nothing may run for invalid input")
 	}
 }

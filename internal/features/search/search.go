@@ -1,4 +1,6 @@
-package server
+// Package search is Ctrl+K: GET /api/search finds resources by name (and the app labels) in one
+// cluster, through a per-kind index that is kept for twenty seconds.
+package search
 
 import (
 	"context"
@@ -8,6 +10,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/HosHaggag/rubban/internal/server"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
@@ -61,6 +65,24 @@ type kindIndex struct {
 type searchIndex struct {
 	mu sync.Mutex
 	m  map[string]*kindIndex
+}
+
+// deps is what the search needs from the Backend: list reads and whether the cluster has Argo CD.
+type deps interface {
+	server.Cluster
+	server.ArgoCDPresence
+}
+
+var indexes sync.Map // deps (the *server.Backend) -> *searchIndex
+
+// indexFor returns the index of one Backend, created on first use. It lives for the Backend's
+// lifetime, as the field on the Backend struct did before the search moved out.
+func indexFor(b deps) *searchIndex {
+	if v, ok := indexes.Load(b); ok {
+		return v.(*searchIndex)
+	}
+	v, _ := indexes.LoadOrStore(b, &searchIndex{})
+	return v.(*searchIndex)
 }
 
 // searchNow is replaced in tests to age the index.
@@ -184,14 +206,14 @@ func entriesOf(k searchKind, doc kobj.Obj) []searchEntry {
 }
 
 // indexOf returns the (at most 20 s old) name index of one kind. Concurrent callers share one list.
-func (b *Backend) indexOf(ctx context.Context, kubeContext string, k searchKind) ([]searchEntry, error) {
-	slot := b.search.slot(kubeContext + "\x00" + k.resource)
+func indexOf(b deps, ctx context.Context, kubeContext string, k searchKind) ([]searchEntry, error) {
+	slot := indexFor(b).slot(kubeContext + "\x00" + k.resource)
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if !slot.at.IsZero() && searchNow().Sub(slot.at) < searchIndexTTL {
 		return slot.entries, nil
 	}
-	doc, err := b.ListObjects(ctx, kubeContext, k.resource, "*", ListOptions{})
+	doc, err := b.ListObjects(ctx, kubeContext, k.resource, "*", server.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +303,7 @@ func searchEntries(entries [][]searchEntry, query string, limit int) ([]searchEn
 	return out, truncated
 }
 
-func (b *Backend) routeSearch(q *Request) (any, int, error) {
+func routeSearch(b deps, q *server.Request) (any, int, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
@@ -316,7 +338,7 @@ func (b *Backend) routeSearch(q *Request) (any, int, error) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			lists[i], errs[i] = b.indexOf(q.Ctx, kubeContext, k)
+			lists[i], errs[i] = indexOf(b, q.Ctx, kubeContext, k)
 		}()
 	}
 	wg.Wait()
@@ -338,11 +360,11 @@ func (b *Backend) routeSearch(q *Request) (any, int, error) {
 }
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "GET" || q.Route != "/api/search" {
 			return nil, 0, false, nil
 		}
-		v, status, err := b.routeSearch(q)
+		v, status, err := routeSearch(b, q)
 		return v, status, true, err
 	})
 }
