@@ -112,8 +112,8 @@ func (b *Backend) noteAuthFailure(kubeContext string, failure authFailure) {
 	b.auth.state[kubeContext] = authStatus{Status: "expired", Message: failure.Message, Plugin: failure.Plugin, Since: since}
 }
 
-// clearAuth marks a context's credentials as working again.
-func (b *Backend) clearAuth(kubeContext string) {
+// ClearAuth marks a context's credentials as working again.
+func (b *Backend) ClearAuth(kubeContext string) {
 	if kubeContext == "" {
 		return
 	}
@@ -141,9 +141,9 @@ func (b *Backend) forgetAuth(kubeContext string) {
 	delete(b.auth.state, kubeContext)
 }
 
-// tagCredentials marks a failed request's Problem with the credentials code when its message
+// TagCredentials marks a failed request's Problem with the credentials code when its message
 // classifies, and remembers the request's context (when it names one) as expired.
-func (b *Backend) tagCredentials(err error, kubeContext string) error {
+func (b *Backend) TagCredentials(err error, kubeContext string) error {
 	var p *apierr.Problem
 	if !errors.As(err, &p) {
 		return err
@@ -253,7 +253,7 @@ func remediesOf(doc kobj.Obj) map[string]remedy {
 
 // remedyOfContext asks kubectl for the context's remedy.
 func (b *Backend) remedyOfContext(ctx context.Context, kubeContext string) (remedy, error) {
-	res, err := b.kube(ctx, []string{"config", "view", "--output=json"}, RunOptions{})
+	res, err := b.Kube(ctx, []string{"config", "view", "--output=json"}, RunOptions{})
 	if err != nil {
 		return remedy{}, err
 	}
@@ -280,9 +280,9 @@ func (b *Backend) authView(kubeContext string, r remedy) kobj.Obj {
 
 // --- terminal presets -----------------------------------------------------------------------
 
-// signInPlan resolves a terminal run= preset to the command line it stands for. Only these presets
+// SignInPlan resolves a terminal run= preset to the command line it stands for. Only these presets
 // exist; the AWS profile comes from the context's own kubeconfig, never from the client.
-func (b *Backend) signInPlan(ctx context.Context, preset, kubeContext string) (string, []string, error) {
+func (b *Backend) SignInPlan(ctx context.Context, preset, kubeContext string) (string, []string, error) {
 	switch preset {
 	case "gcloud-login":
 		return lookSignInTool("gcloud", "auth", "login")

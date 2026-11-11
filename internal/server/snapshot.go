@@ -64,7 +64,7 @@ func (b *Backend) routeLogTail(q *Request) (any, error) {
 		return nil, err
 	}
 	previous := q.Query["previous"] == "true"
-	res, err := b.kube(q.Ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
+	res, err := b.Kube(q.Ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
 	if err != nil {
 		// A container that has not started yet, or has no previous run, has no logs to read: that is an
 		// answer for the report, not a failure.

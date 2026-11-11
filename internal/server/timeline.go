@@ -137,7 +137,7 @@ func (b *Backend) routeTimelineConfig(q *Request) (any, error) {
 // included) never leave the API server. The kubectl fallback cannot ask for that and reads the full
 // list, which configEntries reduces to metadata before anything is returned.
 func (b *Backend) metadataList(ctx context.Context, kubeContext, apiPath string) (any, error) {
-	return b.rawGet(ctx, kubeContext, apiPath, RawOptions{Accept: metadataOnlyAccept})
+	return b.RawGet(ctx, kubeContext, apiPath, RawOptions{Accept: metadataOnlyAccept})
 }
 
 // helmRevision is one entry of `helm history`.
@@ -172,10 +172,10 @@ func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
 	empty := func(warning string) kobj.Obj {
 		return kobj.Obj{"releases": []helmTimelineRelease{}, "warnings": []string{warning}, "truncated": false}
 	}
-	if _, err := b.requireTool("helm"); err != nil {
+	if _, err := b.RequireTool("helm"); err != nil {
 		return empty("Helm is not installed, so Helm releases are not on the timeline."), nil
 	}
-	res, err := b.helm(q.Ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), RunOptions{})
+	res, err := b.Helm(q.Ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), RunOptions{})
 	if err != nil {
 		return empty("Helm releases: " + apierr.ShortError(err)), nil
 	}
@@ -211,7 +211,7 @@ func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			rel := &releases[i]
-			res, err := b.helm(q.Ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + itoa(timelineHelmRevisions), "--output=json"}, RunOptions{})
+			res, err := b.Helm(q.Ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + itoa(timelineHelmRevisions), "--output=json"}, RunOptions{})
 			if err != nil {
 				rel.Error = apierr.ShortError(err)
 				return

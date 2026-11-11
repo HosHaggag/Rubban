@@ -81,10 +81,10 @@ func (p *kubectlProxy) Stop()                 { p.once.Do(func() { procutil.Kill
 // Start launches the proxy and waits for the line announcing its port.
 func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (live.Proxy, error) {
 	b := s.b
-	if b.isClosed() {
+	if b.IsClosed() {
 		return nil, &live.Error{Status: 503, Message: "Backend is closed"}
 	}
-	tool, err := b.requireTool("kubectl")
+	tool, err := b.RequireTool("kubectl")
 	if err != nil {
 		return nil, &live.Error{Status: apierr.StatusOf(err), Message: err.Error()}
 	}
@@ -97,7 +97,7 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 	args := []string{"--context=" + kubeContext, "proxy", "--address=127.0.0.1", "--port=0", "--api-prefix=" + prefix + "/", `--accept-hosts=^127\.0\.0\.1$`}
 	cmd := exec.Command(tool, args...)
 	procutil.Configure(cmd)
-	cmd.Env = b.kubeEnv()
+	cmd.Env = b.KubeEnv()
 	out := &proxyOutput{ready: make(chan string, 1)}
 	errOut := &proxyOutput{ready: make(chan string, 1)}
 	cmd.Stdout, cmd.Stderr = out, errOut
@@ -112,7 +112,7 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 		b.procs.remove(cmd.Process)
 		close(proxy.done)
 	}()
-	if b.isClosed() {
+	if b.IsClosed() {
 		proxy.Stop()
 	}
 	select {

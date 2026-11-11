@@ -144,9 +144,9 @@ func (b *Backend) execRunner(ctx context.Context, command string, args []string,
 	}
 }
 
-// run validates arguments, applies timeout and limits, and enforces allowed exit codes.
-func (b *Backend) run(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
-	if b.isClosed() {
+// Run validates arguments, applies timeout and limits, and enforces allowed exit codes.
+func (b *Backend) Run(ctx context.Context, command string, args []string, opts RunOptions) (Result, error) {
+	if b.IsClosed() {
 		return Result{}, apierr.New("Backend is closed", 503)
 	}
 	if command == "" || strings.ContainsRune(command, 0) {
@@ -174,11 +174,11 @@ func (b *Backend) run(ctx context.Context, command string, args []string, opts R
 		allow = []int{0}
 	}
 	if opts.Env == nil {
-		opts.Env = b.kubeEnv()
+		opts.Env = b.KubeEnv()
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	defer b.trackRun(stop)()
+	defer b.TrackRun(stop)()
 	deadline, cancelTimer := context.WithTimeout(ctx, opts.Timeout)
 	defer cancelTimer()
 	res, err := b.runner(deadline, command, append([]string(nil), args...), opts)

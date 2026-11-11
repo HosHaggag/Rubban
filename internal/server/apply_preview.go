@@ -144,7 +144,7 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 	base := append(append([]string{}, ctxArgs...), nsArgs...)
 	answer := kobj.Obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
 
-	diffRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
+	diffRes, err := b.Kube(q.Ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
@@ -158,7 +158,7 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 	}
 	answer["diff"], answer["changed"] = diffRes.Stdout, diffRes.Code == 1
 
-	dryRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
+	dryRes, err := b.Kube(q.Ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {

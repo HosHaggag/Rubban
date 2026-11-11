@@ -191,7 +191,7 @@ func (b *Backend) indexOf(ctx context.Context, kubeContext string, k searchKind)
 	if !slot.at.IsZero() && searchNow().Sub(slot.at) < searchIndexTTL {
 		return slot.entries, nil
 	}
-	doc, err := b.listObjects(ctx, kubeContext, k.resource, "*", ListOptions{})
+	doc, err := b.ListObjects(ctx, kubeContext, k.resource, "*", ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +298,7 @@ func (b *Backend) routeSearch(q *Request) (any, int, error) {
 		return nil, 0, err
 	}
 	kinds := append([]searchKind{}, searchKinds...)
-	if b.hasArgoCD(q.Ctx, kubeContext) {
+	if b.HasArgoCD(q.Ctx, kubeContext) {
 		kinds = append(kinds, argoSearchKind)
 	}
 	if kinds, err = narrowSearchKinds(kinds, q.Query["kinds"]); err != nil {

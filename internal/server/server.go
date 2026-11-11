@@ -130,9 +130,12 @@ func New(opts Options) *Backend {
 	return b
 }
 
-func (b *Backend) isClosed() bool { return b.closed.Load() }
+// IsClosed reports whether Close has run; long-lived handlers stop their loops when it does.
+func (b *Backend) IsClosed() bool { return b.closed.Load() }
 
-func (b *Backend) trackRun(cancel context.CancelFunc) func() {
+// TrackRun registers a cancel function that Close calls for a run still in flight. The returned
+// function unregisters it; call it when the run ends.
+func (b *Backend) TrackRun(cancel context.CancelFunc) func() {
 	b.runMu.Lock()
 	b.nextRun++
 	id := b.nextRun
@@ -145,9 +148,9 @@ func (b *Backend) trackRun(cancel context.CancelFunc) func() {
 	}
 }
 
-// kubeEnv is the environment for kubectl and helm: the user's kubeconfig plus imported ones.
+// KubeEnv is the environment for kubectl and helm: the user's kubeconfig plus imported ones.
 // It returns nil (inherit) while nothing is imported.
-func (b *Backend) kubeEnv() []string {
+func (b *Backend) KubeEnv() []string {
 	variable := b.kubecfgs.variable()
 	if variable == "" {
 		return nil
@@ -161,25 +164,27 @@ func (b *Backend) kubeEnv() []string {
 	return append(env, "KUBECONFIG="+variable)
 }
 
-func (b *Backend) kube(ctx context.Context, args []string, opts RunOptions) (Result, error) {
-	tool, err := b.requireTool("kubectl")
+// Kube runs kubectl with args through Run.
+func (b *Backend) Kube(ctx context.Context, args []string, opts RunOptions) (Result, error) {
+	tool, err := b.RequireTool("kubectl")
 	if err != nil {
 		return Result{}, err
 	}
-	return b.run(ctx, tool, args, opts)
+	return b.Run(ctx, tool, args, opts)
 }
 
-func (b *Backend) helm(ctx context.Context, args []string, opts RunOptions) (Result, error) {
-	tool, err := b.requireTool("helm")
+// Helm runs helm with args through Run.
+func (b *Backend) Helm(ctx context.Context, args []string, opts RunOptions) (Result, error) {
+	tool, err := b.RequireTool("helm")
 	if err != nil {
 		return Result{}, err
 	}
-	return b.run(ctx, tool, args, opts)
+	return b.Run(ctx, tool, args, opts)
 }
 
 // Start listens on 127.0.0.1:port (0 picks a free port).
 func (b *Backend) Start(port int) (Connection, error) {
-	if b.isClosed() {
+	if b.IsClosed() {
 		return Connection{}, apierr.New("Backend is closed", 503)
 	}
 	if b.listener != nil {
@@ -391,7 +396,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if ctx.Err() != nil {
 			return
 		}
-		err = b.tagCredentials(err, requestContext(req))
+		err = b.TagCredentials(err, requestContext(req))
 		writeJSON(w, errorBody(err), apierr.StatusOf(err))
 		return
 	}

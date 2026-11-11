@@ -159,7 +159,7 @@ func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string,
 }
 
 func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*prometheusProvider, error) {
-	services, err := b.listObjects(ctx, kubeContext, "services", "*", ListOptions{})
+	services, err := b.ListObjects(ctx, kubeContext, "services", "*", ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 	}
 	for _, c := range candidates {
 		provider := c.provider
-		probe, err := b.rawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+textutil.EncodeURIComponent("vector(1)"), RawOptions{})
+		probe, err := b.RawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+textutil.EncodeURIComponent("vector(1)"), RawOptions{})
 		if err == nil && kobj.ObjOf(probe)["status"] == "success" {
 			return &provider, nil
 		}
@@ -219,7 +219,7 @@ func (b *Backend) routePrometheusProvider(q *Request) (any, error) {
 	if !liveReady(b) {
 		return kobj.Obj{"provider": nil, "error": "Prometheus history needs the live cluster connection, which is not available in this session"}, nil
 	}
-	prefs, err := b.readPreferences()
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
@@ -239,7 +239,7 @@ func (b *Backend) routePrometheusRange(q *Request) (any, error) {
 	if !liveReady(b) {
 		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
-	prefs, err := b.readPreferences()
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func (b *Backend) routePrometheusRange(q *Request) (any, error) {
 
 func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, provider *prometheusProvider, query string, start, end, step int64) ([]any, error) {
 	search := "query=" + textutil.FormEncode(query) + "&start=" + strconv.FormatInt(start, 10) + "&end=" + strconv.FormatInt(end, 10) + "&step=" + strconv.FormatInt(step, 10)
-	raw, err := b.rawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query_range?"+search, RawOptions{})
+	raw, err := b.RawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query_range?"+search, RawOptions{})
 	if err != nil {
 		return nil, err
 	}

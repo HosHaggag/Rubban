@@ -52,9 +52,9 @@ type execChild struct {
 
 func (c *execChild) kill() { c.once.Do(func() { procutil.Kill(c.proc) }) }
 
-// spawnChild is the real spawner: no shell, own process group, tracked so Backend.Close kills it.
-func (b *Backend) spawnChild(command string, args, env []string, hooks childHooks) (childProc, error) {
-	if b.isClosed() {
+// SpawnChild is the real spawner: no shell, own process group, tracked so Backend.Close kills it.
+func (b *Backend) SpawnChild(command string, args, env []string, hooks childHooks) (childProc, error) {
+	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
 	}
 	for _, a := range append([]string{command}, args...) {
@@ -201,7 +201,7 @@ func fwdStateOf(b *Backend) *fwdState {
 		return actual.(*fwdState)
 	}
 	// Backend.Close cancels every tracked run; this one shuts the forwards down.
-	b.trackRun(s.shutdown)
+	b.TrackRun(s.shutdown)
 	return s
 }
 
@@ -319,10 +319,10 @@ func forwardArgs(spec fwdSpec, localPort int) []string {
 // of Rubban.
 func (s *fwdState) start(spec fwdSpec, localPort int, keep bool) (*portForward, error) {
 	b := s.b
-	if b.isClosed() {
+	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
 	}
-	if _, err := b.requireTool("kubectl"); err != nil {
+	if _, err := b.RequireTool("kubectl"); err != nil {
 		return nil, err
 	}
 	f := &portForward{id: fwdNewID(), spec: spec, localPort: localPort, createdAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), keep: keep}
@@ -364,7 +364,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 		finish()
 		s.failedLocked(f)
 	}
-	tool, err := b.requireTool("kubectl")
+	tool, err := b.RequireTool("kubectl")
 	if err != nil {
 		fail(apierr.ShortError(err))
 		return
@@ -379,9 +379,9 @@ func (s *fwdState) launchLocked(f *portForward) {
 	}
 	spawn := s.spawn
 	if spawn == nil {
-		spawn = b.spawnChild
+		spawn = b.SpawnChild
 	}
-	child, err := spawn(tool, forwardArgs(f.spec, f.localPort), b.kubeEnv(), hooks)
+	child, err := spawn(tool, forwardArgs(f.spec, f.localPort), b.KubeEnv(), hooks)
 	if err != nil {
 		fail(apierr.ShortError(err))
 		return
@@ -728,7 +728,7 @@ func (s *fwdState) ready(ctx context.Context, spec fwdSpec) (*portForward, error
 		}
 	}
 	deadline := time.Now().Add(25 * time.Second)
-	for s.statusOf(f) == "starting" && time.Now().Before(deadline) && ctx.Err() == nil && !s.b.isClosed() {
+	for s.statusOf(f) == "starting" && time.Now().Before(deadline) && ctx.Err() == nil && !s.b.IsClosed() {
 		select {
 		case <-time.After(150 * time.Millisecond):
 		case <-ctx.Done():

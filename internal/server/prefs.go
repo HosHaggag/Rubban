@@ -11,7 +11,8 @@ import (
 
 func (b *Backend) preferencesPath() string { return filepath.Join(b.dataDir, "preferences.json") }
 
-func (b *Backend) readPreferences() (map[string]any, error) {
+// ReadPreferences returns the saved preferences, or an empty map when none were saved yet.
+func (b *Backend) ReadPreferences() (map[string]any, error) {
 	data, err := os.ReadFile(b.preferencesPath())
 	if err != nil {
 		if os.IsNotExist(err) {

@@ -148,20 +148,20 @@ func TestTagCredentialsKeepsExistingCodeAndIgnoresOtherErrors(t *testing.T) {
 	b := New(Options{DataDir: t.TempDir(), Runner: func(_ context.Context, _ string, _ []string, _ RunOptions) (Result, error) { return Result{}, nil }})
 	t.Cleanup(func() { b.Close() })
 	plain := errors.New("boom")
-	if b.tagCredentials(plain, "prod") != plain || b.authOf("prod").Status != "" {
+	if b.TagCredentials(plain, "prod") != plain || b.authOf("prod").Status != "" {
 		t.Fatal("non-problem errors are untouched")
 	}
 	p := apierr.New("Unauthorized", 401)
-	b.tagCredentials(p, "prod")
+	b.TagCredentials(p, "prod")
 	if p.Code != "credentials" || b.authOf("prod").Status != "expired" {
 		t.Fatalf("%+v %+v", p, b.authOf("prod"))
 	}
 	since := b.authOf("prod").Since
-	b.tagCredentials(apierr.New("Unauthorized", 401), "prod")
+	b.TagCredentials(apierr.New("Unauthorized", 401), "prod")
 	if !b.authOf("prod").Since.Equal(since) {
 		t.Fatal("Since must be kept while the credentials stay expired")
 	}
-	b.clearAuth("prod")
+	b.ClearAuth("prod")
 	if b.authOf("prod").Status != "ok" {
 		t.Fatal("clearAuth")
 	}

@@ -102,7 +102,7 @@ func jsonFetch(ctx context.Context, target string) (json.RawMessage, error) {
 }
 
 func (b *Backend) routePrometheusDirect(q *Request) (any, error) {
-	prefs, err := b.readPreferences()
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ var aiArgs = map[string][]string{
 var windowsWrapperUnsafeRE = regexp.MustCompile(`[\r\n%!&|<>^"]`)
 
 func (b *Backend) routeAI(q *Request) (any, error) {
-	prefs, err := b.readPreferences()
+	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
@@ -217,5 +217,5 @@ func (b *Backend) runExternal(ctx context.Context, name string, args []string, o
 			}
 		}
 	}
-	return b.run(ctx, command, args, opts)
+	return b.Run(ctx, command, args, opts)
 }

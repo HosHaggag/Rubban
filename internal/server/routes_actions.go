@@ -50,7 +50,7 @@ func init() {
 var multiDotRE = regexp.MustCompile(`\.+`)
 
 func (b *Backend) kubeOutput(ctx context.Context, args []string, opts RunOptions) (any, error) {
-	res, err := b.kube(ctx, args, opts)
+	res, err := b.Kube(ctx, args, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func (b *Backend) routeDefaultClass(q *Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	classes, err := b.listObjects(q.Ctx, kubeContext, kind, "*", ListOptions{})
+	classes, err := b.ListObjects(q.Ctx, kubeContext, kind, "*", ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func (b *Backend) routeDefaultClass(q *Request) (any, error) {
 		if !wanted && textutil.Truthy(annotations[betaDefaultClass]) {
 			args = append(args, betaDefaultClass+"-")
 		}
-		res, err := b.kube(q.Ctx, args, RunOptions{})
+		res, err := b.Kube(q.Ctx, args, RunOptions{})
 		if err != nil {
 			return nil, err
 		}
@@ -321,7 +321,7 @@ func (b *Backend) routeSecretData(q *Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := b.rawGet(q.Ctx, kubeContext, "/api/v1/namespaces/"+pathEscape(namespace)+"/secrets/"+pathEscape(name), RawOptions{})
+	raw, err := b.RawGet(q.Ctx, kubeContext, "/api/v1/namespaces/"+pathEscape(namespace)+"/secrets/"+pathEscape(name), RawOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -398,10 +398,10 @@ func (b *Backend) routeServiceAccountKubeconfig(q *Request) (any, error) {
 	r := settle(
 		func() (Result, error) {
 			args := append(append(append([]string{}, ctxArgs...), nsArgs...), "create", "token", name, fmt.Sprintf("--duration=%dh", hours))
-			return b.kube(q.Ctx, args, RunOptions{})
+			return b.Kube(q.Ctx, args, RunOptions{})
 		},
 		func() (Result, error) {
-			return b.kube(q.Ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + kubeContext, "--output=json"}, RunOptions{})
+			return b.Kube(q.Ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + kubeContext, "--output=json"}, RunOptions{})
 		},
 	)
 	for _, s := range r {

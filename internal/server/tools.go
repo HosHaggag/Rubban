@@ -101,7 +101,9 @@ func resolveTool(opts Options, name string) (string, ToolInfo) {
 	return requested, info
 }
 
-func (b *Backend) requireTool(name string) (string, error) {
+// RequireTool returns the executable of a configured tool, or a 503 Problem telling the user to
+// set its path.
+func (b *Backend) RequireTool(name string) (string, error) {
 	info := b.tools[name]
 	if !info.Available {
 		return "", apierr.New(name+" is not installed or configured. Set its executable path and restart Rubban.", 503)

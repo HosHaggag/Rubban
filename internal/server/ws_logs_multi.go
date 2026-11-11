@@ -178,7 +178,7 @@ func (b *Backend) spawnLogChild(command string, args, env []string, hooks childH
 	if b.childSpawn != nil {
 		return b.childSpawn(command, args, env, hooks)
 	}
-	return b.spawnChild(command, args, env, hooks)
+	return b.SpawnChild(command, args, env, hooks)
 }
 
 // emit prefixes complete lines of a reader's output and keeps the unfinished line for the next chunk.
@@ -243,7 +243,7 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 		output: func(chunk string) { s.emit(r, gen, chunk, false) },
 		exited: func(code int) { s.readerExited(r, gen, code) },
 	}
-	child, err := s.b.spawnLogChild(s.tool, s.req.readerArgs(pod, container, restarted), s.b.kubeEnv(), hooks)
+	child, err := s.b.spawnLogChild(s.tool, s.req.readerArgs(pod, container, restarted), s.b.KubeEnv(), hooks)
 	if err != nil {
 		s.writeText(fmt.Sprintf("[%s/%s] could not start kubectl logs: %s\n", pod, container, apierr.ShortError(err)))
 		s.mu.Lock()
@@ -326,7 +326,7 @@ func podsOf(doc kobj.Obj) []logPod {
 // sync reads the pod list and starts readers for new pods and containers and stops readers of pods that
 // are gone. It reports whether the list could be read.
 func (s *multiLogSession) sync() error {
-	doc, err := s.b.listObjects(s.ctx, s.req.context, "pods", s.req.namespace, ListOptions{LabelSelector: s.req.selector})
+	doc, err := s.b.ListObjects(s.ctx, s.req.context, "pods", s.req.namespace, ListOptions{LabelSelector: s.req.selector})
 	if err != nil {
 		return err
 	}
@@ -447,7 +447,7 @@ func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, canc
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return
 	}
-	tool, err := b.requireTool("kubectl")
+	tool, err := b.RequireTool("kubectl")
 	if err != nil {
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return
@@ -479,7 +479,7 @@ func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, canc
 
 // noteLogAuth records expired credentials found while listing pods for a log stream.
 func (b *Backend) noteLogAuth(err error, kubeContext string) {
-	b.tagCredentials(liveProblem(err), kubeContext)
+	b.TagCredentials(liveProblem(err), kubeContext)
 }
 
 func (b *Backend) readerDelay(n int) time.Duration {

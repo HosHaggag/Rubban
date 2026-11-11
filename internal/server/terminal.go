@@ -100,7 +100,7 @@ func (b *Backend) closeTerminals() {
 }
 
 func (b *Backend) startTerminalProcess(spec terminalSpec) (terminalProcess, error) {
-	if b.isClosed() {
+	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
 	}
 	if b.term.start != nil {
@@ -180,7 +180,7 @@ func (b *Backend) scopedKubeconfig(ctx context.Context, kubeContext, namespace s
 	if err != nil {
 		return "", err
 	}
-	res, err := b.kube(ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + name, "--output=json"}, RunOptions{Timeout: 20 * time.Second})
+	res, err := b.Kube(ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + name, "--output=json"}, RunOptions{Timeout: 20 * time.Second})
 	if err != nil {
 		return "", err
 	}
@@ -262,7 +262,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 	case query["node"] != "":
 		// A short-lived privileged debug pod on the node, entering the host filesystem.
 		plan.mode = "node"
-		tool, err := b.requireTool("kubectl")
+		tool, err := b.RequireTool("kubectl")
 		if err != nil {
 			return nil, err
 		}
@@ -297,7 +297,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 		if query["attach"] == "true" {
 			plan.mode = "attach"
 		}
-		tool, err := b.requireTool("kubectl")
+		tool, err := b.RequireTool("kubectl")
 		if err != nil {
 			return nil, err
 		}
@@ -349,7 +349,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 			if err != nil {
 				return nil, err
 			}
-			if command, args, err = b.signInPlan(ctx, query["run"], kubeContext); err != nil {
+			if command, args, err = b.SignInPlan(ctx, query["run"], kubeContext); err != nil {
 				return nil, err
 			}
 		}
@@ -379,7 +379,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 
 // terminalEnv is the process environment plus TERM and the scoped kubeconfig.
 func (b *Backend) terminalEnv(plan *terminalPlan, kubeContext string) []string {
-	env := b.kubeEnv()
+	env := b.KubeEnv()
 	if env == nil {
 		env = os.Environ()
 	}

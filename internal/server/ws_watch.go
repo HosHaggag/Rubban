@@ -160,7 +160,7 @@ func chunked(items []live.Object) [][]live.Object {
 }
 
 func (l watchListener) Reset(items []live.Object, resourceVersion string) {
-	l.b.clearAuth(l.context)
+	l.b.ClearAuth(l.context)
 	l.s.send(kobj.Obj{"type": "reset"})
 	for _, part := range chunked(items) {
 		l.s.send(kobj.Obj{"type": "items", "items": part})
@@ -190,7 +190,7 @@ func (l watchListener) Fatal(err error) { l.s.end(l.b.watchError(err, 502, l.con
 // watchError is the final message of a failed watch; credential failures carry code and plugin and
 // mark the context as expired.
 func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) kobj.Obj {
-	err = b.tagCredentials(liveProblem(err), kubeContext)
+	err = b.TagCredentials(liveProblem(err), kubeContext)
 	status := apierr.StatusOf(err)
 	if status == 500 {
 		status = fallbackStatus
@@ -208,7 +208,7 @@ func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) 
 
 // serveWatch streams a resource: {type:'status'|'reset'|'items'|'synced'|'changes'|'error'|'unavailable'}.
 func (b *Backend) serveWatch(w http.ResponseWriter, r *http.Request) {
-	conn, err := b.acceptWS(w, r)
+	conn, err := b.AcceptWS(w, r)
 	if err != nil {
 		return
 	}

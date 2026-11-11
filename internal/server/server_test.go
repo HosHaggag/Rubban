@@ -477,26 +477,26 @@ func TestRunnerTimeoutCancellationAndOutput(t *testing.T) {
 		}
 		return Result{Stdout: "ok"}, nil
 	}})
-	_, err := b.run(context.Background(), "k", []string{"slow"}, RunOptions{Timeout: 20 * time.Millisecond})
+	_, err := b.Run(context.Background(), "k", []string{"slow"}, RunOptions{Timeout: 20 * time.Millisecond})
 	if apierr.StatusOf(err) != 504 {
 		t.Fatalf("timeout %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
-	if _, err = b.run(ctx, "k", []string{"slow"}, RunOptions{}); apierr.StatusOf(err) != 499 {
+	if _, err = b.Run(ctx, "k", []string{"slow"}, RunOptions{}); apierr.StatusOf(err) != 499 {
 		t.Fatalf("cancel %v", err)
 	}
-	if _, err = b.run(context.Background(), "k", []string{"big"}, RunOptions{MaxBytes: 10}); apierr.StatusOf(err) != 502 {
+	if _, err = b.Run(context.Background(), "k", []string{"big"}, RunOptions{MaxBytes: 10}); apierr.StatusOf(err) != 502 {
 		t.Fatalf("output %v", err)
 	}
-	if _, err = b.run(context.Background(), "/bin/kubectl", []string{"fail"}, RunOptions{}); apierr.StatusOf(err) != 502 || !strings.Contains(err.Error(), "kubectl exited with code 3: boom") {
+	if _, err = b.Run(context.Background(), "/bin/kubectl", []string{"fail"}, RunOptions{}); apierr.StatusOf(err) != 502 || !strings.Contains(err.Error(), "kubectl exited with code 3: boom") {
 		t.Fatalf("exit %v", err)
 	}
-	if _, err = b.run(context.Background(), "k", []string{"bad\x00arg"}, RunOptions{}); apierr.StatusOf(err) != 400 {
+	if _, err = b.Run(context.Background(), "k", []string{"bad\x00arg"}, RunOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("nul %v", err)
 	}
 	b.Close()
-	if _, err = b.run(context.Background(), "k", []string{"ok"}, RunOptions{}); apierr.StatusOf(err) != 503 {
+	if _, err = b.Run(context.Background(), "k", []string{"ok"}, RunOptions{}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("closed %v", err)
 	}
 }
@@ -506,17 +506,17 @@ func TestRealProcessRunnerLimits(t *testing.T) {
 		t.Skip("needs /bin/sh")
 	}
 	b := New(Options{DataDir: t.TempDir()})
-	res, err := b.run(context.Background(), "/bin/sh", []string{"-c", "cat; echo err 1>&2; exit 0"}, RunOptions{Input: "hello"})
+	res, err := b.Run(context.Background(), "/bin/sh", []string{"-c", "cat; echo err 1>&2; exit 0"}, RunOptions{Input: "hello"})
 	if err != nil || res.Stdout != "hello" || strings.TrimSpace(res.Stderr) != "err" {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if _, err = b.run(context.Background(), "/bin/sh", []string{"-c", "sleep 5"}, RunOptions{Timeout: 100 * time.Millisecond}); apierr.StatusOf(err) != 504 {
+	if _, err = b.Run(context.Background(), "/bin/sh", []string{"-c", "sleep 5"}, RunOptions{Timeout: 100 * time.Millisecond}); apierr.StatusOf(err) != 504 {
 		t.Fatalf("timeout %v", err)
 	}
-	if _, err = b.run(context.Background(), "/bin/sh", []string{"-c", "head -c 100000 /dev/zero"}, RunOptions{MaxBytes: 1000}); apierr.StatusOf(err) != 502 {
+	if _, err = b.Run(context.Background(), "/bin/sh", []string{"-c", "head -c 100000 /dev/zero"}, RunOptions{MaxBytes: 1000}); apierr.StatusOf(err) != 502 {
 		t.Fatalf("limit %v", err)
 	}
-	if _, err = b.run(context.Background(), "/nonexistent/tool", nil, RunOptions{}); apierr.StatusOf(err) != 503 {
+	if _, err = b.Run(context.Background(), "/nonexistent/tool", nil, RunOptions{}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("start %v", err)
 	}
 }
@@ -579,7 +579,7 @@ func TestKubeconfigImport(t *testing.T) {
 	if st, err := os.Stat(file); err != nil || (os.PathSeparator == '/' && st.Mode().Perm() != 0o600) {
 		t.Fatalf("file %v %v", st, err)
 	}
-	if env := f.b.kubeEnv(); len(env) == 0 || !strings.Contains(strings.Join(env, "\n"), "KUBECONFIG=") || !strings.Contains(strings.Join(env, "\n"), file) {
+	if env := f.b.KubeEnv(); len(env) == 0 || !strings.Contains(strings.Join(env, "\n"), "KUBECONFIG=") || !strings.Contains(strings.Join(env, "\n"), file) {
 		t.Fatalf("env %v", env)
 	}
 	f.get("/api/contexts")
@@ -612,7 +612,7 @@ func TestKubeconfigImport(t *testing.T) {
 	if _, err := os.Stat(file); err == nil {
 		t.Fatal("file remained")
 	}
-	if f.b.kubeEnv() != nil {
+	if f.b.KubeEnv() != nil {
 		t.Fatal("env should be untouched once nothing is imported")
 	}
 }

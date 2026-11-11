@@ -330,7 +330,7 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	var mu sync.Mutex
 	var output strings.Builder
 	exited := make(chan int, 1)
-	child, err := b.spawnChild("/bin/sh", []string{"-c", "echo Forwarding from 127.0.0.1:7777 '->' 80; echo oops >&2; sleep 30"}, nil, childHooks{
+	child, err := b.SpawnChild("/bin/sh", []string{"-c", "echo Forwarding from 127.0.0.1:7777 '->' 80; echo oops >&2; sleep 30"}, nil, childHooks{
 		output: func(chunk string) {
 			mu.Lock()
 			output.WriteString(chunk)
@@ -356,10 +356,10 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("child did not exit")
 	}
-	if _, err := b.spawnChild("/nonexistent/kubectl", nil, nil, childHooks{}); err == nil {
+	if _, err := b.SpawnChild("/nonexistent/kubectl", nil, nil, childHooks{}); err == nil {
 		t.Fatal("missing program started")
 	}
-	if _, err := b.spawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); apierr.StatusOf(err) != 400 {
+	if _, err := b.SpawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("NUL argument: %v", err)
 	}
 }

@@ -101,7 +101,7 @@ type compareResult struct {
 }
 
 func (b *Backend) compareSideYAML(ctx context.Context, s compareSide, includeStatus bool) compareResult {
-	o, err := b.getObject(ctx, s.context, s.resource, s.namespace, s.name)
+	o, err := b.GetObject(ctx, s.context, s.resource, s.namespace, s.name)
 	if err != nil {
 		return compareResult{err: err}
 	}
@@ -143,15 +143,15 @@ func (b *Backend) routeCompare(q *Request) (any, int, error) {
 		}
 	}
 	if results[0].err != nil && results[1].err != nil {
-		b.tagCredentials(results[1].err, right.context)
-		return nil, 0, b.tagCredentials(results[0].err, left.context)
+		b.TagCredentials(results[1].err, right.context)
+		return nil, 0, b.TagCredentials(results[0].err, left.context)
 	}
 	answer := kobj.Obj{"left": results[0].yaml, "right": results[1].yaml, "leftMeta": sideMeta(left), "rightMeta": sideMeta(right), "includeStatus": includeStatus}
 	if results[0].err != nil {
-		answer["leftError"] = apierr.ShortError(b.tagCredentials(results[0].err, left.context))
+		answer["leftError"] = apierr.ShortError(b.TagCredentials(results[0].err, left.context))
 	}
 	if results[1].err != nil {
-		answer["rightError"] = apierr.ShortError(b.tagCredentials(results[1].err, right.context))
+		answer["rightError"] = apierr.ShortError(b.TagCredentials(results[1].err, right.context))
 	}
 	return answer, 200, nil
 }

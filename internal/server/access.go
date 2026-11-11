@@ -78,8 +78,8 @@ func viaLive[T any](b *Backend, read func(l *live.Live) (T, error), fallback fun
 	return zero, liveProblem(err)
 }
 
-// listObjects lists a resource (namespace "" or "*" = all namespaces). The context is already validated.
-func (b *Backend) listObjects(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (kobj.Obj, error) {
+// ListObjects lists a resource (namespace "" or "*" = all namespaces). The context is already validated.
+func (b *Backend) ListObjects(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (kobj.Obj, error) {
 	namespace, err := validate.Namespace(namespace, true)
 	if err != nil {
 		return nil, err
@@ -96,15 +96,15 @@ func (b *Backend) listObjectsKubectl(ctx context.Context, kubeContext, resource,
 	}
 	// --all-namespaces belongs to get, not kubectl's root/plugin parser.
 	args := append(append([]string{"get", resource, "--context=" + kubeContext}, nsArgs...), o.args()...)
-	res, err := b.kube(ctx, append(args, "--output=json"), RunOptions{MaxBytes: listOutputLimit})
+	res, err := b.Kube(ctx, append(args, "--output=json"), RunOptions{MaxBytes: listOutputLimit})
 	if err != nil {
 		return nil, err
 	}
 	return parseObject(res, "kubectl")
 }
 
-// getObject reads one object. For namespaced resources namespace must be set; "" means cluster scoped.
-func (b *Backend) getObject(ctx context.Context, kubeContext, resource, namespace, name string) (kobj.Obj, error) {
+// GetObject reads one object. For namespaced resources namespace must be set; "" means cluster scoped.
+func (b *Backend) GetObject(ctx context.Context, kubeContext, resource, namespace, name string) (kobj.Obj, error) {
 	namespace, err := validate.Namespace(namespace, false)
 	if err != nil {
 		return nil, err
@@ -120,15 +120,15 @@ func (b *Backend) getObjectKubectl(ctx context.Context, kubeContext, resource, n
 		return nil, err
 	}
 	args := append(append([]string{"--context=" + kubeContext}, nsArgs...), "get", resource, name, "--output=json")
-	res, err := b.kube(ctx, args, RunOptions{})
+	res, err := b.Kube(ctx, args, RunOptions{})
 	if err != nil {
 		return nil, err
 	}
 	return parseObject(res, "kubectl")
 }
 
-// rawGet reads an API path (for example /apis/metrics.k8s.io/v1beta1/nodes) and decodes the JSON body.
-func (b *Backend) rawGet(ctx context.Context, kubeContext, apiPath string, o RawOptions) (any, error) {
+// RawGet reads an API path (for example /apis/metrics.k8s.io/v1beta1/nodes) and decodes the JSON body.
+func (b *Backend) RawGet(ctx context.Context, kubeContext, apiPath string, o RawOptions) (any, error) {
 	if !strings.HasPrefix(apiPath, "/") || strings.ContainsRune(apiPath, 0) {
 		return nil, apierr.Bad("Invalid Kubernetes API path")
 	}
@@ -139,7 +139,7 @@ func (b *Backend) rawGet(ctx context.Context, kubeContext, apiPath string, o Raw
 		if o.TimeoutMs > 0 {
 			args = append(args, "--request-timeout="+itoa(o.TimeoutMs/1000)+"s")
 		}
-		res, err := b.kube(ctx, args, RunOptions{})
+		res, err := b.Kube(ctx, args, RunOptions{})
 		if err != nil {
 			return nil, err
 		}
@@ -147,8 +147,8 @@ func (b *Backend) rawGet(ctx context.Context, kubeContext, apiPath string, o Raw
 	})
 }
 
-// readSecretData returns the (base64) data map of a Secret.
-func (b *Backend) readSecretData(ctx context.Context, kubeContext, namespace, name string) (map[string]any, error) {
+// ReadSecretData returns the (base64) data map of a Secret.
+func (b *Backend) ReadSecretData(ctx context.Context, kubeContext, namespace, name string) (map[string]any, error) {
 	namespace, err := validate.Namespace(namespace, false)
 	if err != nil {
 		return nil, err

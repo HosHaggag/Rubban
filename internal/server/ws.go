@@ -8,7 +8,9 @@ import (
 	"github.com/coder/websocket"
 )
 
-func (b *Backend) acceptWS(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+// AcceptWS upgrades an authorised request to a WebSocket. Host, Origin and the token were already
+// checked by authorize, so the upgrade itself skips origin verification.
+func (b *Backend) AcceptWS(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// Host, Origin and token were already checked by authorize.
 		InsecureSkipVerify: true,

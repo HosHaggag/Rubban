@@ -96,7 +96,7 @@ func logArgs(query map[string]string) ([]string, error) {
 }
 
 func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
-	conn, err := b.acceptWS(w, r)
+	conn, err := b.AcceptWS(w, r)
 	if err != nil {
 		return
 	}
@@ -122,7 +122,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return
 	}
-	tool, err := b.requireTool("kubectl")
+	tool, err := b.RequireTool("kubectl")
 	if err != nil {
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return
@@ -133,7 +133,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd := exec.Command(tool, args...)
 	procutil.Configure(cmd)
-	cmd.Env = b.kubeEnv()
+	cmd.Env = b.KubeEnv()
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {

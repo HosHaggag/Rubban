@@ -128,7 +128,7 @@ func init() {
 // serveDesktopEvents streams updater state to the page: {type:'update-state', state}.
 func (b *Backend) serveDesktopEvents(w http.ResponseWriter, r *http.Request) {
 	d := b.opts.Desktop
-	conn, err := b.acceptWS(w, r)
+	conn, err := b.AcceptWS(w, r)
 	if err != nil {
 		return
 	}

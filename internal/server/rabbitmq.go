@@ -341,7 +341,7 @@ type rabbitCandidate struct {
 }
 
 func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace string) ([]rabbitInstance, error) {
-	list, err := b.listObjects(ctx, kubeContext, "services", namespace, ListOptions{})
+	list, err := b.ListObjects(ctx, kubeContext, "services", namespace, ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +377,7 @@ func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace str
 		selector := rabbitSelectorText(kobj.ObjOf(kobj.ObjOf(c.service["spec"])["selector"]))
 		var pods []kobj.Obj
 		if selector != "" {
-			if podList, err := b.listObjects(ctx, kubeContext, "pods", ns, ListOptions{LabelSelector: selector}); err == nil {
+			if podList, err := b.ListObjects(ctx, kubeContext, "pods", ns, ListOptions{LabelSelector: selector}); err == nil {
 				for _, p := range kobj.ListOf(podList["items"]) {
 					if m := kobj.ObjOf(p); m != nil {
 						pods = append(pods, m)
@@ -462,7 +462,7 @@ func (b *Backend) rabbitResolveValue(ctx context.Context, kubeContext, namespace
 	if source.Type == "default" || source.Type == "literal" {
 		return source.Value, nil
 	}
-	data, err := b.readSecretData(ctx, kubeContext, namespace, source.Secret)
+	data, err := b.ReadSecretData(ctx, kubeContext, namespace, source.Secret)
 	if err != nil {
 		return "", err
 	}
@@ -504,7 +504,7 @@ func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace,
 	}
 	var pod kobj.Obj
 	if instance.Pod != "" {
-		list, err := b.listObjects(ctx, kubeContext, "pods", namespace, ListOptions{FieldSelector: "metadata.name=" + instance.Pod})
+		list, err := b.ListObjects(ctx, kubeContext, "pods", namespace, ListOptions{FieldSelector: "metadata.name=" + instance.Pod})
 		if err != nil {
 			return out, err
 		}

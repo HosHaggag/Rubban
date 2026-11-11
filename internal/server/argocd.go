@@ -187,7 +187,7 @@ func (b *Backend) argoCD(ctx context.Context, body map[string]any) (any, error) 
 		base = append(base, "--namespace="+namespace)
 	}
 	kube := func(args ...string) (Result, error) {
-		return b.kube(ctx, append(append([]string{}, base...), args...), RunOptions{})
+		return b.Kube(ctx, append(append([]string{}, base...), args...), RunOptions{})
 	}
 	read := func() (kobj.Obj, error) {
 		res, err := kube("get", argoApps, name, "--output=json")

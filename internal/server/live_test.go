@@ -584,7 +584,7 @@ func TestLiveSessionTerminatesWhenTheQueueOverflows(t *testing.T) {
 	var sess *watchSession
 	ready := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := h.b.acceptWS(w, r)
+		conn, err := h.b.AcceptWS(w, r)
 		if err != nil {
 			return
 		}
@@ -702,32 +702,32 @@ func TestLiveAccessHelpers(t *testing.T) {
 	if !h.b.liveAvailable() {
 		t.Fatal("liveAvailable")
 	}
-	list, err := h.b.listObjects(ctx, "fake", "configmaps", "default", ListOptions{})
+	list, err := h.b.ListObjects(ctx, "fake", "configmaps", "default", ListOptions{})
 	if err != nil || len(list["items"].([]any)) != 1 {
 		t.Fatalf("list %v %v", list, err)
 	}
-	if _, err := h.b.listObjects(ctx, "fake", "configmaps", "Bad NS", ListOptions{}); apierr.StatusOf(err) != 400 {
+	if _, err := h.b.ListObjects(ctx, "fake", "configmaps", "Bad NS", ListOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("namespace validation: %v", err)
 	}
-	object, err := h.b.getObject(ctx, "fake", "configmaps", "default", "a")
+	object, err := h.b.GetObject(ctx, "fake", "configmaps", "default", "a")
 	if err != nil || object["kind"] != "ConfigMap" && object["metadata"] == nil {
 		t.Fatalf("get %v %v", object, err)
 	}
-	if _, err := h.b.getObject(ctx, "fake", "configmaps", "default", "missing"); apierr.StatusOf(err) != 404 {
+	if _, err := h.b.GetObject(ctx, "fake", "configmaps", "default", "missing"); apierr.StatusOf(err) != 404 {
 		t.Fatalf("missing object should be 404: %v", err)
 	}
-	data, err := h.b.readSecretData(ctx, "fake", "default", "db")
+	data, err := h.b.ReadSecretData(ctx, "fake", "default", "db")
 	if err != nil || data["password"] != "cGFzcw==" {
 		t.Fatalf("secret data %v %v", data, err)
 	}
 	if h.api.Count(func(r string) bool { return r == "/api/v1/namespaces/default/secrets/db" }) != 1 {
 		t.Fatal("readSecretData uses a direct raw GET")
 	}
-	v, err := h.b.rawGet(ctx, "fake", "/api/v1/namespaces/default/configmaps", RawOptions{Accept: "application/json", TimeoutMs: 5000})
+	v, err := h.b.RawGet(ctx, "fake", "/api/v1/namespaces/default/configmaps", RawOptions{Accept: "application/json", TimeoutMs: 5000})
 	if err != nil || v.(map[string]any)["kind"] != "ConfigMapList" {
 		t.Fatalf("rawGet %v %v", v, err)
 	}
-	if _, err := h.b.rawGet(ctx, "fake", "no-slash", RawOptions{}); apierr.StatusOf(err) != 400 {
+	if _, err := h.b.RawGet(ctx, "fake", "no-slash", RawOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("raw path validation: %v", err)
 	}
 
@@ -759,7 +759,7 @@ func TestLiveHelpersWithoutLiveLayerUseKubectl(t *testing.T) {
 	if _, _, err := f.b.liveRequest(context.Background(), "x", "POST", "/api", nil, RawOptions{}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("liveRequest needs the live layer: %v", err)
 	}
-	data, err := f.b.readSecretData(context.Background(), "x", "default", "s")
+	data, err := f.b.ReadSecretData(context.Background(), "x", "default", "s")
 	if err != nil || data["k"] != "dg==" {
 		t.Fatalf("%v %v", data, err)
 	}
@@ -767,7 +767,7 @@ func TestLiveHelpersWithoutLiveLayerUseKubectl(t *testing.T) {
 	if fmt.Sprint(f.last().Args) != fmt.Sprint(want) {
 		t.Fatalf("args %v", f.last().Args)
 	}
-	if _, err := f.b.rawGet(context.Background(), "x", "/api/v1", RawOptions{TimeoutMs: 8000}); err != nil {
+	if _, err := f.b.RawGet(context.Background(), "x", "/api/v1", RawOptions{TimeoutMs: 8000}); err != nil {
 		t.Fatal(err)
 	}
 	want = []string{"--context=x", "get", "--raw=/api/v1", "--request-timeout=8s"}
