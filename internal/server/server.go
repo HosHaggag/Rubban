@@ -82,7 +82,7 @@ type Backend struct {
 	term            terminalState
 	live            *live.Live // nil when the live layer is off
 	auth            authBook
-	childSpawn      childSpawner              // replaces process spawning for log readers (tests)
+	childSpawn      ChildSpawner              // replaces process spawning for log readers (tests)
 	logRestartDelay func(n int) time.Duration // reader restart delay (tests)
 	logPoll         time.Duration             // pod list refresh of selector logs; 0 = default (tests)
 
@@ -123,10 +123,59 @@ func New(opts Options) *Backend {
 		b.runner = b.execRunner
 	}
 	b.kubecfgs = newKubeconfigStore(dataDir)
-	b.wipeTerminals()
 	b.initLive()
+	for _, h := range hooks {
+		if h.New != nil {
+			h.New(b)
+		}
+	}
 	return b
 }
+
+// Hooks let a feature package take part in a Backend's life: New runs at the end of New, Start
+// once the listener is up, Close after Close has cancelled the tracked runs and killed the child
+// processes. Features register them from init() with RegisterHooks.
+type Hooks struct {
+	New   func(b *Backend)
+	Start func(b *Backend)
+	Close func(b *Backend)
+}
+
+var hooks []Hooks
+
+// RegisterHooks adds a feature's lifecycle hooks. Call it from init().
+func RegisterHooks(h Hooks) { hooks = append(hooks, h) }
+
+// StreamHandler serves one WebSocket path; the request is already authorised.
+type StreamHandler func(b *Backend, w http.ResponseWriter, r *http.Request)
+
+var streams = map[string]StreamHandler{}
+
+// RegisterStream claims a WebSocket path (for example /api/logs) for a feature. Call it from init().
+func RegisterStream(path string, h StreamHandler) { streams[path] = h }
+
+// DataDir is the folder this Backend keeps its files in.
+func (b *Backend) DataDir() string { return b.dataDir }
+
+// Logger is the Backend's logger.
+func (b *Backend) Logger() *logging.Logger { return b.logger }
+
+// Port is the listening port, 0 before Start.
+func (b *Backend) Port() int { return int(b.port.Load()) }
+
+// RunnerInjected reports whether commands are answered by an injected Runner (tests), which
+// cannot stream.
+func (b *Backend) RunnerInjected() bool { return b.opts.Runner != nil }
+
+// TrackProcess registers a child so Close can end it and returns the function that forgets it.
+func (b *Backend) TrackProcess(proc *os.Process) func() { return b.procs.track(proc) }
+
+// CredentialStatus is what the Backend currently believes about a context's credentials: "" when
+// nothing is known, "ok" or "expired".
+func (b *Backend) CredentialStatus(kubeContext string) string { return b.authOf(kubeContext).Status }
+
+// ForgetTool makes a tool count as not installed (tests of the paths that need one).
+func (b *Backend) ForgetTool(name string) { b.tools[name] = ToolInfo{} }
 
 // IsClosed reports whether Close has run; long-lived handlers stop their loops when it does.
 func (b *Backend) IsClosed() bool { return b.closed.Load() }
@@ -204,7 +253,11 @@ func (b *Backend) Start(port int) (Connection, error) {
 		MaxHeaderBytes:    64 * 1024,
 	}
 	go func() { _ = b.srv.Serve(ln) }()
-	fwdStateOf(b).restore()
+	for _, h := range hooks {
+		if h.Start != nil {
+			h.Start(b)
+		}
+	}
 	return b.connection(), nil
 }
 
@@ -225,7 +278,11 @@ func (b *Backend) Close() error {
 	b.runMu.Unlock()
 	b.live.Close()
 	b.procs.killAll()
-	b.closeTerminals()
+	for _, h := range hooks {
+		if h.Close != nil {
+			h.Close(b)
+		}
+	}
 	if b.srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -519,17 +576,20 @@ func (b *Backend) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/api/watch", "/api/logs", "/api/terminal":
+	case "/api/watch":
+		b.serveWatch(w, r)
 	case "/api/desktop/events":
 		if b.opts.Desktop == nil {
 			rejectUpgrade(w, 404)
 			return
 		}
 		b.serveDesktopEvents(w, r)
-		return
 	default:
-		rejectUpgrade(w, 404)
-		return
+		h, ok := streams[r.URL.Path]
+		if !ok {
+			rejectUpgrade(w, 404)
+			return
+		}
+		h(b, w, r)
 	}
-	b.handleStream(w, r)
 }

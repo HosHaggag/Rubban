@@ -95,6 +95,8 @@ func LogArgs(query map[string]string) ([]string, error) {
 	return args, nil
 }
 
+func init() { RegisterStream("/api/logs", (*Backend).serveLogs) }
+
 func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 	conn, err := b.AcceptWS(w, r)
 	if err != nil {
@@ -140,8 +142,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 		fail(websocket.StatusInternalError, "Log command failed", err)
 		return
 	}
-	b.procs.add(cmd.Process)
-	defer b.procs.remove(cmd.Process)
+	defer b.TrackProcess(cmd.Process)()
 	// Reading drives close detection; closing the socket kills kubectl.
 	go func() {
 		for {

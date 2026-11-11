@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/logging"
 	"github.com/coder/websocket"
 )
 
@@ -88,7 +90,27 @@ type Discovery interface {
 	DiscoverViaKubectl(ctx context.Context, base []string) (any, int, error)
 }
 
+// Processes tracks child processes so Close ends them.
+type Processes interface {
+	TrackProcess(proc *os.Process) func()
+}
+
+// Children starts long-running commands whose output is read as it arrives.
+type Children interface {
+	SpawnChild(command string, args, env []string, hooks ChildHooks) (ChildProc, error)
+}
+
+// Host is where a Backend runs: its data folder, logger and listening port.
+type Host interface {
+	DataDir() string
+	Logger() *logging.Logger
+	Port() int
+}
+
 var (
+	_ Processes      = (*Backend)(nil)
+	_ Children       = (*Backend)(nil)
+	_ Host           = (*Backend)(nil)
 	_ Kubectl        = (*Backend)(nil)
 	_ Helm           = (*Backend)(nil)
 	_ Runner         = (*Backend)(nil)

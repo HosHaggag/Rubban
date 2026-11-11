@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -32,83 +31,6 @@ import (
 
 var fwdReadyRE = regexp.MustCompile(`Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+)`)
 
-// childHooks receive what a spawned child does. output is called for every chunk of stdout and
-// stderr; exited is called once, after the output has ended.
-type childHooks struct {
-	output func(chunk string)
-	exited func(code int)
-}
-
-// childProc is a running child process.
-type childProc interface{ kill() }
-
-// childSpawner starts a child process. Tests inject one to fake `kubectl port-forward`.
-type childSpawner func(command string, args, env []string, hooks childHooks) (childProc, error)
-
-type execChild struct {
-	proc *os.Process
-	once sync.Once
-}
-
-func (c *execChild) kill() { c.once.Do(func() { procutil.Kill(c.proc) }) }
-
-// SpawnChild is the real spawner: no shell, own process group, tracked so Backend.Close kills it.
-func (b *Backend) SpawnChild(command string, args, env []string, hooks childHooks) (childProc, error) {
-	if b.IsClosed() {
-		return nil, apierr.New("Backend is closed", 503)
-	}
-	for _, a := range append([]string{command}, args...) {
-		if strings.ContainsRune(a, 0) {
-			return nil, apierr.Bad("Invalid process arguments")
-		}
-	}
-	cmd := exec.Command(command, args...)
-	procutil.Configure(cmd)
-	cmd.Env = env
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	b.procs.add(cmd.Process)
-	var readers sync.WaitGroup
-	for _, stream := range []interface{ Read([]byte) (int, error) }{stdout, stderr} {
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
-			buf := make([]byte, 4096)
-			for {
-				n, err := stream.Read(buf)
-				if n > 0 {
-					hooks.output(string(buf[:n]))
-				}
-				if err != nil {
-					return
-				}
-			}
-		}()
-	}
-	go func() {
-		readers.Wait()
-		code := 0
-		if err := cmd.Wait(); err != nil {
-			code = -1
-			if ee, ok := err.(*exec.ExitError); ok {
-				code = ee.ExitCode()
-			}
-		}
-		b.procs.remove(cmd.Process)
-		hooks.exited(code)
-	}()
-	return &execChild{proc: cmd.Process}, nil
-}
-
 // fwdSpec identifies the forwarded target.
 type fwdSpec struct {
 	context, namespace, resource, name string
@@ -127,7 +49,7 @@ type portForward struct {
 	status    string // starting, ready, error, stopped
 	err       string
 	createdAt string
-	child     childProc
+	child     ChildProc
 	log       string
 	done      chan struct{} // closed once the current child has exited (or never started)
 
@@ -181,7 +103,7 @@ type fwdState struct {
 	console map[string]*fwdConsole
 	closed  bool
 	// spawn replaces process spawning (tests); nil uses the real kubectl.
-	spawn childSpawner
+	spawn ChildSpawner
 	// backoff and portFree replace the restart delay and the local-port probe (tests).
 	backoff  func(failures int) time.Duration
 	portFree func(port int) bool
@@ -222,7 +144,7 @@ func (s *fwdState) shutdown() {
 	fwdStates.Delete(s.b)
 	for _, f := range forwards {
 		if f.child != nil {
-			f.child.kill()
+			f.child.Kill()
 		}
 	}
 	for _, c := range consoles {
@@ -352,7 +274,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 		// Never leave a kubectl behind that holds the local port.
 		old := f.child
 		f.child = nil
-		go old.kill()
+		go old.Kill()
 	}
 	f.status, f.err, f.log, f.retrying = "starting", "", "", false
 	f.startedAt, f.readyAt = time.Now(), time.Time{}
@@ -373,9 +295,9 @@ func (s *fwdState) launchLocked(f *portForward) {
 		fail(fmt.Sprintf("local port %d is in use", f.localPort))
 		return
 	}
-	hooks := childHooks{
-		output: func(chunk string) { s.output(f, gen, chunk) },
-		exited: func(code int) { defer finish(); s.exited(f, gen, code) },
+	hooks := ChildHooks{
+		Output: func(chunk string) { s.output(f, gen, chunk) },
+		Exited: func(code int) { defer finish(); s.exited(f, gen, code) },
 	}
 	spawn := s.spawn
 	if spawn == nil {
@@ -535,7 +457,7 @@ func (s *fwdState) stop(ctx context.Context, id string) error {
 	s.removeLocked(id)
 	s.mu.Unlock()
 	if child != nil {
-		child.kill()
+		child.Kill()
 	}
 	s.closeConsoleOf(id)
 	s.persist()
@@ -575,7 +497,7 @@ func (s *fwdState) restartNow(ctx context.Context, id string) (fwdView, error) {
 	f.child = nil
 	s.mu.Unlock()
 	if child != nil {
-		child.kill()
+		child.Kill()
 		// Wait until kubectl released the local port.
 		timer := time.NewTimer(3 * time.Second)
 		defer timer.Stop()
@@ -744,7 +666,7 @@ func (s *fwdState) ready(ctx context.Context, spec fwdSpec) (*portForward, error
 	s.mu.Unlock()
 	if status != "ready" {
 		if child != nil && !f.keep {
-			child.kill()
+			child.Kill()
 		}
 		why := ""
 		if reason != "" {
@@ -861,6 +783,7 @@ func (b *Backend) fwdOpenEmbedded(ctx context.Context, c fwdConsoleSpec) (fwdOpe
 }
 
 func init() {
+	RegisterHooks(Hooks{Start: func(b *Backend) { fwdStateOf(b).restore() }})
 	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
 		switch {
 		case q.Method == "GET" && q.Route == "/api/forwards":

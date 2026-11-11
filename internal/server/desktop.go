@@ -153,13 +153,13 @@ func (b *Backend) serveDesktopEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	_ = sendWS(ctx, conn, map[string]any{"type": "update-state", "state": d.UpdateState()})
+	_ = SendWS(ctx, conn, map[string]any{"type": "update-state", "state": d.UpdateState()})
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case state := <-states:
-			if sendWS(ctx, conn, map[string]any{"type": "update-state", "state": state}) != nil {
+			if SendWS(ctx, conn, map[string]any{"type": "update-state", "state": state}) != nil {
 				return
 			}
 		}

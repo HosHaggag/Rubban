@@ -23,20 +23,20 @@ import (
 // fwdFakeChild stands in for one `kubectl port-forward` process.
 type fwdFakeChild struct {
 	args      []string
-	hooks     childHooks
+	hooks     ChildHooks
 	mu        sync.Mutex
 	killed    bool
 	killCalls int
 }
 
-func (c *fwdFakeChild) kill() {
+func (c *fwdFakeChild) Kill() {
 	c.mu.Lock()
 	c.killCalls++
 	already := c.killed
 	c.killed = true
 	c.mu.Unlock()
 	if !already {
-		go c.hooks.exited(-1)
+		go c.hooks.Exited(-1)
 	}
 }
 
@@ -47,10 +47,10 @@ func (c *fwdFakeChild) wasKilled() bool {
 }
 
 // say writes to the child's stdout.
-func (c *fwdFakeChild) say(text string) { c.hooks.output(text) }
+func (c *fwdFakeChild) say(text string) { c.hooks.Output(text) }
 
 // exit ends the child on its own, as kubectl does when the connection to the pod is lost.
-func (c *fwdFakeChild) exit(code int) { c.hooks.exited(code) }
+func (c *fwdFakeChild) exit(code int) { c.hooks.Exited(code) }
 
 // fwdFakeSpawner records every child the forward code starts.
 type fwdFakeSpawner struct {
@@ -59,7 +59,7 @@ type fwdFakeSpawner struct {
 	command  string
 }
 
-func (s *fwdFakeSpawner) spawn(command string, args, env []string, hooks childHooks) (childProc, error) {
+func (s *fwdFakeSpawner) spawn(command string, args, env []string, hooks ChildHooks) (ChildProc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	child := &fwdFakeChild{args: args, hooks: hooks}
@@ -330,13 +330,13 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	var mu sync.Mutex
 	var output strings.Builder
 	exited := make(chan int, 1)
-	child, err := b.SpawnChild("/bin/sh", []string{"-c", "echo Forwarding from 127.0.0.1:7777 '->' 80; echo oops >&2; sleep 30"}, nil, childHooks{
-		output: func(chunk string) {
+	child, err := b.SpawnChild("/bin/sh", []string{"-c", "echo Forwarding from 127.0.0.1:7777 '->' 80; echo oops >&2; sleep 30"}, nil, ChildHooks{
+		Output: func(chunk string) {
 			mu.Lock()
 			output.WriteString(chunk)
 			mu.Unlock()
 		},
-		exited: func(code int) { exited <- code },
+		Exited: func(code int) { exited <- code },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -346,8 +346,8 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 		defer mu.Unlock()
 		return strings.Contains(output.String(), "7777") && strings.Contains(output.String(), "oops")
 	})
-	child.kill()
-	child.kill() // once only
+	child.Kill()
+	child.Kill() // once only
 	select {
 	case code := <-exited:
 		if code == 0 {
@@ -356,10 +356,10 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("child did not exit")
 	}
-	if _, err := b.SpawnChild("/nonexistent/kubectl", nil, nil, childHooks{}); err == nil {
+	if _, err := b.SpawnChild("/nonexistent/kubectl", nil, nil, ChildHooks{}); err == nil {
 		t.Fatal("missing program started")
 	}
-	if _, err := b.SpawnChild("/bin/sh", []string{"a\x00b"}, nil, childHooks{}); apierr.StatusOf(err) != 400 {
+	if _, err := b.SpawnChild("/bin/sh", []string{"a\x00b"}, nil, ChildHooks{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("NUL argument: %v", err)
 	}
 }

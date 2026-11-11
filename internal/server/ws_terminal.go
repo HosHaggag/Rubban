@@ -74,7 +74,7 @@ func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
 	s.interact()
 }
 
-func (s *terminalSession) send(v any) { _ = sendWS(s.ctx, s.conn, v) }
+func (s *terminalSession) send(v any) { _ = SendWS(s.ctx, s.conn, v) }
 
 func (s *terminalSession) fail(code websocket.StatusCode, reason string, err error) {
 	s.send(map[string]any{"type": "error", "error": apierr.ShortError(err)})
@@ -170,7 +170,7 @@ func (s *terminalSession) emit(text string) {
 	if s.plan.mode == "node" {
 		s.watchOutput(text)
 	}
-	if err := sendWS(s.ctx, s.conn, map[string]any{"type": "data", "data": text}); err != nil {
+	if err := SendWS(s.ctx, s.conn, map[string]any{"type": "data", "data": text}); err != nil {
 		s.cancel()
 	}
 }

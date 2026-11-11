@@ -190,7 +190,7 @@ func (l watchListener) Fatal(err error) { l.s.end(l.b.watchError(err, 502, l.con
 // watchError is the final message of a failed watch; credential failures carry code and plugin and
 // mark the context as expired.
 func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) kobj.Obj {
-	err = b.TagCredentials(liveProblem(err), kubeContext)
+	err = b.TagCredentials(LiveProblem(err), kubeContext)
 	status := apierr.StatusOf(err)
 	if status == 500 {
 		status = fallbackStatus

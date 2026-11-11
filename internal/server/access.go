@@ -43,8 +43,8 @@ func (o ListOptions) args() []string {
 	return args
 }
 
-// liveProblem turns a live-layer error into the Problem the API answers with.
-func liveProblem(err error) error {
+// LiveProblem turns a live-layer error into the Problem the API answers with.
+func LiveProblem(err error) error {
 	var le *live.Error
 	if errors.As(err, &le) {
 		status := le.Status
@@ -78,7 +78,7 @@ func viaLive[T any](b *Backend, read func(l *live.Live) (T, error), fallback fun
 		return fallback()
 	}
 	var zero T
-	return zero, liveProblem(err)
+	return zero, LiveProblem(err)
 }
 
 // ListObjects lists a resource (namespace "" or "*" = all namespaces). The context is already validated.
@@ -191,7 +191,7 @@ func (b *Backend) liveRequest(ctx context.Context, kubeContext, method, apiPath 
 	}
 	raw, status, err := b.live.Do(ctx, kubeContext, method, apiPath, payload, live.RawOptions{Accept: o.Accept, Timeout: time.Duration(o.TimeoutMs) * time.Millisecond})
 	if err != nil {
-		return nil, 0, liveProblem(err)
+		return nil, 0, LiveProblem(err)
 	}
 	return raw, status, nil
 }

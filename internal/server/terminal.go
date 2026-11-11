@@ -88,6 +88,11 @@ func (t *terminalState) cancelAll() {
 	}
 }
 
+func init() {
+	RegisterHooks(Hooks{New: (*Backend).wipeTerminals, Close: (*Backend).closeTerminals})
+	RegisterStream("/api/terminal", (*Backend).serveTerminal)
+}
+
 func (b *Backend) terminalsDir() string { return filepath.Join(b.dataDir, "terminals") }
 
 // wipeTerminals removes scoped kubeconfigs left by a crash, a forced quit or a finished session.
@@ -107,15 +112,9 @@ func (b *Backend) startTerminalProcess(spec terminalSpec) (terminalProcess, erro
 		return b.term.start(spec)
 	}
 	if spec.PTY {
-		return startPTYProcess(spec, b.procs.track)
+		return startPTYProcess(spec, b.TrackProcess)
 	}
-	return startPipeProcess(spec, b.procs.track)
-}
-
-// track registers a child so Close can end it and returns the function that forgets it.
-func (p *processes) track(proc *os.Process) func() {
-	p.add(proc)
-	return func() { p.remove(proc) }
+	return startPipeProcess(spec, b.TrackProcess)
 }
 
 // --- the local shell -------------------------------------------------------------------

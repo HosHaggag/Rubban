@@ -129,7 +129,7 @@ type logPod struct {
 
 type logReader struct {
 	pod, container string
-	child          childProc
+	child          ChildProc
 	buf            string
 	restarted      bool
 	restarts       int  // consecutive restarts without output
@@ -174,7 +174,7 @@ func (s *multiLogSession) control(v any) {
 	}
 }
 
-func (b *Backend) spawnLogChild(command string, args, env []string, hooks childHooks) (childProc, error) {
+func (b *Backend) spawnLogChild(command string, args, env []string, hooks ChildHooks) (ChildProc, error) {
 	if b.childSpawn != nil {
 		return b.childSpawn(command, args, env, hooks)
 	}
@@ -239,9 +239,9 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 	r.restarted, r.stopped, r.buf = restarted, false, ""
 	s.live++
 	s.mu.Unlock()
-	hooks := childHooks{
-		output: func(chunk string) { s.emit(r, gen, chunk, false) },
-		exited: func(code int) { s.readerExited(r, gen, code) },
+	hooks := ChildHooks{
+		Output: func(chunk string) { s.emit(r, gen, chunk, false) },
+		Exited: func(code int) { s.readerExited(r, gen, code) },
 	}
 	child, err := s.b.spawnLogChild(s.tool, s.req.readerArgs(pod, container, restarted), s.b.KubeEnv(), hooks)
 	if err != nil {
@@ -258,7 +258,7 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 	stopped := r.stopped || s.ctx.Err() != nil
 	s.mu.Unlock()
 	if stopped {
-		child.kill()
+		child.Kill()
 	}
 	s.control(map[string]any{"type": "reader", "pod": pod, "container": container, "state": "started"})
 }
@@ -343,7 +343,7 @@ func (s *multiLogSession) sync() error {
 		}
 	}
 	s.pods = byName
-	var gone []childProc
+	var gone []ChildProc
 	for key, r := range s.readers {
 		if _, ok := byName[r.pod]; !ok {
 			r.stopped = true
@@ -355,7 +355,7 @@ func (s *multiLogSession) sync() error {
 	}
 	s.mu.Unlock()
 	for _, child := range gone {
-		child.kill()
+		child.Kill()
 	}
 	if changed || !s.started {
 		items := pods
@@ -424,7 +424,7 @@ func (s *multiLogSession) run() error {
 
 func (s *multiLogSession) killAll() {
 	s.mu.Lock()
-	var children []childProc
+	var children []ChildProc
 	for _, r := range s.readers {
 		r.stopped = true
 		if r.child != nil {
@@ -433,7 +433,7 @@ func (s *multiLogSession) killAll() {
 	}
 	s.mu.Unlock()
 	for _, c := range children {
-		c.kill()
+		c.Kill()
 	}
 }
 
@@ -479,7 +479,7 @@ func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, canc
 
 // noteLogAuth records expired credentials found while listing pods for a log stream.
 func (b *Backend) noteLogAuth(err error, kubeContext string) {
-	b.TagCredentials(liveProblem(err), kubeContext)
+	b.TagCredentials(LiveProblem(err), kubeContext)
 }
 
 func (b *Backend) readerDelay(n int) time.Duration {

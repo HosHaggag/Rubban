@@ -65,6 +65,12 @@ func (p *processes) remove(proc *os.Process) {
 	delete(p.set, proc)
 }
 
+// track registers a child so Close can end it and returns the function that forgets it.
+func (p *processes) track(proc *os.Process) func() {
+	p.add(proc)
+	return func() { p.remove(proc) }
+}
+
 func (p *processes) killAll() {
 	p.mu.Lock()
 	all := make([]*os.Process, 0, len(p.set))
