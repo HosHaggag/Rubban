@@ -21,12 +21,12 @@ import (
 // plain errors, so they answer 500 and are logged, as the Node extras did.
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
 		switch {
-		case q.method == "POST" && q.route == "/api/prometheus":
+		case q.Method == "POST" && q.Route == "/api/prometheus":
 			v, err := b.routePrometheusDirect(q)
 			return v, 200, true, err
-		case q.method == "POST" && q.route == "/api/ai":
+		case q.Method == "POST" && q.Route == "/api/ai":
 			v, err := b.routeAI(q)
 			return v, 200, true, err
 		}
@@ -101,7 +101,7 @@ func jsonFetch(ctx context.Context, target string) (json.RawMessage, error) {
 	return json.RawMessage(data), nil
 }
 
-func (b *Backend) routePrometheusDirect(q *request) (any, error) {
+func (b *Backend) routePrometheusDirect(q *Request) (any, error) {
 	prefs, err := b.readPreferences()
 	if err != nil {
 		return nil, err
@@ -115,29 +115,29 @@ func (b *Backend) routePrometheusDirect(q *request) (any, error) {
 		return nil, err
 	}
 	query := ""
-	if textutil.Truthy(q.body["query"]) {
-		query = textutil.JSString(q.body["query"])
+	if textutil.Truthy(q.Body["query"]) {
+		query = textutil.JSString(q.Body["query"])
 	}
 	if query == "" || textutil.JSLength(query) > 16000 {
 		return nil, errors.New("A PromQL query of at most 16,000 characters is required.")
 	}
 	path := strings.TrimSuffix(u.Path, "/") + "/api/v1/query"
-	if textutil.Truthy(q.body["start"]) {
+	if textutil.Truthy(q.Body["start"]) {
 		path = strings.TrimSuffix(u.Path, "/") + "/api/v1/query_range"
 	}
 	params := u.Query()
 	params.Set("query", query)
-	if textutil.Truthy(q.body["start"]) {
+	if textutil.Truthy(q.Body["start"]) {
 		step := "60"
-		if textutil.Truthy(q.body["step"]) {
-			step = textutil.JSString(q.body["step"])
+		if textutil.Truthy(q.Body["step"]) {
+			step = textutil.JSString(q.Body["step"])
 		}
-		params.Set("start", textutil.JSString(q.body["start"]))
-		params.Set("end", jsStringOrUndefined(q.body, "end"))
+		params.Set("start", textutil.JSString(q.Body["start"]))
+		params.Set("end", jsStringOrUndefined(q.Body, "end"))
 		params.Set("step", step)
 	}
 	u.Path, u.RawPath, u.RawQuery = path, "", params.Encode()
-	return jsonFetch(q.ctx, u.String())
+	return jsonFetch(q.Ctx, u.String())
 }
 
 func jsStringOrUndefined(body map[string]any, key string) string {
@@ -157,12 +157,12 @@ var aiArgs = map[string][]string{
 // windowsWrapperUnsafeRE matches characters cmd.exe would interpret inside a .cmd or .bat wrapper call.
 var windowsWrapperUnsafeRE = regexp.MustCompile(`[\r\n%!&|<>^"]`)
 
-func (b *Backend) routeAI(q *request) (any, error) {
+func (b *Backend) routeAI(q *Request) (any, error) {
 	prefs, err := b.readPreferences()
 	if err != nil {
 		return nil, err
 	}
-	var command any = q.body["command"]
+	var command any = q.Body["command"]
 	if !textutil.Truthy(command) {
 		command = prefs["aiCommand"]
 	}
@@ -175,22 +175,22 @@ func (b *Backend) routeAI(q *request) (any, error) {
 		return nil, errors.New("Select a supported installed AI CLI.")
 	}
 	prompt := ""
-	if textutil.Truthy(q.body["prompt"]) {
-		prompt = textutil.JSTrim(textutil.JSString(q.body["prompt"]))
+	if textutil.Truthy(q.Body["prompt"]) {
+		prompt = textutil.JSTrim(textutil.JSString(q.Body["prompt"]))
 	}
 	if prompt == "" || textutil.JSLength(prompt) > 32000 {
 		return nil, errors.New("Enter a prompt of at most 32,000 characters.")
 	}
 	contextLine := ""
-	if textutil.Truthy(q.body["context"]) {
-		text, err := shortText(q.body["context"], "context")
+	if textutil.Truthy(q.Body["context"]) {
+		text, err := shortText(q.Body["context"], "context")
 		if err != nil {
 			return nil, err
 		}
 		contextLine = "Selected Kubernetes context: " + text + ".\n"
 	}
 	input := "You are helping with Kubernetes. This request comes from Rubban. Do not change any resource or execute mutations without asking the user. Do not read or print credentials or secret values.\n" + contextLine + "\n" + prompt + "\n"
-	res, err := b.runExternal(q.ctx, name, args, RunOptions{Input: input, Timeout: 180 * time.Second, MaxBytes: 2 * 1024 * 1024})
+	res, err := b.runExternal(q.Ctx, name, args, RunOptions{Input: input, Timeout: 180 * time.Second, MaxBytes: 2 * 1024 * 1024})
 	if err != nil {
 		return nil, err
 	}

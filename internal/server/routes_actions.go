@@ -18,27 +18,27 @@ import (
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
 		var (
 			v   any
 			err error
 		)
 		switch {
-		case q.method == "POST" && q.route == "/api/node":
+		case q.Method == "POST" && q.Route == "/api/node":
 			v, err = b.routeNode(q)
-		case q.method == "POST" && q.route == "/api/evict":
+		case q.Method == "POST" && q.Route == "/api/evict":
 			v, err = b.routeEvict(q)
-		case q.method == "POST" && q.route == "/api/cronjob":
+		case q.Method == "POST" && q.Route == "/api/cronjob":
 			v, err = b.routeCronJob(q)
-		case q.method == "POST" && q.route == "/api/rollout-undo":
+		case q.Method == "POST" && q.Route == "/api/rollout-undo":
 			v, err = b.routeRolloutUndo(q)
-		case q.method == "POST" && q.route == "/api/patch":
+		case q.Method == "POST" && q.Route == "/api/patch":
 			v, err = b.routePatch(q)
-		case q.method == "POST" && (q.route == "/api/default-class" || q.route == "/api/ingressclass-default"):
+		case q.Method == "POST" && (q.Route == "/api/default-class" || q.Route == "/api/ingressclass-default"):
 			v, err = b.routeDefaultClass(q)
-		case q.method == "GET" && q.route == "/api/secret-data":
+		case q.Method == "GET" && q.Route == "/api/secret-data":
 			v, err = b.routeSecretData(q)
-		case q.method == "POST" && q.route == "/api/serviceaccount-kubeconfig":
+		case q.Method == "POST" && q.Route == "/api/serviceaccount-kubeconfig":
 			v, err = b.routeServiceAccountKubeconfig(q)
 		default:
 			return nil, 0, false, nil
@@ -57,8 +57,8 @@ func (b *Backend) kubeOutput(ctx context.Context, args []string, opts RunOptions
 	return kobj.Obj{"output": trimOutput(res)}, nil
 }
 
-func (b *Backend) routeNode(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeNode(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -95,11 +95,11 @@ func (b *Backend) routeNode(q *request) (any, error) {
 	default:
 		return nil, apierr.Bad("Node actions are cordon, uncordon and drain")
 	}
-	return b.kubeOutput(q.ctx, args, opts)
+	return b.kubeOutput(q.Ctx, args, opts)
 }
 
-func (b *Backend) routeEvict(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeEvict(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -117,15 +117,15 @@ func (b *Backend) routeEvict(q *request) (any, error) {
 	}
 	eviction := kobj.Obj{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": kobj.Obj{"name": name, "namespace": namespace}}
 	apiPath := "/api/v1/namespaces/" + pathEscape(namespace) + "/pods/" + pathEscape(name) + "/eviction"
-	raw, status, err := liveSend(b, q.ctx, kubeContext, "POST", apiPath, eviction, RawOptions{})
+	raw, status, err := liveSend(b, q.Ctx, kubeContext, "POST", apiPath, eviction, RawOptions{})
 	if err := liveFailure(raw, status, err); err != nil {
 		return nil, err
 	}
 	return kobj.Obj{"output": "pod/" + name + " evicted"}, nil
 }
 
-func (b *Backend) routeCronJob(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeCronJob(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -153,11 +153,11 @@ func (b *Backend) routeCronJob(q *request) (any, error) {
 	default:
 		return nil, apierr.Bad("CronJob actions are trigger, suspend and resume")
 	}
-	return b.kubeOutput(q.ctx, args, RunOptions{})
+	return b.kubeOutput(q.Ctx, args, RunOptions{})
 }
 
-func (b *Backend) routeRolloutUndo(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeRolloutUndo(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -184,11 +184,11 @@ func (b *Backend) routeRolloutUndo(q *request) (any, error) {
 	ctxArgs, _ := validate.ContextArgs(kubeContext)
 	nsArgs, _ := validate.NamespaceArgs(namespace, false)
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), "rollout", "undo", resource+"/"+name, fmt.Sprintf("--to-revision=%d", revision))
-	return b.kubeOutput(q.ctx, args, RunOptions{})
+	return b.kubeOutput(q.Ctx, args, RunOptions{})
 }
 
-func (b *Backend) routePatch(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routePatch(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -221,21 +221,21 @@ func (b *Backend) routePatch(q *request) (any, error) {
 	ctxArgs, _ := validate.ContextArgs(kubeContext)
 	nsArgs, _ := validate.NamespaceArgs(namespace, false)
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), "patch", resource, name, "--type="+patchType, "--patch="+patch)
-	return b.kubeOutput(q.ctx, args, RunOptions{})
+	return b.kubeOutput(q.Ctx, args, RunOptions{})
 }
 
 const betaDefaultClass = "storageclass.beta.kubernetes.io/is-default-class"
 
 // routeDefaultClass marks one IngressClass or StorageClass as the cluster default and clears the flag
 // on the others.
-func (b *Backend) routeDefaultClass(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeDefaultClass(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
 	kind, _ := body["kind"].(string)
-	if q.route == "/api/ingressclass-default" {
+	if q.Route == "/api/ingressclass-default" {
 		kind = "ingressclasses"
 	}
 	if kind != "ingressclasses" && kind != "storageclasses" {
@@ -249,7 +249,7 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	classes, err := b.listObjects(q.ctx, kubeContext, kind, "*", ListOptions{})
+	classes, err := b.listObjects(q.Ctx, kubeContext, kind, "*", ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 		if !wanted && textutil.Truthy(annotations[betaDefaultClass]) {
 			args = append(args, betaDefaultClass+"-")
 		}
-		res, err := b.kube(q.ctx, args, RunOptions{})
+		res, err := b.kube(q.Ctx, args, RunOptions{})
 		if err != nil {
 			return nil, err
 		}
@@ -308,20 +308,20 @@ func (b *Backend) routeDefaultClass(q *request) (any, error) {
 
 // routeSecretData is the explicit, per-request reveal of one Secret's data (lists and watches never
 // carry values).
-func (b *Backend) routeSecretData(q *request) (any, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeSecretData(q *Request) (any, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validate.Namespace(q.q("namespace"), false)
+	namespace, err := validate.Namespace(q.Q("namespace"), false)
 	if err != nil {
 		return nil, err
 	}
-	name, err := validate.Name(q.q("name"), "secret")
+	name, err := validate.Name(q.Q("name"), "secret")
 	if err != nil {
 		return nil, err
 	}
-	raw, err := b.rawGet(q.ctx, kubeContext, "/api/v1/namespaces/"+pathEscape(namespace)+"/secrets/"+pathEscape(name), RawOptions{})
+	raw, err := b.rawGet(q.Ctx, kubeContext, "/api/v1/namespaces/"+pathEscape(namespace)+"/secrets/"+pathEscape(name), RawOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -375,8 +375,8 @@ type kubeconfigDoc struct {
 	CurrentContext string                   `yaml:"current-context"`
 }
 
-func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeServiceAccountKubeconfig(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -398,10 +398,10 @@ func (b *Backend) routeServiceAccountKubeconfig(q *request) (any, error) {
 	r := settle(
 		func() (Result, error) {
 			args := append(append(append([]string{}, ctxArgs...), nsArgs...), "create", "token", name, fmt.Sprintf("--duration=%dh", hours))
-			return b.kube(q.ctx, args, RunOptions{})
+			return b.kube(q.Ctx, args, RunOptions{})
 		},
 		func() (Result, error) {
-			return b.kube(q.ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + kubeContext, "--output=json"}, RunOptions{})
+			return b.kube(q.Ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + kubeContext, "--output=json"}, RunOptions{})
 		},
 	)
 	for _, s := range r {

@@ -538,45 +538,45 @@ func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace,
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
 		switch {
-		case q.method == "GET" && q.route == "/api/rabbitmq":
-			kubeContext, err := validate.Text(q.q("context"), "context")
+		case q.Method == "GET" && q.Route == "/api/rabbitmq":
+			kubeContext, err := validate.Text(q.Q("context"), "context")
 			if err != nil {
 				return nil, 0, true, err
 			}
-			namespace, err := validate.Namespace(q.q("namespace"), true)
+			namespace, err := validate.Namespace(q.Q("namespace"), true)
 			if err != nil {
 				return nil, 0, true, err
 			}
 			if namespace == "" {
 				namespace = "*"
 			}
-			items, err := b.rabbitDiscover(q.ctx, kubeContext, namespace)
+			items, err := b.rabbitDiscover(q.Ctx, kubeContext, namespace)
 			if err != nil {
 				return nil, 0, true, err
 			}
 			return kobj.Obj{"items": items}, 200, true, nil
-		case q.method == "POST" && q.route == "/api/rabbitmq/credentials":
+		case q.Method == "POST" && q.Route == "/api/rabbitmq/credentials":
 			kubeContext, namespace, service, err := rabbitTarget(q)
 			if err != nil {
 				return nil, 0, true, err
 			}
-			creds, err := b.rabbitCredentials(q.ctx, kubeContext, namespace, service)
+			creds, err := b.rabbitCredentials(q.Ctx, kubeContext, namespace, service)
 			if err != nil {
 				return nil, 0, true, err
 			}
 			return creds, 200, true, nil
-		case q.method == "POST" && q.route == "/api/rabbitmq/open":
+		case q.Method == "POST" && q.Route == "/api/rabbitmq/open":
 			kubeContext, namespace, service, err := rabbitTarget(q)
 			if err != nil {
 				return nil, 0, true, err
 			}
-			instance, err := b.rabbitInstanceFor(q.ctx, kubeContext, namespace, service)
+			instance, err := b.rabbitInstanceFor(q.Ctx, kubeContext, namespace, service)
 			if err != nil {
 				return nil, 0, true, err
 			}
-			opened, err := b.fwdOpenEmbedded(q.ctx, fwdConsoleSpec{
+			opened, err := b.fwdOpenEmbedded(q.Ctx, fwdConsoleSpec{
 				fwdSpec: fwdSpec{context: kubeContext, namespace: namespace, resource: "services", name: instance.Service, remotePort: instance.Port},
 				scheme:  instance.Scheme,
 				credentials: func(ctx context.Context) (any, error) {
@@ -592,13 +592,13 @@ func init() {
 	})
 }
 
-func rabbitTarget(q *request) (kubeContext, namespace, service string, err error) {
-	if kubeContext, err = validate.Text(q.body["context"], "context"); err != nil {
+func rabbitTarget(q *Request) (kubeContext, namespace, service string, err error) {
+	if kubeContext, err = validate.Text(q.Body["context"], "context"); err != nil {
 		return
 	}
-	if namespace, err = validate.Namespace(q.body["namespace"], false); err != nil {
+	if namespace, err = validate.Namespace(q.Body["namespace"], false); err != nil {
 		return
 	}
-	service, err = validate.Name(q.body["service"], "service")
+	service, err = validate.Name(q.Body["service"], "service")
 	return
 }

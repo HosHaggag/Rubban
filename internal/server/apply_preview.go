@@ -128,23 +128,23 @@ func inlineFailure(err error) (string, bool) {
 	return strings.TrimSpace(strings.Join(kept, "\n")), true
 }
 
-func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
-	input, err := validate.YAML(q.body["yaml"])
+func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
+	input, err := validate.YAML(q.Body["yaml"])
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := validate.ContextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.Body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := validate.NamespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.Body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}
 	base := append(append([]string{}, ctxArgs...), nsArgs...)
 	answer := kobj.Obj{"diff": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
 
-	diffRes, err := b.kube(q.ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
+	diffRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "diff", fieldManager, "--filename=-"), RunOptions{Input: input, AllowExit: []int{0, 1}})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
@@ -158,7 +158,7 @@ func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
 	}
 	answer["diff"], answer["changed"] = diffRes.Stdout, diffRes.Code == 1
 
-	dryRes, err := b.kube(q.ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
+	dryRes, err := b.kube(q.Ctx, append(append([]string{}, base...), "apply", "--dry-run=server", fieldManager, "--output=json", "--filename=-"), RunOptions{Input: input})
 	if err != nil {
 		text, inline := inlineFailure(err)
 		if !inline {
@@ -177,12 +177,12 @@ func (b *Backend) routeApplyPreview(q *request) (any, int, error) {
 	}
 	answer["objects"] = previewObjects(doc, diffRes.Stdout)
 	answer["warnings"] = warningLines(diffRes.Stderr, dryRes.Stderr)
-	answer["previewHash"] = manifestHash(q.body["context"].(string), nsOf(q), input)
+	answer["previewHash"] = manifestHash(q.Body["context"].(string), nsOf(q), input)
 	return answer, 200, nil
 }
 
 // nsOf is the validated namespace of a request ("" when none).
-func nsOf(q *request) string {
-	ns, _ := q.body["namespace"].(string)
+func nsOf(q *Request) string {
+	ns, _ := q.Body["namespace"].(string)
 	return ns
 }

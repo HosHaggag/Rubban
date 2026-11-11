@@ -861,19 +861,19 @@ func (b *Backend) fwdOpenEmbedded(ctx context.Context, c fwdConsoleSpec) (fwdOpe
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
 		switch {
-		case q.method == "GET" && q.route == "/api/forwards":
+		case q.Method == "GET" && q.Route == "/api/forwards":
 			return kobj.Obj{"items": fwdStateOf(b).views()}, 200, true, nil
-		case q.method == "POST" && q.route == "/api/forwards":
-			view, err := fwdStateOf(b).create(q.body)
+		case q.Method == "POST" && q.Route == "/api/forwards":
+			view, err := fwdStateOf(b).create(q.Body)
 			return view, 201, true, err
-		case q.method == "POST" && strings.HasPrefix(q.route, "/api/forwards/") && strings.HasSuffix(q.route, "/restart"):
-			id := strings.TrimSuffix(strings.TrimPrefix(q.route, "/api/forwards/"), "/restart")
-			view, err := fwdStateOf(b).restartNow(q.ctx, id)
+		case q.Method == "POST" && strings.HasPrefix(q.Route, "/api/forwards/") && strings.HasSuffix(q.Route, "/restart"):
+			id := strings.TrimSuffix(strings.TrimPrefix(q.Route, "/api/forwards/"), "/restart")
+			view, err := fwdStateOf(b).restartNow(q.Ctx, id)
 			return view, 200, true, err
-		case q.method == "DELETE" && strings.HasPrefix(q.route, "/api/forwards/"):
-			if err := fwdStateOf(b).stop(q.ctx, strings.TrimPrefix(q.route, "/api/forwards/")); err != nil {
+		case q.Method == "DELETE" && strings.HasPrefix(q.Route, "/api/forwards/"):
+			if err := fwdStateOf(b).stop(q.Ctx, strings.TrimPrefix(q.Route, "/api/forwards/")); err != nil {
 				return nil, 0, true, err
 			}
 			return kobj.Obj{"ok": true}, 200, true, nil

@@ -29,11 +29,11 @@ const (
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "GET" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "GET" {
 			return nil, 0, false, nil
 		}
-		switch q.route {
+		switch q.Route {
 		case "/api/timeline/config":
 			v, err := b.routeTimelineConfig(q)
 			return v, 200, true, err
@@ -92,12 +92,12 @@ func configEntries(kind string, list any) []configEntry {
 	return out
 }
 
-func (b *Backend) routeTimelineConfig(q *request) (any, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeTimelineConfig(q *Request) (any, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	namespace, err := validate.Namespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.Q("namespace"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (b *Backend) routeTimelineConfig(q *request) (any, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			lists[i], errs[i] = b.metadataList(q.ctx, kubeContext, "/api/v1"+scope+"/"+k.plural)
+			lists[i], errs[i] = b.metadataList(q.Ctx, kubeContext, "/api/v1"+scope+"/"+k.plural)
 		}()
 	}
 	wg.Wait()
@@ -160,12 +160,12 @@ type helmTimelineRelease struct {
 	Error     string         `json:"error,omitempty"`
 }
 
-func (b *Backend) routeTimelineHelm(q *request) (any, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeTimelineHelm(q *Request) (any, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	nsArgs, err := validate.NamespaceArgs(q.q("namespace"), true)
+	nsArgs, err := validate.NamespaceArgs(q.Q("namespace"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 	if _, err := b.requireTool("helm"); err != nil {
 		return empty("Helm is not installed, so Helm releases are not on the timeline."), nil
 	}
-	res, err := b.helm(q.ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), RunOptions{})
+	res, err := b.helm(q.Ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), RunOptions{})
 	if err != nil {
 		return empty("Helm releases: " + apierr.ShortError(err)), nil
 	}
@@ -211,7 +211,7 @@ func (b *Backend) routeTimelineHelm(q *request) (any, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			rel := &releases[i]
-			res, err := b.helm(q.ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + itoa(timelineHelmRevisions), "--output=json"}, RunOptions{})
+			res, err := b.helm(q.Ctx, []string{"history", rel.Name, "--kube-context=" + kubeContext, "--namespace=" + rel.Namespace, "--max=" + itoa(timelineHelmRevisions), "--output=json"}, RunOptions{})
 			if err != nil {
 				rel.Error = apierr.ShortError(err)
 				return

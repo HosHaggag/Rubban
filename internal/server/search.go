@@ -281,27 +281,27 @@ func searchEntries(entries [][]searchEntry, query string, limit int) ([]searchEn
 	return out, truncated
 }
 
-func (b *Backend) routeSearch(q *request) (any, int, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeSearch(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	query, err := validate.Text(q.q("q"), "search text")
+	query, err := validate.Text(q.Q("q"), "search text")
 	if err != nil {
 		return nil, 0, err
 	}
 	if n := utf8.RuneCountInString(strings.TrimSpace(query)); n < searchMinLen || n > searchMaxLen {
 		return nil, 0, apierr.Bad(fmt.Sprintf("Search text must be %d to %d characters", searchMinLen, searchMaxLen))
 	}
-	limit, err := validate.Integer(q.q("limit"), "limit", 1, searchMaxLimit, validate.Fallback(searchDefault))
+	limit, err := validate.Integer(q.Q("limit"), "limit", 1, searchMaxLimit, validate.Fallback(searchDefault))
 	if err != nil {
 		return nil, 0, err
 	}
 	kinds := append([]searchKind{}, searchKinds...)
-	if b.hasArgoCD(q.ctx, kubeContext) {
+	if b.hasArgoCD(q.Ctx, kubeContext) {
 		kinds = append(kinds, argoSearchKind)
 	}
-	if kinds, err = narrowSearchKinds(kinds, q.query["kinds"]); err != nil {
+	if kinds, err = narrowSearchKinds(kinds, q.Query["kinds"]); err != nil {
 		return nil, 0, err
 	} else if len(kinds) == 0 {
 		return kobj.Obj{"results": []searchEntry{}, "truncated": false}, 200, nil
@@ -316,7 +316,7 @@ func (b *Backend) routeSearch(q *request) (any, int, error) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			lists[i], errs[i] = b.indexOf(q.ctx, kubeContext, k)
+			lists[i], errs[i] = b.indexOf(q.Ctx, kubeContext, k)
 		}()
 	}
 	wg.Wait()
@@ -338,8 +338,8 @@ func (b *Backend) routeSearch(q *request) (any, int, error) {
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "GET" || q.route != "/api/search" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "GET" || q.Route != "/api/search" {
 			return nil, 0, false, nil
 		}
 		v, status, err := b.routeSearch(q)

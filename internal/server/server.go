@@ -315,18 +315,22 @@ func rejectUpgrade(w http.ResponseWriter, status int) {
 	_ = conn.Close()
 }
 
-// request is the parsed view of an API call handed to route handlers.
-type request struct {
-	ctx    context.Context
-	method string
-	route  string
-	query  map[string]string
-	body   map[string]any
-	r      *http.Request
+// Request is the parsed view of an API call handed to route handlers.
+// Request is one API call as the route handlers see it: the context, method and path, the parsed
+// query and JSON body, and the underlying *http.Request for handlers that upgrade to a WebSocket.
+// It is exported so that feature packages can register handlers through RegisterRoutes.
+type Request struct {
+	Ctx    context.Context
+	Method string
+	Route  string
+	Query  map[string]string
+	Body   map[string]any
+	HTTP   *http.Request
 }
 
-func (q *request) q(key string) any {
-	if v, ok := q.query[key]; ok {
+// Q is the query parameter key, or nil when it is absent.
+func (q *Request) Q(key string) any {
+	if v, ok := q.Query[key]; ok {
 		return v
 	}
 	return nil
@@ -378,7 +382,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			query[k] = v[len(v)-1]
 		}
 	}
-	req := &request{ctx: ctx, method: method, route: r.URL.Path, query: query, body: body, r: r}
+	req := &Request{Ctx: ctx, Method: method, Route: r.URL.Path, Query: query, Body: body, HTTP: r}
 	result, status, err := b.dispatch(req)
 	if err != nil {
 		if apierr.StatusOf(err) >= 500 {
@@ -398,11 +402,11 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // requestContext is the kubeconfig context a request is about, when it names one.
-func requestContext(q *request) string {
-	if v := q.query["context"]; v != "" {
+func requestContext(q *Request) string {
+	if v := q.Query["context"]; v != "" {
 		return v
 	}
-	v, _ := q.body["context"].(string)
+	v, _ := q.Body["context"].(string)
 	return v
 }
 

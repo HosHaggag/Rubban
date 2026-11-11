@@ -39,8 +39,8 @@ func parseObject(res Result, label string) (kobj.Obj, error) {
 	return kobj.ParseObject(res.Stdout, label)
 }
 
-func (b *Backend) dispatch(q *request) (any, int, error) {
-	method, route := q.method, q.route
+func (b *Backend) dispatch(q *Request) (any, int, error) {
+	method, route := q.Method, q.Route
 	switch {
 	case method == "GET" && route == "/api/health":
 		return kobj.Obj{"version": b.version, "tools": b.tools, "platform": nodePlatform(), "live": b.live != nil, "migratedFrom": b.opts.MigratedFrom}, 200, nil
@@ -73,14 +73,14 @@ func (b *Backend) dispatch(q *request) (any, int, error) {
 		v, err := b.readPreferences()
 		return v, 200, err
 	case method == "PUT" && route == "/api/preferences":
-		v, err := b.writePreferences(q.body)
+		v, err := b.writePreferences(q.Body)
 		return v, 200, err
 	}
 	return b.dispatchMore(q)
 }
 
-func (b *Backend) routeContexts(q *request) (any, int, error) {
-	res, err := b.kube(q.ctx, []string{"config", "view", "--output=json"}, RunOptions{})
+func (b *Backend) routeContexts(q *Request) (any, int, error) {
+	res, err := b.kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -104,23 +104,23 @@ func (b *Backend) routeContexts(q *request) (any, int, error) {
 	return kobj.Obj{"current": current, "contexts": contexts}, 200, nil
 }
 
-func (b *Backend) routeKubeconfigAdd(q *request) (any, int, error) {
+func (b *Backend) routeKubeconfigAdd(q *Request) (any, int, error) {
 	// Names already defined: the imported files, plus what kubectl sees (a failure is not fatal,
 	// so a kubeconfig can be imported before kubectl is installed).
 	existing := b.kubecfgs.importedNames()
-	if res, err := b.kube(q.ctx, []string{"config", "view", "--output=json"}, RunOptions{}); err == nil {
+	if res, err := b.kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{}); err == nil {
 		if doc, err := parseObject(res, "kubectl"); err == nil {
 			existing.Contexts = append(existing.Contexts, kobj.Names(doc, "contexts")...)
 			existing.Clusters = append(existing.Clusters, kobj.Names(doc, "clusters")...)
 			existing.Users = append(existing.Users, kobj.Names(doc, "users")...)
 		}
-	} else if q.ctx.Err() != nil {
+	} else if q.Ctx.Err() != nil {
 		return nil, 0, err
 	}
-	content, _ := q.body["content"].(string)
-	name, _ := q.body["name"].(string)
-	source, _ := q.body["source"].(string)
-	fileName, _ := q.body["fileName"].(string)
+	content, _ := q.Body["content"].(string)
+	name, _ := q.Body["name"].(string)
+	source, _ := q.Body["source"].(string)
+	fileName, _ := q.Body["fileName"].(string)
 	entry, err := b.kubecfgs.add(name, content, source, fileName, existing)
 	if err != nil {
 		return nil, 0, err
@@ -128,15 +128,15 @@ func (b *Backend) routeKubeconfigAdd(q *request) (any, int, error) {
 	return entry, 201, nil
 }
 
-func (b *Backend) routeNamespaces(q *request) (any, int, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeNamespaces(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
 	doc, err := viaLive(b, func(l *live.Live) (any, error) {
-		return l.List(q.ctx, kubeContext, "namespaces", "", live.ListOptions{})
+		return l.List(q.Ctx, kubeContext, "namespaces", "", live.ListOptions{})
 	}, func() (any, error) {
-		res, err := b.kube(q.ctx, []string{"--context=" + kubeContext, "get", "namespaces", "--output=json"}, RunOptions{})
+		res, err := b.kube(q.Ctx, []string{"--context=" + kubeContext, "get", "namespaces", "--output=json"}, RunOptions{})
 		if err != nil {
 			return nil, err
 		}
@@ -146,15 +146,15 @@ func (b *Backend) routeNamespaces(q *request) (any, int, error) {
 }
 
 // selectorValues validates the optional label and field selectors of a list request.
-func selectorValues(q *request) (ListOptions, error) {
+func selectorValues(q *Request) (ListOptions, error) {
 	var o ListOptions
 	var err error
-	if s := q.query["labelSelector"]; s != "" {
+	if s := q.Query["labelSelector"]; s != "" {
 		if o.LabelSelector, err = validate.Selector(s, "label selector"); err != nil {
 			return o, err
 		}
 	}
-	if s := q.query["fieldSelector"]; s != "" {
+	if s := q.Query["fieldSelector"]; s != "" {
 		if o.FieldSelector, err = validate.Selector(s, "field selector"); err != nil {
 			return o, err
 		}
@@ -168,19 +168,19 @@ type listed struct {
 	raw string
 }
 
-func (b *Backend) routeResources(q *request) (any, int, error) {
+func (b *Backend) routeResources(q *Request) (any, int, error) {
 	resource := "events"
-	if q.route != "/api/events" {
+	if q.Route != "/api/events" {
 		var err error
-		if resource, err = validate.Resource(q.q("resource")); err != nil {
+		if resource, err = validate.Resource(q.Q("resource")); err != nil {
 			return nil, 0, err
 		}
 	}
-	kubeContext, err := validate.Text(q.q("context"), "context")
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validate.Namespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.Q("namespace"), true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -189,7 +189,7 @@ func (b *Backend) routeResources(q *request) (any, int, error) {
 		return nil, 0, err
 	}
 	result, err := viaLive(b, func(l *live.Live) (listed, error) {
-		doc, err := l.List(q.ctx, kubeContext, resource, namespace, live.ListOptions{LabelSelector: sel.LabelSelector, FieldSelector: sel.FieldSelector})
+		doc, err := l.List(q.Ctx, kubeContext, resource, namespace, live.ListOptions{LabelSelector: sel.LabelSelector, FieldSelector: sel.FieldSelector})
 		return listed{doc: doc}, err
 	}, func() (listed, error) {
 		nsArgs, err := validate.NamespaceArgs(namespace, true)
@@ -198,7 +198,7 @@ func (b *Backend) routeResources(q *request) (any, int, error) {
 		}
 		// --all-namespaces belongs to get, not kubectl's root/plugin parser.
 		args := append(append(append([]string{"get", resource, "--context=" + kubeContext}, nsArgs...), sel.args()...), "--output=json")
-		res, err := b.kube(q.ctx, args, RunOptions{MaxBytes: listOutputLimit})
+		res, err := b.kube(q.Ctx, args, RunOptions{MaxBytes: listOutputLimit})
 		if err != nil {
 			return listed{}, err
 		}
@@ -224,20 +224,20 @@ func rawOrEmpty(s string) string {
 	return s
 }
 
-func (b *Backend) routeResource(q *request) (any, int, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeResource(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validate.Namespace(q.q("namespace"), false)
+	namespace, err := validate.Namespace(q.Q("namespace"), false)
 	if err != nil {
 		return nil, 0, err
 	}
-	resource, err := validate.Resource(q.q("resource"))
+	resource, err := validate.Resource(q.Q("resource"))
 	if err != nil {
 		return nil, 0, err
 	}
-	name, err := validate.Name(q.q("name"), "name")
+	name, err := validate.Name(q.Q("name"), "name")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -246,15 +246,15 @@ func (b *Backend) routeResource(q *request) (any, int, error) {
 		return nil, 0, err
 	}
 	args := append(append([]string{"--context=" + kubeContext}, nsArgs...), "get", resource, name)
-	if q.route == "/api/yaml" {
+	if q.Route == "/api/yaml" {
 		text, err := viaLive(b, func(l *live.Live) (string, error) {
-			raw, err := l.GetRaw(q.ctx, kubeContext, resource, namespace, name)
+			raw, err := l.GetRaw(q.Ctx, kubeContext, resource, namespace, name)
 			if err != nil {
 				return "", err
 			}
 			return yamlutil.ObjectYAML(raw)
 		}, func() (string, error) {
-			res, err := b.kube(q.ctx, append(args, "--output=yaml"), RunOptions{})
+			res, err := b.kube(q.Ctx, append(args, "--output=yaml"), RunOptions{})
 			return res.Stdout, err
 		})
 		if err != nil {
@@ -263,10 +263,10 @@ func (b *Backend) routeResource(q *request) (any, int, error) {
 		return kobj.Obj{"yaml": text}, 200, nil
 	}
 	result, err := viaLive(b, func(l *live.Live) (listed, error) {
-		doc, err := l.Get(q.ctx, kubeContext, resource, namespace, name)
+		doc, err := l.Get(q.Ctx, kubeContext, resource, namespace, name)
 		return listed{doc: doc}, err
 	}, func() (listed, error) {
-		res, err := b.kube(q.ctx, append(args, "--output=json"), RunOptions{})
+		res, err := b.kube(q.Ctx, append(args, "--output=json"), RunOptions{})
 		if err != nil {
 			return listed{}, err
 		}
@@ -286,35 +286,35 @@ func (b *Backend) routeResource(q *request) (any, int, error) {
 	return result.doc, 200, nil
 }
 
-func (b *Backend) routeDiffApply(q *request) (any, int, error) {
-	input, err := validate.YAML(q.body["yaml"])
+func (b *Backend) routeDiffApply(q *Request) (any, int, error) {
+	input, err := validate.YAML(q.Body["yaml"])
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := validate.ContextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.Body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := validate.NamespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.Body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}
-	isDiff := q.route == "/api/diff"
+	isDiff := q.Route == "/api/diff"
 	verb, allow := "apply", []int{0}
 	if isDiff {
 		verb, allow = "diff", []int{0, 1}
 	} else {
 		// Only the manifest the user reviewed is applied.
-		hash, _ := q.body["previewHash"].(string)
+		hash, _ := q.Body["previewHash"].(string)
 		if hash == "" {
 			return nil, 0, apierr.Bad("Review the changes before applying")
 		}
-		if hash != manifestHash(q.body["context"].(string), nsOf(q), input) {
+		if hash != manifestHash(q.Body["context"].(string), nsOf(q), input) {
 			return nil, 0, apierr.New("The manifest changed since the preview", 409)
 		}
 	}
 	args := append(append(append([]string{}, ctxArgs...), nsArgs...), verb, fieldManager, "--filename=-")
-	res, err := b.kube(q.ctx, args, RunOptions{Input: input, AllowExit: allow})
+	res, err := b.kube(q.Ctx, args, RunOptions{Input: input, AllowExit: allow})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -324,29 +324,29 @@ func (b *Backend) routeDiffApply(q *request) (any, int, error) {
 	return kobj.Obj{"output": res.Stdout + res.Stderr}, 200, nil
 }
 
-func (b *Backend) routeMutate(q *request) (any, int, error) {
-	resource, err := validate.Resource(q.body["resource"])
+func (b *Backend) routeMutate(q *Request) (any, int, error) {
+	resource, err := validate.Resource(q.Body["resource"])
 	if err != nil {
 		return nil, 0, err
 	}
-	name, err := validate.Name(q.body["name"], "name")
+	name, err := validate.Name(q.Body["name"], "name")
 	if err != nil {
 		return nil, 0, err
 	}
-	ctxArgs, err := validate.ContextArgs(q.body["context"])
+	ctxArgs, err := validate.ContextArgs(q.Body["context"])
 	if err != nil {
 		return nil, 0, err
 	}
-	nsArgs, err := validate.NamespaceArgs(q.body["namespace"], false)
+	nsArgs, err := validate.NamespaceArgs(q.Body["namespace"], false)
 	if err != nil {
 		return nil, 0, err
 	}
 	args := append(append([]string{}, ctxArgs...), nsArgs...)
-	switch q.route {
+	switch q.Route {
 	case "/api/delete":
 		args = append(args, "delete", resource, name, "--wait=false")
 	case "/api/scale":
-		n, err := validate.Integer(q.body["replicas"], "replicas", 0, 1000000, nil)
+		n, err := validate.Integer(q.Body["replicas"], "replicas", 0, 1000000, nil)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -357,7 +357,7 @@ func (b *Backend) routeMutate(q *request) (any, int, error) {
 		}
 		args = append(args, "rollout", "restart", resource+"/"+name)
 	}
-	res, err := b.kube(q.ctx, args, RunOptions{})
+	res, err := b.kube(q.Ctx, args, RunOptions{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -376,19 +376,19 @@ type discoveredResource struct {
 	Priority   int      `json:"priority"`
 }
 
-func (b *Backend) routeDiscovery(q *request) (any, int, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeDiscovery(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
 	result, err := viaLive(b, func(l *live.Live) (any, error) {
-		d, err := l.Discover(q.ctx, kubeContext, q.query["refresh"] == "1")
+		d, err := l.Discover(q.Ctx, kubeContext, q.Query["refresh"] == "1")
 		if err != nil {
 			return nil, err
 		}
 		return kobj.Obj{"resources": d.Resources, "warnings": d.Warnings}, nil
 	}, func() (any, error) {
-		v, _, err := b.discoverViaKubectl(q.ctx, []string{"--context=" + kubeContext})
+		v, _, err := b.discoverViaKubectl(q.Ctx, []string{"--context=" + kubeContext})
 		return v, err
 	})
 	return result, 200, err

@@ -20,8 +20,8 @@ const (
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "GET" || q.route != "/api/logs/tail" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "GET" || q.Route != "/api/logs/tail" {
 			return nil, 0, false, nil
 		}
 		v, err := b.routeLogTail(q)
@@ -58,13 +58,13 @@ func logTailArgs(query map[string]string) ([]string, error) {
 	return append(args, "--limit-bytes="+itoa(logTailBytes)), nil
 }
 
-func (b *Backend) routeLogTail(q *request) (any, error) {
-	args, err := logTailArgs(q.query)
+func (b *Backend) routeLogTail(q *Request) (any, error) {
+	args, err := logTailArgs(q.Query)
 	if err != nil {
 		return nil, err
 	}
-	previous := q.query["previous"] == "true"
-	res, err := b.kube(q.ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
+	previous := q.Query["previous"] == "true"
+	res, err := b.kube(q.Ctx, args, RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
 	if err != nil {
 		// A container that has not started yet, or has no previous run, has no logs to read: that is an
 		// answer for the report, not a failure.

@@ -319,11 +319,11 @@ func lookSignInTool(name string, args ...string) (string, []string, error) {
 // --- routes ---------------------------------------------------------------------------------
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "POST" || q.route != "/api/contexts/recheck" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "POST" || q.Route != "/api/contexts/recheck" {
 			return nil, 0, false, nil
 		}
-		kubeContext, err := validate.Text(q.body["context"], "context")
+		kubeContext, err := validate.Text(q.Body["context"], "context")
 		if err != nil {
 			return nil, 0, true, err
 		}

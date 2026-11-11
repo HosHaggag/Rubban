@@ -116,23 +116,23 @@ func sideMeta(s compareSide) kobj.Obj {
 	return kobj.Obj{"context": s.context, "namespace": s.namespace, "resource": s.resource, "name": s.name}
 }
 
-func (b *Backend) routeCompare(q *request) (any, int, error) {
-	left, err := parseCompareSide(q.body["left"], "left side")
+func (b *Backend) routeCompare(q *Request) (any, int, error) {
+	left, err := parseCompareSide(q.Body["left"], "left side")
 	if err != nil {
 		return nil, 0, err
 	}
-	right, err := parseCompareSide(q.body["right"], "right side")
+	right, err := parseCompareSide(q.Body["right"], "right side")
 	if err != nil {
 		return nil, 0, err
 	}
-	includeStatus, _ := q.body["includeStatus"].(bool)
+	includeStatus, _ := q.Body["includeStatus"].(bool)
 	var results [2]compareResult
 	var wg sync.WaitGroup
 	for i, s := range []compareSide{left, right} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = b.compareSideYAML(q.ctx, s, includeStatus)
+			results[i] = b.compareSideYAML(q.Ctx, s, includeStatus)
 		}()
 	}
 	wg.Wait()
@@ -157,8 +157,8 @@ func (b *Backend) routeCompare(q *request) (any, int, error) {
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "POST" || q.route != "/api/compare" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "POST" || q.Route != "/api/compare" {
 			return nil, 0, false, nil
 		}
 		v, status, err := b.routeCompare(q)

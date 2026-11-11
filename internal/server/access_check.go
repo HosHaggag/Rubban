@@ -302,24 +302,24 @@ func (b *Backend) accessCheckAll(ctx context.Context, kubeContext, namespace str
 	return accessAnswer{User: user, Groups: groups, Namespace: namespace, Checks: results, CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
 
-func (b *Backend) routeAccessCheck(q *request) (any, int, error) {
-	kubeContext, err := validate.Text(q.body["context"], "context")
+func (b *Backend) routeAccessCheck(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Body["context"], "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validate.Namespace(q.body["namespace"], true)
+	namespace, err := validate.Namespace(q.Body["namespace"], true)
 	if err != nil {
 		return nil, 0, err
 	}
 	key := kubeContext + "\x00" + namespace
-	refresh, _ := q.body["refresh"].(bool)
+	refresh, _ := q.Body["refresh"].(bool)
 	b.accessMemo.mu.Lock()
 	memo, ok := b.accessMemo.m[key]
 	b.accessMemo.mu.Unlock()
 	if ok && !refresh && time.Since(memo.at) < accessCacheTTL {
 		return memo.answer, 200, nil
 	}
-	answer, err := b.accessCheckAll(q.ctx, kubeContext, namespace)
+	answer, err := b.accessCheckAll(q.Ctx, kubeContext, namespace)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -339,8 +339,8 @@ func (b *Backend) routeAccessCheck(q *request) (any, int, error) {
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "POST" || q.route != "/api/access/check" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "POST" || q.Route != "/api/access/check" {
 			return nil, 0, false, nil
 		}
 		v, status, err := b.routeAccessCheck(q)

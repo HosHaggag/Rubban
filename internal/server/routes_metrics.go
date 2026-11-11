@@ -14,8 +14,8 @@ import (
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method == "GET" && q.route == "/api/metrics" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method == "GET" && q.Route == "/api/metrics" {
 			v, status, err := b.routeMetrics(q)
 			return v, status, true, err
 		}
@@ -60,12 +60,12 @@ func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, 
 	return names, nil
 }
 
-func (b *Backend) routeMetrics(q *request) (any, int, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routeMetrics(q *Request) (any, int, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
 	}
-	namespace, err := validate.Namespace(q.q("namespace"), true)
+	namespace, err := validate.Namespace(q.Q("namespace"), true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -83,7 +83,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 		namesErr    error
 		readRawInto = func(path string, out *any, outErr *error) {
 			defer wg.Done()
-			*out, *outErr = b.rawGet(q.ctx, kubeContext, path, RawOptions{})
+			*out, *outErr = b.rawGet(q.Ctx, kubeContext, path, RawOptions{})
 		}
 	)
 	wg.Add(3)
@@ -91,7 +91,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 	go readRawInto(podPath, &podsRaw, &podsErr)
 	go func() {
 		defer wg.Done()
-		names, namesErr = b.nodeNames(q.ctx, kubeContext)
+		names, namesErr = b.nodeNames(q.Ctx, kubeContext)
 	}()
 	wg.Wait()
 
@@ -129,7 +129,7 @@ func (b *Backend) routeMetrics(q *request) (any, int, error) {
 			}
 		}
 		if len(missing) > 0 {
-			b.kubeletUsage(q.ctx, kubeContext, missing, namespace, resp)
+			b.kubeletUsage(q.Ctx, kubeContext, missing, namespace, resp)
 		}
 	}
 	return kobj.Obj{"nodes": resp.nodes, "pods": resp.pods, "warnings": resp.warnings, "missingNodes": resp.missingNodes}, 200, nil

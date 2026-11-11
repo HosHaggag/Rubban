@@ -20,8 +20,8 @@ import (
 // series) through the API server's service proxy, like the other Prometheus routes.
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method == "POST" && q.route == "/api/rightsizing/history" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method == "POST" && q.Route == "/api/rightsizing/history" {
 			v, err := b.routeRightsizingHistory(q)
 			return v, 200, true, err
 		}
@@ -57,8 +57,8 @@ type rightsizingRow struct {
 	Memory    any    `json:"memory"`
 }
 
-func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routeRightsizingHistory(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func (b *Backend) routeRightsizingHistory(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, false)
+	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, false)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +154,9 @@ func sampleValue(sample kobj.Obj) float64 {
 }
 
 // prometheusInstant runs one instant query and returns its vector (or a scalar as a one-sample vector).
-func (b *Backend) prometheusInstant(q *request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
+func (b *Backend) prometheusInstant(q *Request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
 	search := "query=" + textutil.FormEncode(query) + "&time=" + strconv.FormatInt(at, 10)
-	raw, err := b.rawGet(q.ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
+	raw, err := b.rawGet(q.Ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
 	if err != nil {
 		return nil, err
 	}

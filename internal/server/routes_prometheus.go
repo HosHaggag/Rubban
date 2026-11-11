@@ -18,12 +18,12 @@ import (
 )
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
 		switch {
-		case q.method == "GET" && q.route == "/api/prometheus/provider":
+		case q.Method == "GET" && q.Route == "/api/prometheus/provider":
 			v, err := b.routePrometheusProvider(q)
 			return v, 200, true, err
-		case q.method == "POST" && q.route == "/api/prometheus/range":
+		case q.Method == "POST" && q.Route == "/api/prometheus/range":
 			v, err := b.routePrometheusRange(q)
 			return v, 200, true, err
 		}
@@ -211,8 +211,8 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 	return nil, apierr.New("No Prometheus or Thanos query service was found in this cluster. Set one in Settings › Metrics.", 404)
 }
 
-func (b *Backend) routePrometheusProvider(q *request) (any, error) {
-	kubeContext, err := validate.Text(q.q("context"), "context")
+func (b *Backend) routePrometheusProvider(q *Request) (any, error) {
+	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
@@ -223,15 +223,15 @@ func (b *Backend) routePrometheusProvider(q *request) (any, error) {
 	if err != nil {
 		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
-	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, q.query["refresh"] == "1")
+	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, q.Query["refresh"] == "1")
 	if err != nil {
 		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
 	return kobj.Obj{"provider": provider}, nil
 }
 
-func (b *Backend) routePrometheusRange(q *request) (any, error) {
-	body := q.body
+func (b *Backend) routePrometheusRange(q *Request) (any, error) {
+	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
@@ -266,7 +266,7 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 	if end <= start || float64(end-start)/float64(step) > 11000 {
 		return nil, apierr.Bad("Invalid time range")
 	}
-	provider, err := b.prometheusProviderFor(q.ctx, kubeContext, prefs, body["refresh"] == true)
+	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, body["refresh"] == true)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (b *Backend) routePrometheusRange(q *request) (any, error) {
 				mu.Unlock()
 				return
 			}
-			result, err := b.prometheusRangeQuery(q.ctx, kubeContext, provider, query, start, end, step)
+			result, err := b.prometheusRangeQuery(q.Ctx, kubeContext, provider, query, start, end, step)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

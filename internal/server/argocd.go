@@ -388,11 +388,11 @@ func argoNumber(v any) int64 {
 }
 
 func init() {
-	registerRoutes(func(b *Backend, q *request) (any, int, bool, error) {
-		if q.method != "POST" || q.route != "/api/argocd" {
+	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+		if q.Method != "POST" || q.Route != "/api/argocd" {
 			return nil, 0, false, nil
 		}
-		result, err := b.argoCD(q.ctx, q.body)
+		result, err := b.argoCD(q.Ctx, q.Body)
 		return result, 200, true, err
 	})
 }
