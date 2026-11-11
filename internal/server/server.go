@@ -82,7 +82,6 @@ type Backend struct {
 	term            terminalState
 	live            *live.Live // nil when the live layer is off
 	auth            authBook
-	accessMemo      accessCache
 	childSpawn      childSpawner              // replaces process spawning for log readers (tests)
 	logRestartDelay func(n int) time.Duration // reader restart delay (tests)
 	logPoll         time.Duration             // pod list refresh of selector logs; 0 = default (tests)

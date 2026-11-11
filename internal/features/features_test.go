@@ -13,6 +13,7 @@ import (
 func TestEveryFeatureRegistersItsRoutes(t *testing.T) {
 	f := servertest.New(t, nil)
 	for _, c := range []struct{ method, route string }{
+		{"POST", "/api/access/check"},
 		{"POST", "/api/argocd"},
 		{"POST", "/api/compare"},
 		{"POST", "/api/ai"},

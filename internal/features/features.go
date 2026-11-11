@@ -5,6 +5,7 @@
 package features
 
 import (
+	_ "github.com/HosHaggag/rubban/internal/features/accesscheck"
 	_ "github.com/HosHaggag/rubban/internal/features/argocd"
 	_ "github.com/HosHaggag/rubban/internal/features/compare"
 	_ "github.com/HosHaggag/rubban/internal/features/extras"

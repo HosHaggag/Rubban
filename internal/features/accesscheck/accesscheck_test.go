@@ -1,4 +1,4 @@
-package server
+package accesscheck
 
 import (
 	"encoding/json"
@@ -6,6 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
 )
@@ -53,7 +56,7 @@ type canIHandler struct {
 	whoami string
 }
 
-func (h *canIHandler) handle(args []string, _ RunOptions) Result {
+func (h *canIHandler) handle(args []string, _ server.RunOptions) server.Result {
 	h.mu.Lock()
 	h.calls = append(h.calls, args)
 	h.mu.Unlock()
@@ -63,27 +66,21 @@ func (h *canIHandler) handle(args []string, _ RunOptions) Result {
 		rest := strings.SplitN(joined, "auth can-i ", 2)[1]
 		for _, d := range h.deny {
 			if strings.HasPrefix(rest, d) {
-				return Result{Stdout: "no\n", Code: 1}
+				return server.Result{Stdout: "no\n", Code: 1}
 			}
 		}
-		return Result{Stdout: "yes\n"}
+		return server.Result{Stdout: "yes\n"}
 	case strings.Contains(joined, "auth whoami"):
 		if h.whoami == "" {
-			return Result{Stderr: "unknown command", Code: 1}
+			return server.Result{Stderr: "unknown command", Code: 1}
 		}
-		return out(map[string]any{"status": map[string]any{"userInfo": map[string]any{"username": h.whoami, "groups": []any{"system:authenticated"}}}}, 0)
-	case strings.Contains(joined, "--raw=/apis/argoproj.io/v1alpha1"):
-		return out(map[string]any{"resources": []any{map[string]any{"name": "applications", "kind": "Application", "namespaced": true, "verbs": []any{"get", "list"}}}}, 0)
-	case strings.Contains(joined, "--raw=/apis"):
-		groups := []any{}
-		if h.argo {
-			groups = append(groups, map[string]any{"preferredVersion": map[string]any{"groupVersion": "argoproj.io/v1alpha1"}})
+		return servertest.Out(map[string]any{"status": map[string]any{"userInfo": map[string]any{"username": h.whoami, "groups": []any{"system:authenticated"}}}}, 0)
+	case strings.Contains(joined, "--raw="):
+		if r, ok := servertest.DiscoveryAnswer(args, h.argo); ok {
+			return r
 		}
-		return out(map[string]any{"groups": groups}, 0)
-	case strings.Contains(joined, "--raw=/api/v1"):
-		return out(map[string]any{"resources": []any{}}, 0)
 	}
-	return Result{Stderr: "unexpected " + joined, Code: 1}
+	return server.Result{Stderr: "unexpected " + joined, Code: 1}
 }
 
 func (h *canIHandler) canICalls() [][]string {
@@ -98,7 +95,7 @@ func (h *canIHandler) canICalls() [][]string {
 	return out
 }
 
-func checkByID(t *testing.T, res response) map[string]map[string]any {
+func checkByID(t *testing.T, res servertest.Response) map[string]map[string]any {
 	t.Helper()
 	if res.Status != 200 {
 		t.Fatalf("status %d %v", res.Status, res.Value)
@@ -113,8 +110,8 @@ func checkByID(t *testing.T, res response) map[string]map[string]any {
 
 func TestAccessCheckThroughKubectl(t *testing.T) {
 	h := &canIHandler{deny: []string{"patch ", "delete ", "get secrets"}, whoami: "alice@example.com"}
-	f := newFixture(t, h.handle)
-	res := f.post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps"})
+	f := servertest.NewArgs(t, h.handle)
+	res := f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps"})
 	checks := checkByID(t, res)
 	if res.Value["user"] != "alice@example.com" || !sameJSON(res.Value["groups"], []any{"system:authenticated"}) {
 		t.Fatalf("identity %v", res.Value)
@@ -155,8 +152,8 @@ func sameJSON(a, b any) bool {
 
 func TestAccessCheckAllNamespacesAndArgoCD(t *testing.T) {
 	h := &canIHandler{argo: true}
-	f := newFixture(t, h.handle)
-	checks := checkByID(t, f.post("/api/access/check", map[string]any{"context": "dev", "namespace": "*"}))
+	f := servertest.NewArgs(t, h.handle)
+	checks := checkByID(t, f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "*"}))
 	for _, id := range []string{"argo-get", "argo-patch", "argo-delete"} {
 		if checks[id] == nil || checks[id]["namespace"] != "argocd" || checks[id]["group"] != "argoproj.io" {
 			t.Fatalf("%s: %v", id, checks[id])
@@ -180,22 +177,22 @@ func TestAccessCheckAllNamespacesAndArgoCD(t *testing.T) {
 
 func TestAccessCheckIsCachedUntilRefresh(t *testing.T) {
 	h := &canIHandler{}
-	f := newFixture(t, h.handle)
+	f := servertest.NewArgs(t, h.handle)
 	body := map[string]any{"context": "dev", "namespace": "apps"}
-	f.post("/api/access/check", body)
+	f.Post("/api/access/check", body)
 	first := len(h.canICalls())
 	if first != len(accessChecks)-3 { // Argo CD checks are skipped
 		t.Fatalf("%d checks asked, table has %d", first, len(accessChecks))
 	}
-	f.post("/api/access/check", body)
+	f.Post("/api/access/check", body)
 	if len(h.canICalls()) != first {
 		t.Fatal("the second answer comes from the cache")
 	}
-	f.post("/api/access/check", map[string]any{"context": "dev", "namespace": "other"})
+	f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "other"})
 	if len(h.canICalls()) != 2*first {
 		t.Fatal("another namespace is another answer")
 	}
-	f.post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps", "refresh": true})
+	f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps", "refresh": true})
 	if len(h.canICalls()) != 3*first {
 		t.Fatal("refresh bypasses the cache")
 	}
@@ -204,7 +201,7 @@ func TestAccessCheckIsCachedUntilRefresh(t *testing.T) {
 func TestAccessCheckThroughSelfSubjectAccessReviews(t *testing.T) {
 	var mu sync.Mutex
 	var reviews []map[string]any
-	withLive(t, func(kubeContext, method, apiPath string, body any) (int, string, error) {
+	servertest.WithLive(t, func(kubeContext, method, apiPath string, body any) (int, string, error) {
 		if kubeContext != "dev" || method != "POST" {
 			t.Errorf("%s %s", kubeContext, method)
 		}
@@ -225,8 +222,8 @@ func TestAccessCheckThroughSelfSubjectAccessReviews(t *testing.T) {
 		return 404, `{}`, nil
 	})
 	h := &canIHandler{}
-	f := newFixture(t, h.handle)
-	res := f.post("/api/access/check", map[string]any{"context": "dev", "namespace": "monitoring"})
+	f := servertest.NewArgs(t, h.handle)
+	res := f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "monitoring"})
 	checks := checkByID(t, res)
 	if res.Value["user"] != "bob" || checks["helm"]["allowed"] != false || checks["helm"]["reason"] != "RBAC: no rule allows list on secrets" || checks["logs"]["allowed"] != true {
 		t.Fatalf("%v", res.Value)
@@ -251,27 +248,27 @@ func TestAccessCheckThroughSelfSubjectAccessReviews(t *testing.T) {
 }
 
 func TestAccessCheckReportsAFailureOfEveryCheck(t *testing.T) {
-	f := newFixture(t, func(args []string, _ RunOptions) Result {
-		return Result{Stderr: "Unable to connect to the server: getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1", Code: 2}
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
+		return server.Result{Stderr: "Unable to connect to the server: getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1", Code: 2}
 	})
-	res := f.post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps"})
+	res := f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps"})
 	if res.Status != 502 || res.Value["code"] != "credentials" {
 		t.Fatalf("%d %v", res.Status, res.Value)
 	}
 }
 
 func TestAccessCheckValidatesItsInput(t *testing.T) {
-	f := newFixture(t, (&canIHandler{}).handle)
+	f := servertest.NewArgs(t, (&canIHandler{}).handle)
 	for name, body := range map[string]map[string]any{
 		"no context":    {"namespace": "apps"},
 		"bad namespace": {"context": "dev", "namespace": "Not A Namespace"},
 		"bad context":   {"context": 5, "namespace": "apps"},
 	} {
-		if res := f.post("/api/access/check", body); res.Status != 400 {
+		if res := f.Post("/api/access/check", body); res.Status != 400 {
 			t.Errorf("%s: %d", name, res.Status)
 		}
 	}
-	if len(f.calls) != 0 {
+	if len(f.Commands()) != 0 {
 		t.Fatal("nothing may run for invalid input")
 	}
 }
