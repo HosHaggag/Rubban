@@ -1,4 +1,4 @@
-package server
+package prometheus
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/server"
+
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/textutil"
@@ -14,9 +16,9 @@ import (
 )
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method == "GET" && q.Route == "/api/metrics" {
-			v, status, err := b.routeMetrics(q)
+			v, status, err := routeMetrics(b, q)
 			return v, status, true, err
 		}
 		return nil, 0, false, nil
@@ -45,8 +47,8 @@ type metricsResponse struct {
 func (r *metricsResponse) items(doc kobj.Obj) []any { return kobj.ListOf(doc["items"]) }
 
 // nodeNames lists node names through a metadata-only request (a full list when only kubectl is available).
-func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, error) {
-	raw, err := b.RawGet(ctx, kubeContext, "/api/v1/nodes", RawOptions{Accept: MetadataOnlyAccept})
+func nodeNames(b deps, ctx context.Context, kubeContext string) ([]string, error) {
+	raw, err := b.RawGet(ctx, kubeContext, "/api/v1/nodes", server.RawOptions{Accept: server.MetadataOnlyAccept})
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +61,7 @@ func (b *Backend) nodeNames(ctx context.Context, kubeContext string) ([]string, 
 	return names, nil
 }
 
-func (b *Backend) routeMetrics(q *Request) (any, int, error) {
+func routeMetrics(b deps, q *server.Request) (any, int, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, 0, err
@@ -82,7 +84,7 @@ func (b *Backend) routeMetrics(q *Request) (any, int, error) {
 		namesErr    error
 		readRawInto = func(path string, out *any, outErr *error) {
 			defer wg.Done()
-			*out, *outErr = b.RawGet(q.Ctx, kubeContext, path, RawOptions{})
+			*out, *outErr = b.RawGet(q.Ctx, kubeContext, path, server.RawOptions{})
 		}
 	)
 	wg.Add(3)
@@ -90,7 +92,7 @@ func (b *Backend) routeMetrics(q *Request) (any, int, error) {
 	go readRawInto(podPath, &podsRaw, &podsErr)
 	go func() {
 		defer wg.Done()
-		names, namesErr = b.nodeNames(q.Ctx, kubeContext)
+		names, namesErr = nodeNames(b, q.Ctx, kubeContext)
 	}()
 	wg.Wait()
 
@@ -128,7 +130,7 @@ func (b *Backend) routeMetrics(q *Request) (any, int, error) {
 			}
 		}
 		if len(missing) > 0 {
-			b.kubeletUsage(q.Ctx, kubeContext, missing, namespace, resp)
+			kubeletUsage(b, q.Ctx, kubeContext, missing, namespace, resp)
 		}
 	}
 	return kobj.Obj{"nodes": resp.nodes, "pods": resp.pods, "warnings": resp.warnings, "missingNodes": resp.missingNodes}, 200, nil
@@ -154,8 +156,8 @@ func roundedUnits(v any, suffix string) string {
 // kubeletUsage fills in usage for nodes metrics-server left out, read from each kubelet's summary API
 // through the API server (needs nodes/proxy). Failures are remembered for a minute so a broken kubelet
 // is not asked again on every refresh.
-func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []string, namespace string, resp *metricsResponse) {
-	st := b.xstate()
+func kubeletUsage(b deps, ctx context.Context, kubeContext string, names []string, namespace string, resp *metricsResponse) {
+	st := stateOf(b)
 	now := st.now()
 	known := map[string]bool{}
 	for _, it := range resp.items(resp.pods) {
@@ -186,7 +188,7 @@ func (b *Backend) kubeletUsage(ctx context.Context, kubeContext string, names []
 				return
 			}
 			apiPath := "/api/v1/nodes/" + textutil.EncodeURIComponent(name) + "/proxy/stats/summary?only_cpu_and_memory=true"
-			node, pods, err := b.readKubeletSummary(ctx, kubeContext, name, apiPath, namespace, known)
+			node, pods, err := readKubeletSummary(b, ctx, kubeContext, name, apiPath, namespace, known)
 			if err != nil {
 				if ctx.Err() != nil {
 					results[i].skipped = true
@@ -232,8 +234,8 @@ func withItems(doc kobj.Obj, items []any) kobj.Obj {
 }
 
 // readKubeletSummary reads one node's summary and converts it to metrics-server's item format.
-func (b *Backend) readKubeletSummary(ctx context.Context, kubeContext, name, apiPath, namespace string, known map[string]bool) (kobj.Obj, []any, error) {
-	raw, err := b.RawGet(ctx, kubeContext, apiPath, RawOptions{TimeoutMs: kubeletRequestLimit})
+func readKubeletSummary(b deps, ctx context.Context, kubeContext, name, apiPath, namespace string, known map[string]bool) (kobj.Obj, []any, error) {
+	raw, err := b.RawGet(ctx, kubeContext, apiPath, server.RawOptions{TimeoutMs: kubeletRequestLimit})
 	if err != nil {
 		return nil, nil, err
 	}

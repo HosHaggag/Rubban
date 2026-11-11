@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 )
@@ -41,24 +40,6 @@ func OverrideLive(send func(ctx context.Context, kubeContext, method, apiPath st
 		}
 	}
 	return func() { liveReady, liveSend = oldReady, oldSend }
-}
-
-// backendState is the per-backend memory of these routes (kubelet failures, Prometheus providers).
-type backendState struct {
-	mu      sync.Mutex
-	now     func() time.Time
-	kubelet map[string]kubeletFailure
-	prom    map[string]promCacheEntry
-}
-
-var backendStates sync.Map // *Backend -> *backendState
-
-func (b *Backend) xstate() *backendState {
-	if v, ok := backendStates.Load(b); ok {
-		return v.(*backendState)
-	}
-	v, _ := backendStates.LoadOrStore(b, &backendState{now: time.Now, kubelet: map[string]kubeletFailure{}, prom: map[string]promCacheEntry{}})
-	return v.(*backendState)
 }
 
 // TrimOutput is (stdout + stderr).trim().

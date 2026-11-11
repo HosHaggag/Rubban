@@ -1,10 +1,14 @@
-package server
+package prometheus
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 func svc(namespace, name string, ports ...any) map[string]any {
@@ -16,39 +20,39 @@ func svcPort(name string, port int) map[string]any { return map[string]any{"name
 const probeQuery = "/api/v1/query?query=vector(1)"
 
 // promCluster answers the service list and probes: reachable names answer success, the rest fail.
-func promCluster(t *testing.T, services []any, reachable ...string) *xfixture {
-	return newXFixture(t, func(c call) Result {
-		if hasArg(c.Args, "get") && hasArg(c.Args, "services") {
-			return out(map[string]any{"items": services}, 0)
+func promCluster(t *testing.T, services []any, reachable ...string) *servertest.Fixture {
+	return servertest.New(t, func(c servertest.Call) server.Result {
+		if servertest.HasArg(c.Args, "get") && servertest.HasArg(c.Args, "services") {
+			return servertest.Out(map[string]any{"items": services}, 0)
 		}
-		raw := rawPath(c.Args)
+		raw := servertest.RawPath(c.Args)
 		for _, name := range reachable {
 			if strings.Contains(raw, ":"+name+":") && strings.HasSuffix(raw, probeQuery) {
-				return out(map[string]any{"status": "success", "data": map[string]any{"result": []any{}}}, 0)
+				return servertest.Out(map[string]any{"status": "success", "data": map[string]any{"result": []any{}}}, 0)
 			}
 		}
 		if strings.Contains(raw, "/query_range?") {
-			return out(map[string]any{"status": "success", "data": map[string]any{"result": []any{}}}, 0)
+			return servertest.Out(map[string]any{"status": "success", "data": map[string]any{"result": []any{}}}, 0)
 		}
-		return fail("Error from server (ServiceUnavailable)")
+		return servertest.Fail("Error from server (ServiceUnavailable)")
 	})
 }
 
-func providerOf(res response) map[string]any {
+func providerOf(res servertest.Response) map[string]any {
 	p, _ := res.Value["provider"].(map[string]any)
 	return p
 }
 
-func probes(x *xfixture) []string {
+func probes(x *servertest.Fixture) []string {
 	var out []string
-	for _, c := range x.find(func(a []string) bool { return strings.HasSuffix(rawPath(a), probeQuery) }) {
-		out = append(out, rawPath(c.Args))
+	for _, c := range x.Find(func(a []string) bool { return strings.HasSuffix(servertest.RawPath(a), probeQuery) }) {
+		out = append(out, servertest.RawPath(c.Args))
 	}
 	return out
 }
 
 func TestPrometheusProviderAutoDetectsScoresAndCaches(t *testing.T) {
-	withLive(t, nil)
+	servertest.WithLive(t, nil)
 	x := promCluster(t, []any{
 		svc("default", "my-prometheus-thing", svcPort("web", 9090)),
 		svc("monitoring", "prometheus-operated", svcPort("web", 9090)),
@@ -57,7 +61,7 @@ func TestPrometheusProviderAutoDetectsScoresAndCaches(t *testing.T) {
 		svc("tls", "prometheus-k8s", svcPort("", 443)),
 		svc("empty", "prometheus-server"),
 	}, "prometheus-operated", "thanos-query")
-	res := x.get("/api/prometheus/provider?context=dev")
+	res := x.Get("/api/prometheus/provider?context=dev")
 	if res.Status != 200 {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
@@ -69,60 +73,60 @@ func TestPrometheusProviderAutoDetectsScoresAndCaches(t *testing.T) {
 	if got := probes(x); len(got) != 1 || got[0] != "/api/v1/namespaces/observability/services/http:thanos-query:10902/proxy"+probeQuery {
 		t.Fatalf("probes %v", got)
 	}
-	again := x.get("/api/prometheus/provider?context=dev")
+	again := x.Get("/api/prometheus/provider?context=dev")
 	if !reflect.DeepEqual(providerOf(again), want) || len(probes(x)) != 1 {
 		t.Fatal("the provider must be cached")
 	}
 	listCalls := func() int {
-		return len(x.find(func(a []string) bool { return hasArg(a, "services") }))
+		return len(x.Find(func(a []string) bool { return servertest.HasArg(a, "services") }))
 	}
 	if listCalls() != 1 {
 		t.Fatalf("service lists %d", listCalls())
 	}
-	x.get("/api/prometheus/provider?context=dev&refresh=1")
+	x.Get("/api/prometheus/provider?context=dev&refresh=1")
 	if listCalls() != 2 {
 		t.Fatal("refresh=1 must detect again")
 	}
 	// The cache expires after five minutes.
-	st := x.b.xstate()
+	st := stateOf(x.B)
 	st.mu.Lock()
 	st.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
 	st.mu.Unlock()
-	x.get("/api/prometheus/provider?context=dev")
+	x.Get("/api/prometheus/provider?context=dev")
 	if listCalls() != 3 {
 		t.Fatal("expired cache must detect again")
 	}
 }
 
 func TestPrometheusProviderProbesAtMostFourCandidatesAndCachesTheFailure(t *testing.T) {
-	withLive(t, nil)
+	servertest.WithLive(t, nil)
 	services := []any{}
 	for _, name := range []string{"prometheus-a", "prometheus-b", "prometheus-c", "prometheus-d", "prometheus-e"} {
 		services = append(services, svc("monitoring", name, svcPort("http", 9090)))
 	}
 	x := promCluster(t, services)
-	res := x.get("/api/prometheus/provider?context=dev")
+	res := x.Get("/api/prometheus/provider?context=dev")
 	if res.Status != 200 || res.Value["provider"] != nil || !strings.Contains(res.Value["error"].(string), "No Prometheus or Thanos query service was found") {
 		t.Fatalf("%s", res.Raw)
 	}
 	if len(probes(x)) != 4 {
 		t.Fatalf("probes %v", probes(x))
 	}
-	x.get("/api/prometheus/provider?context=dev")
+	x.Get("/api/prometheus/provider?context=dev")
 	if len(probes(x)) != 4 {
 		t.Fatal("a failed detection is cached too")
 	}
 	// A different context is detected separately.
-	x.get("/api/prometheus/provider?context=other")
+	x.Get("/api/prometheus/provider?context=other")
 	if len(probes(x)) != 8 {
 		t.Fatalf("probes %d", len(probes(x)))
 	}
 }
 
 func TestPrometheusProviderFromSettings(t *testing.T) {
-	withLive(t, nil)
+	servertest.WithLive(t, nil)
 	x := promCluster(t, nil)
-	put := x.do("PUT", "/api/preferences", map[string]any{"prometheusByContext": map[string]any{
+	put := x.Do("PUT", "/api/preferences", map[string]any{"prometheusByContext": map[string]any{
 		"svc":   map[string]any{"mode": "service", "namespace": "mon", "service": "prom", "port": 9091, "prefix": "/prometheus//", "scheme": "https"},
 		"plain": map[string]any{"mode": "service", "namespace": "mon", "service": "prom", "port": "9090"},
 		"off":   map[string]any{"mode": "off"},
@@ -132,62 +136,62 @@ func TestPrometheusProviderFromSettings(t *testing.T) {
 	if put.Status != 200 {
 		t.Fatalf("prefs %d", put.Status)
 	}
-	if got := providerOf(x.get("/api/prometheus/provider?context=svc")); !reflect.DeepEqual(got, map[string]any{"namespace": "mon", "service": "prom", "port": float64(9091), "prefix": "/prometheus", "scheme": "https", "source": "settings"}) {
+	if got := providerOf(x.Get("/api/prometheus/provider?context=svc")); !reflect.DeepEqual(got, map[string]any{"namespace": "mon", "service": "prom", "port": float64(9091), "prefix": "/prometheus", "scheme": "https", "source": "settings"}) {
 		t.Fatalf("service %v", got)
 	}
-	if got := providerOf(x.get("/api/prometheus/provider?context=plain")); got["port"] != float64(9090) || got["scheme"] != "http" || got["prefix"] != "" {
+	if got := providerOf(x.Get("/api/prometheus/provider?context=plain")); got["port"] != float64(9090) || got["scheme"] != "http" || got["prefix"] != "" {
 		t.Fatalf("plain %v", got)
 	}
-	off := x.get("/api/prometheus/provider?context=off")
+	off := x.Get("/api/prometheus/provider?context=off")
 	if off.Status != 200 || off.Value["provider"] != nil || off.Value["error"] != "Prometheus is turned off for this cluster in Settings" {
 		t.Fatalf("off %s", off.Raw)
 	}
-	if r := x.get("/api/prometheus/provider?context=badp"); r.Value["error"] != "Invalid Prometheus path prefix" {
+	if r := x.Get("/api/prometheus/provider?context=badp"); r.Value["error"] != "Invalid Prometheus path prefix" {
 		t.Fatalf("prefix %s", r.Raw)
 	}
-	if r := x.get("/api/prometheus/provider?context=port"); r.Value["error"] != "Invalid Prometheus port" {
+	if r := x.Get("/api/prometheus/provider?context=port"); r.Value["error"] != "Invalid Prometheus port" {
 		t.Fatalf("port %s", r.Raw)
 	}
-	if len(x.commands()) != 0 {
-		t.Fatalf("settings need no cluster calls: %v", x.commands())
+	if len(x.Commands()) != 0 {
+		t.Fatalf("settings need no cluster calls: %v", x.Commands())
 	}
-	if x.get("/api/prometheus/provider").Status != 400 {
+	if x.Get("/api/prometheus/provider").Status != 400 {
 		t.Fatal("context is required")
 	}
 }
 
 func TestPrometheusProviderWithoutLiveConnection(t *testing.T) {
-	x := newXFixture(t, func(call) Result { return Result{} })
-	res := x.get("/api/prometheus/provider?context=dev")
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{} })
+	res := x.Get("/api/prometheus/provider?context=dev")
 	if res.Status != 200 || res.Value["provider"] != nil || !strings.Contains(res.Value["error"].(string), "needs the live cluster connection") {
 		t.Fatalf("%s", res.Raw)
 	}
-	if got := x.post("/api/prometheus/range", map[string]any{"context": "dev", "queries": map[string]any{"a": "up"}}).Status; got != 503 {
+	if got := x.Post("/api/prometheus/range", map[string]any{"context": "dev", "queries": map[string]any{"a": "up"}}).Status; got != 503 {
 		t.Fatalf("range status %d", got)
 	}
 }
 
 func TestPrometheusRange(t *testing.T) {
-	withLive(t, nil)
-	x := newXFixture(t, func(c call) Result {
-		raw := rawPath(c.Args)
+	servertest.WithLive(t, nil)
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		raw := servertest.RawPath(c.Args)
 		switch {
-		case hasArg(c.Args, "services"):
-			return out(map[string]any{"items": []any{svc("monitoring", "prometheus-operated", svcPort("web", 9090))}}, 0)
+		case servertest.HasArg(c.Args, "services"):
+			return servertest.Out(map[string]any{"items": []any{svc("monitoring", "prometheus-operated", svcPort("web", 9090))}}, 0)
 		case strings.HasSuffix(raw, probeQuery):
-			return out(map[string]any{"status": "success"}, 0)
+			return servertest.Out(map[string]any{"status": "success"}, 0)
 		case strings.Contains(raw, "query=bad"):
-			return out(map[string]any{"status": "error", "error": "parse error: unexpected identifier"}, 0)
+			return servertest.Out(map[string]any{"status": "error", "error": "parse error: unexpected identifier"}, 0)
 		case strings.Contains(raw, "query_range?"):
 			results := []any{}
 			for i := 0; i < 60; i++ {
-				results = append(results, map[string]any{"metric": map[string]any{"pod": "p" + itoa(i)}, "values": []any{[]any{1700000000, "1.5"}, []any{1700000060, "NaN"}, []any{1700000120, "+Inf"}}})
+				results = append(results, map[string]any{"metric": map[string]any{"pod": "p" + strconv.Itoa(i)}, "values": []any{[]any{1700000000, "1.5"}, []any{1700000060, "NaN"}, []any{1700000120, "+Inf"}}})
 			}
-			return out(map[string]any{"status": "success", "data": map[string]any{"result": results}}, 0)
+			return servertest.Out(map[string]any{"status": "success", "data": map[string]any{"result": results}}, 0)
 		}
-		return fail("unexpected " + raw)
+		return servertest.Fail("unexpected " + raw)
 	})
-	res := x.post("/api/prometheus/range", map[string]any{
+	res := x.Post("/api/prometheus/range", map[string]any{
 		"context": "dev", "start": 1700000000, "end": 1700003600, "step": 30,
 		"queries": map[string]any{"cpu": `sum(rate(x{a="b c"}[5m]))`, "bad": "bad", "Bad Key": "up", "blank": "  ", "num": 5},
 	})
@@ -213,23 +217,23 @@ func TestPrometheusRange(t *testing.T) {
 	if errs["bad"] != "parse error: unexpected identifier" || errs["Bad Key"] != "Invalid query" || errs["blank"] != "Invalid query" || errs["num"] != "Invalid query" || len(errs) != 4 {
 		t.Fatalf("errors %v", errs)
 	}
-	ranges := x.find(func(a []string) bool { return strings.Contains(rawPath(a), "query_range?query=sum") })
+	ranges := x.Find(func(a []string) bool { return strings.Contains(servertest.RawPath(a), "query_range?query=sum") })
 	if len(ranges) != 1 {
 		t.Fatal("query_range not requested")
 	}
 	wantPath := "/api/v1/namespaces/monitoring/services/http:prometheus-operated:9090/proxy/api/v1/query_range?query=sum%28rate%28x%7Ba%3D%22b+c%22%7D%5B5m%5D%29%29&start=1700000000&end=1700003600&step=30"
-	if rawPath(ranges[0].Args) != wantPath {
-		t.Fatalf("path %s", rawPath(ranges[0].Args))
+	if servertest.RawPath(ranges[0].Args) != wantPath {
+		t.Fatalf("path %s", servertest.RawPath(ranges[0].Args))
 	}
 }
 
 func TestPrometheusRangeValidation(t *testing.T) {
-	withLive(t, nil)
+	servertest.WithLive(t, nil)
 	x := promCluster(t, []any{svc("monitoring", "prometheus-operated", svcPort("web", 9090))}, "prometheus-operated")
 	valid := map[string]any{"a": "up"}
 	many := map[string]any{}
 	for i := 0; i < 17; i++ {
-		many["k"+itoa(i)] = "up"
+		many["k"+strconv.Itoa(i)] = "up"
 	}
 	for name, body := range map[string]map[string]any{
 		"no context":    {"queries": valid},
@@ -243,17 +247,17 @@ func TestPrometheusRangeValidation(t *testing.T) {
 		"bad end":       {"context": "dev", "queries": valid, "end": "x"},
 		"null start":    {"context": "dev", "queries": valid, "start": nil},
 	} {
-		if r := x.post("/api/prometheus/range", body); r.Status != 400 {
+		if r := x.Post("/api/prometheus/range", body); r.Status != 400 {
 			t.Fatalf("%s: %d %s", name, r.Status, r.Raw)
 		}
 	}
-	ok := x.post("/api/prometheus/range", map[string]any{"context": "dev", "queries": valid})
+	ok := x.Post("/api/prometheus/range", map[string]any{"context": "dev", "queries": valid})
 	if ok.Status != 200 || ok.Value["step"] != float64(60) || ok.Value["end"].(float64)-ok.Value["start"].(float64) != 3600 {
 		t.Fatalf("defaults: %d %s", ok.Status, ok.Raw)
 	}
-	off := newXFixture(t, func(call) Result { return Result{} })
-	off.do("PUT", "/api/preferences", map[string]any{"prometheusByContext": map[string]any{"dev": map[string]any{"mode": "off"}}}, nil)
-	if r := off.post("/api/prometheus/range", map[string]any{"context": "dev", "queries": valid}); r.Status != 404 {
+	off := servertest.New(t, func(servertest.Call) server.Result { return server.Result{} })
+	off.Do("PUT", "/api/preferences", map[string]any{"prometheusByContext": map[string]any{"dev": map[string]any{"mode": "off"}}}, nil)
+	if r := off.Post("/api/prometheus/range", map[string]any{"context": "dev", "queries": valid}); r.Status != 404 {
 		t.Fatalf("provider gone: %d %s", r.Status, r.Raw)
 	}
 }

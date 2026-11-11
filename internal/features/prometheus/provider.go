@@ -1,4 +1,8 @@
-package server
+package prometheus
+
+// Package prometheus serves usage metrics and history: GET /api/metrics (metrics-server, with the
+// kubelet for nodes it misses), GET /api/prometheus/provider and POST /api/prometheus/range
+// (queries through the cluster's Prometheus or Thanos), and POST /api/rightsizing/history.
 
 import (
 	"context"
@@ -11,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/server"
+
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/textutil"
@@ -18,13 +24,13 @@ import (
 )
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		switch {
 		case q.Method == "GET" && q.Route == "/api/prometheus/provider":
-			v, err := b.routePrometheusProvider(q)
+			v, err := routePrometheusProvider(b, q)
 			return v, 200, true, err
 		case q.Method == "POST" && q.Route == "/api/prometheus/range":
-			v, err := b.routePrometheusRange(q)
+			v, err := routePrometheusRange(b, q)
 			return v, 200, true, err
 		}
 		return nil, 0, false, nil
@@ -108,7 +114,7 @@ func servicePort(ports []any) (name string, number int, ok bool) {
 
 // prometheusProviderFor resolves the provider for a context: Settings first, else auto-detection
 // (cached for five minutes, errors included).
-func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string, prefs map[string]any, refresh bool) (*prometheusProvider, error) {
+func prometheusProviderFor(b deps, ctx context.Context, kubeContext string, prefs map[string]any, refresh bool) (*prometheusProvider, error) {
 	configured := kobj.ObjOf(kobj.ObjOf(prefs["prometheusByContext"])[kubeContext])
 	if configured != nil && configured["mode"] == "off" {
 		return nil, apierr.New("Prometheus is turned off for this cluster in Settings", 404)
@@ -139,7 +145,7 @@ func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string,
 		}
 		return &prometheusProvider{Namespace: namespace, Service: service, Port: int(port), Prefix: prefix, Scheme: scheme, Source: "settings"}, nil
 	}
-	st := b.xstate()
+	st := stateOf(b)
 	st.mu.Lock()
 	cached, hit := st.prom[kubeContext]
 	st.mu.Unlock()
@@ -149,7 +155,7 @@ func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string,
 		}
 		return cached.provider, nil
 	}
-	provider, err := b.detectPrometheus(ctx, kubeContext)
+	provider, err := detectPrometheus(b, ctx, kubeContext)
 	if ctx.Err() == nil {
 		st.mu.Lock()
 		st.prom[kubeContext] = promCacheEntry{at: st.now(), provider: provider, err: err}
@@ -158,8 +164,8 @@ func (b *Backend) prometheusProviderFor(ctx context.Context, kubeContext string,
 	return provider, err
 }
 
-func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*prometheusProvider, error) {
-	services, err := b.ListObjects(ctx, kubeContext, "services", "*", ListOptions{})
+func detectPrometheus(b deps, ctx context.Context, kubeContext string) (*prometheusProvider, error) {
+	services, err := b.ListObjects(ctx, kubeContext, "services", "*", server.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +209,7 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 	}
 	for _, c := range candidates {
 		provider := c.provider
-		probe, err := b.RawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+textutil.EncodeURIComponent("vector(1)"), RawOptions{})
+		probe, err := b.RawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query?query="+textutil.EncodeURIComponent("vector(1)"), server.RawOptions{})
 		if err == nil && kobj.ObjOf(probe)["status"] == "success" {
 			return &provider, nil
 		}
@@ -211,32 +217,32 @@ func (b *Backend) detectPrometheus(ctx context.Context, kubeContext string) (*pr
 	return nil, apierr.New("No Prometheus or Thanos query service was found in this cluster. Set one in Settings › Metrics.", 404)
 }
 
-func (b *Backend) routePrometheusProvider(q *Request) (any, error) {
+func routePrometheusProvider(b deps, q *server.Request) (any, error) {
 	kubeContext, err := validate.Text(q.Q("context"), "context")
 	if err != nil {
 		return nil, err
 	}
-	if !liveReady(b) {
+	if !b.LiveReady() {
 		return kobj.Obj{"provider": nil, "error": "Prometheus history needs the live cluster connection, which is not available in this session"}, nil
 	}
 	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
-	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, q.Query["refresh"] == "1")
+	provider, err := prometheusProviderFor(b, q.Ctx, kubeContext, prefs, q.Query["refresh"] == "1")
 	if err != nil {
 		return kobj.Obj{"provider": nil, "error": apierr.ShortError(err)}, nil
 	}
 	return kobj.Obj{"provider": provider}, nil
 }
 
-func (b *Backend) routePrometheusRange(q *Request) (any, error) {
+func routePrometheusRange(b deps, q *server.Request) (any, error) {
 	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
 		return nil, err
 	}
-	if !liveReady(b) {
+	if !b.LiveReady() {
 		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
 	prefs, err := b.ReadPreferences()
@@ -266,7 +272,7 @@ func (b *Backend) routePrometheusRange(q *Request) (any, error) {
 	if end <= start || float64(end-start)/float64(step) > 11000 {
 		return nil, apierr.Bad("Invalid time range")
 	}
-	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, body["refresh"] == true)
+	provider, err := prometheusProviderFor(b, q.Ctx, kubeContext, prefs, body["refresh"] == true)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +291,7 @@ func (b *Backend) routePrometheusRange(q *Request) (any, error) {
 				mu.Unlock()
 				return
 			}
-			result, err := b.prometheusRangeQuery(q.Ctx, kubeContext, provider, query, start, end, step)
+			result, err := prometheusRangeQuery(b, q.Ctx, kubeContext, provider, query, start, end, step)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -299,9 +305,9 @@ func (b *Backend) routePrometheusRange(q *Request) (any, error) {
 	return kobj.Obj{"provider": provider, "start": start, "end": end, "step": step, "series": series, "errors": errs}, nil
 }
 
-func (b *Backend) prometheusRangeQuery(ctx context.Context, kubeContext string, provider *prometheusProvider, query string, start, end, step int64) ([]any, error) {
+func prometheusRangeQuery(b deps, ctx context.Context, kubeContext string, provider *prometheusProvider, query string, start, end, step int64) ([]any, error) {
 	search := "query=" + textutil.FormEncode(query) + "&start=" + strconv.FormatInt(start, 10) + "&end=" + strconv.FormatInt(end, 10) + "&step=" + strconv.FormatInt(step, 10)
-	raw, err := b.RawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query_range?"+search, RawOptions{})
+	raw, err := b.RawGet(ctx, kubeContext, provider.proxyBase()+"/api/v1/query_range?"+search, server.RawOptions{})
 	if err != nil {
 		return nil, err
 	}

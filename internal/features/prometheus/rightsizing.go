@@ -1,4 +1,4 @@
-package server
+package prometheus
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/server"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
@@ -20,9 +22,9 @@ import (
 // series) through the API server's service proxy, like the other Prometheus routes.
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method == "POST" && q.Route == "/api/rightsizing/history" {
-			v, err := b.routeRightsizingHistory(q)
+			v, err := routeRightsizingHistory(b, q)
 			return v, 200, true, err
 		}
 		return nil, 0, false, nil
@@ -57,7 +59,7 @@ type rightsizingRow struct {
 	Memory    any    `json:"memory"`
 }
 
-func (b *Backend) routeRightsizingHistory(q *Request) (any, error) {
+func routeRightsizingHistory(b deps, q *server.Request) (any, error) {
 	body := q.Body
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
@@ -71,14 +73,14 @@ func (b *Backend) routeRightsizingHistory(q *Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !liveReady(b) {
+	if !b.LiveReady() {
 		return nil, apierr.New("Prometheus queries need the live cluster connection", 503)
 	}
 	prefs, err := b.ReadPreferences()
 	if err != nil {
 		return nil, err
 	}
-	provider, err := b.prometheusProviderFor(q.Ctx, kubeContext, prefs, false)
+	provider, err := prometheusProviderFor(b, q.Ctx, kubeContext, prefs, false)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +93,7 @@ func (b *Backend) routeRightsizingHistory(q *Request) (any, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := b.prometheusInstant(q, kubeContext, provider, query, now)
+			result, err := prometheusInstant(b, q, kubeContext, provider, query, now)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -154,9 +156,9 @@ func sampleValue(sample kobj.Obj) float64 {
 }
 
 // prometheusInstant runs one instant query and returns its vector (or a scalar as a one-sample vector).
-func (b *Backend) prometheusInstant(q *Request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
+func prometheusInstant(b deps, q *server.Request, kubeContext string, provider *prometheusProvider, query string, at int64) ([]any, error) {
 	search := "query=" + textutil.FormEncode(query) + "&time=" + strconv.FormatInt(at, 10)
-	raw, err := b.RawGet(q.Ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, RawOptions{TimeoutMs: rightsizingTimeoutMs})
+	raw, err := b.RawGet(q.Ctx, kubeContext, provider.proxyBase()+"/api/v1/query?"+search, server.RawOptions{TimeoutMs: rightsizingTimeoutMs})
 	if err != nil {
 		return nil, err
 	}
