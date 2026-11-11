@@ -67,7 +67,7 @@ check with a quick grep before moving. The `init()` of a moved file must call
 `server.RegisterRoutes`, and its handler should take the capability interface, not
 `*server.Backend`, so the package's tests can pass a fake.
 
-## Phase 2 (to do): steps 4 and 5
+## Phase 2 (steps 1–4 done, step 5 to do)
 
 ### The rule
 
@@ -103,12 +103,12 @@ the interface a feature package asks for is the row, not the whole Backend.
 |---|---|---|---|
 | argocd (`argocd.go`) | `kube` | – | `Kubectl` |
 | helm (`routes_helm.go`) | `helm` | – | `Helm` |
-| prometheus (`routes_prometheus.go`, `rightsizing.go`, `routes_metrics.go`) | `rawGet`, `listObjects`, `readPreferences`, `xstate` | – | `Cluster` + `Preferences`; `xstate` becomes the package's own cache keyed by `*Backend` (it already is a `sync.Map`) |
+| prometheus, done: `internal/features/prometheus` (provider.go, rightsizing.go, metrics.go, state.go) | `RawGet`, `ListObjects`, `ReadPreferences`, `LiveReady` | – | `Cluster` + `Preferences` + `LiveAPI`; the old `xstate` cache is `stateOf(b)` in the package, keyed by the Backend |
 | rabbitmq (`rabbitmq.go`) | `listObjects`, `readSecretData`, `fwdOpenEmbedded` | – | `Cluster` + `Secrets` + a `Forwards` interface exported by the forwards package |
-| search (`search.go`, `commands.go`) | `listObjects`, `hasArgoCD` | `search` (the index) | `Cluster` + `ArgoCDPresence`; the index moves out of the Backend struct into the package, keyed by `*Backend` |
+| search, done: `internal/features/search` (search.go, commands.go) | `ListObjects`, `HasArgoCD` | – (the index is `indexFor(b)` in the package) | `Cluster` + `ArgoCDPresence` |
 | timeline (`timeline.go`) | `helm`, `rawGet`, `requireTool` | – | `Helm` + `Cluster` + `Tools` |
 | compare (`compare.go`) | `getObject`, `tagCredentials` | – | `Cluster` + `Credentials` |
-| accesscheck (`access_check.go`) | `kube`, `readPreferences`, `discoverViaKubectl` | `accessMemo` | `Kubectl` + `Preferences` + `Discovery`; the memo moves into the package |
+| accesscheck, done: `internal/features/accesscheck` | `Kube`, `ReadPreferences`, `HasArgoCD`, `LiveReady`, `LiveSend` | – (the memo is `memoFor(b)` in the package) | `Kubectl` + `Preferences` + `ArgoCDPresence` + `LiveAPI`; `HasArgoCD` stayed in the core (`access.go`) because search asks it too, so `Discovery` is not used by any feature |
 | snapshot (`snapshot.go`) | `kube` | – | `Kubectl` |
 | extras (`extras.go`) | `run`, `readPreferences` | – | `Runner` + `Preferences` |
 | apply_preview (`apply_preview.go`) | `kube` | – | `Kubectl` (core candidate: it is part of apply) |
@@ -149,6 +149,7 @@ needs them from outside:
 
 - `RawOptions`, `ListOptions` (`access.go`): request options for the cluster reads. Export with
   the `Cluster` interface.
+- Done in step 4: `LiveReady`/`LiveSend` are Backend methods behind the `LiveAPI` capability, and `server.OverrideLive` (wrapped by `servertest.WithLive`) is the exported form of the private `withLive` seam, so moved tests keep driving the fake transport. `MetadataOnlyAccept` and `HasArgoCD` live in `access.go`. Still in `actions_util.go`:
 - `liveReady`, `liveSend`, `liveFailure`, `settle`, `settled`, `trimOutput` (`actions_util.go`):
   `settle` and `trimOutput` are pure and can join `textutil` or a small `cmdutil`; the `live*`
   variables are test seams for the proxy transport and become part of the `Cluster` fake instead.
@@ -164,8 +165,9 @@ needs them from outside:
 1. Done: the Backend methods are exported and the capability interfaces defined.
 2. Done: `internal/server/servertest` and `internal/features`.
 3. Done: argocd, snapshot, helm, extras, compare, timeline live under `internal/features/`.
-4. Move prometheus with rightsizing and metrics together (they share `xstate`), then search and
-   accesscheck (they own state in the Backend struct today, which moves into the package).
+4. Done: prometheus (with rightsizing and metrics), search and accesscheck live under
+   `internal/features/`; their per-Backend state is in the packages, keyed by the Backend, and
+   the `search`/`accessMemo` fields are gone from the Backend struct.
 5. Move forwards and embedproxy, then rabbitmq (it depends on forwards), then terminal and logs.
 6. Leave `ws_watch.go`, `desktop.go`, `apply_preview.go`, `access.go`, `access_check`'s
    discovery, `credentials.go`, `kubeconfigs.go`, `runner.go`, `tools.go`, `shellenv.go`,
