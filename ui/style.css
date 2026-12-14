@@ -29,7 +29,7 @@
   --accent:#2f6f9a; --accent-soft:#2f6f9a14; --accent-line:#2f6f9a80; --accent-text:#245c82; --on-accent:#ffffff; --accent-hover:#2a6189;
   --good:#2f8f4e; --warn:#a9711a; --bad:#b4403a; --info:#245c82; --magenta:#8a4d8a; --teal:#2a7c70;
   --bad-text:#9d2f2a; --warn-text:#8c5a0e; --info-text:#1f4f70; --good-text:#23733d; --on-status:#ffffff;
-  --log-pod-0:#245c82; --log-pod-1:#2f7a46; --log-pod-2:#8c5a0e; --log-pod-3:#8a4d8a; --log-pod-4:#2a7c70; --log-pod-5:#9d2f2a; --log-pod-6:#4a56a6; --log-pod-7:#7a5230;
+  --log-pod-0:#245c82; --log-pod-1:#2f7a46; --log-pod-2:#8c5a0e; --log-pod-3:#8a4d8a; --log-pod-4:#277368; --log-pod-5:#9d2f2a; --log-pod-6:#4a56a6; --log-pod-7:#7a5230;
   --input:#ffffff; --button:#f4f5f7; --hover:#e9ebef; --selected:#e4ecf3; --nav-hover:#eef0f3; --track:#e4e6ea; --badge:#dfe2e7; --chip:#eceef1;
   --shadow-drawer:#0002; --shadow-dialog:#0004; --scrim:#0006; --tour-dim:#0009; --highlight:#2f6f9a33;
   color-scheme:light;
@@ -42,7 +42,7 @@
   --accent:#2f6f9a; --accent-soft:#2f6f9a14; --accent-line:#2f6f9a80; --accent-text:#245c82; --on-accent:#ffffff; --accent-hover:#2a6189;
   --good:#2f8f4e; --warn:#a9711a; --bad:#b4403a; --info:#245c82; --magenta:#8a4d8a; --teal:#2a7c70;
   --bad-text:#9d2f2a; --warn-text:#8c5a0e; --info-text:#1f4f70; --good-text:#23733d; --on-status:#ffffff;
-  --log-pod-0:#245c82; --log-pod-1:#2f7a46; --log-pod-2:#8c5a0e; --log-pod-3:#8a4d8a; --log-pod-4:#2a7c70; --log-pod-5:#9d2f2a; --log-pod-6:#4a56a6; --log-pod-7:#7a5230;
+  --log-pod-0:#245c82; --log-pod-1:#2f7a46; --log-pod-2:#8c5a0e; --log-pod-3:#8a4d8a; --log-pod-4:#277368; --log-pod-5:#9d2f2a; --log-pod-6:#4a56a6; --log-pod-7:#7a5230;
   --input:#ffffff; --button:#f4f5f7; --hover:#e9ebef; --selected:#e4ecf3; --nav-hover:#eef0f3; --track:#e4e6ea; --badge:#dfe2e7; --chip:#eceef1;
   --shadow-drawer:#0002; --shadow-dialog:#0004; --scrim:#0006; --tour-dim:#0009; --highlight:#2f6f9a33;
   color-scheme:light;
