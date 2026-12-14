@@ -218,3 +218,30 @@ at most once a second and remember each object's health. After: Topology 258 / 1
 5 s, Workloads overview 109 / 170 / 114. The Pods list, Problems, Deployments and Nodes stay
 under 200 ms per 5 s. The next item on any of these views is under 10 % of the time, which is
 where this round stopped.
+
+### Where the cold first load at 10,000 pods goes
+
+Measured end to end on the machine above (`fakeapi -pods 10000 -namespaces 20 -churn 100`, a fresh
+`rubban web` for every cold run): the socket with a small Node client on `/api/watch` (time to the
+first `items` message and to `synced`), the browser with the DevTools driver (from the click on the
+cluster to the Pods view's first drawn rows; the Overview opens its own feeds at the same moment).
+
+| Stage | Before | After the fake server fix |
+|---|---|---|
+| `kubectl proxy` start and discovery (a cold `namespaces` feed) | 0.4 s | 0.4 s |
+| The fake API server serving 20 pages of 500 pods, read directly | 4.3 s (160–240 ms a page) | 1.2 s (46–94 ms a page) |
+| Socket, cold: first `items` / `synced` | 4.84 s / 5.21 s | 2.32–2.40 s / 2.71 s |
+| Socket, warm (the shared watch already listed): `synced` | 0.40 s | 0.40 s |
+| Browser, cold: click to first rows (synced to rows) | 7.8 s (0.22 s) | 3.9 s (0.23 s) |
+| Browser, warm: Enter to first rows (synced to rows) | 1.57 s (0.75 s) | 1.51 s (0.65 s) |
+
+Most of the "4 to 5 seconds" was the fake server itself: every list page filtered the whole store
+and sorted every matching object with two `fmt.Sprintf` calls inside each comparison, holding the
+store lock (so the Overview's other lists waited too). It now formats each key once per page. What
+is left of a cold load is about 0.4 s for the proxy, the API server's pages (1.2 s here; a real API
+server serves 500 pods a page in roughly 50–300 ms), about 0.7 s for the transfer through `kubectl
+proxy` plus decoding and sanitising (decode alone 485 ms, above), 0.35–0.4 s to send 32 MB in 43
+socket messages, and 0.2–0.7 s of parsing and drawing in the browser. No single stage of Rubban's
+own is above 20 % of the cold load; the API server's paging is the largest and it is not Rubban's.
+What would change how the load feels is drawing the first page while the rest arrives
+(`proposals/dev-first-load.md`).
