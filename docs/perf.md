@@ -21,6 +21,21 @@ user). `-pods-only` serves the pods alone, as before. Pod logs are served too
 logs two thousand long lines with Arabic text). Not served: Helm releases, Argo CD,
 RabbitMQ, Prometheus and exec, so those views show their "not available" states.
 
+### The incidents scenario
+
+`-incidents` adds a namespace, `incidents`, with one object for every failure Rubban detects or
+explains, in the state Kubernetes reports and with the messages the kubelet, the runtime and the
+controllers really write: volumes that cannot mount or attach, a CNI failure, containers that cannot
+start (not on the PATH, not executable, another CPU architecture), an init container that never
+finishes, liveness kills, OOM kills, a missing image and Secret, an unschedulable pod, a pod that is
+never ready, a preempted pod, Deployments whose pods are refused (quota, Pod Security, an admission
+webhook, a missing ServiceAccount, a LimitRange), Jobs past their backoff limit and deadline, claims
+nearly full (in the kubelet summary of node-01), things stuck deleting (a pod, a claim, a namespace),
+CronJobs that missed runs, run forever under Forbid or are suspended, quotas used up, TLS Secrets
+with real certificates near or past expiry, and a NotReady node. It doubles as a demo cluster.
+`-print-incidents` lists them with the Problems title each is expected to show
+(`livetest.Incidents`). Lists and watches honour `fieldSelector` and `labelSelector`.
+
 Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
 apply`/`diff` can be tried against it: create, replace, merge and strategic merge patches (lists of
 named items merged by name), server-side apply, delete, `dryRun=All`, aggregated discovery with its

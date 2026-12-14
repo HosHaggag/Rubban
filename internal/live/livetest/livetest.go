@@ -84,6 +84,7 @@ type Server struct {
 	historyLimit    int                   // 0 = keep every event
 	historyFloor    int                   // resourceVersion of the newest event dropped from history
 	metrics         bool                  // serve metrics.k8s.io and the self reviews (SeedCluster)
+	summaries       map[string]Object     // node -> kubelet summary with volumes (SeedIncidents)
 }
 
 // New starts the server on a random loopback port.
@@ -174,6 +175,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if m := metricsRE.FindStringSubmatch(path); m != nil && metrics {
 		s.serveMetrics(w, m[2], m[1])
+		return
+	}
+	if m := summaryRE.FindStringSubmatch(path); m != nil && metrics && r.Method == http.MethodGet {
+		s.serveSummary(w, r, m[1])
 		return
 	}
 	if m := logRE.FindStringSubmatch(path); m != nil && metrics && r.Method == http.MethodGet {
@@ -280,9 +285,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	var matching []Object
+	fields, labels := selectorsOf(r)
 	for _, o := range s.store {
 		meta, _ := o["metadata"].(Object)
-		if o["kind"] == info.kind && (namespace == "" || meta["namespace"] == namespace) {
+		if o["kind"] == info.kind && (namespace == "" || meta["namespace"] == namespace) && fields(o) && labels(o) {
 			matching = append(matching, o)
 		}
 	}

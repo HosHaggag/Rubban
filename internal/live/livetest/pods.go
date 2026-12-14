@@ -130,6 +130,9 @@ func Churn(ctx context.Context, s *Server, kind string, perSecond int) {
 			if o["kind"] != kind {
 				continue
 			}
+			if meta, _ := o["metadata"].(Object); meta["namespace"] == IncidentsNamespace {
+				continue // the incidents keep the exact state they show
+			}
 			n++
 			if rand.IntN(n) == 0 { // #nosec G404 -- test load, not a secret
 				pick = o

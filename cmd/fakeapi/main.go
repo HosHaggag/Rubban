@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -24,8 +25,15 @@ func main() {
 	namespaces := flag.Int("namespaces", 20, "namespaces the pods are spread over")
 	churn := flag.Int("churn", 50, "pod modifications per second delivered to watches (0 = none)")
 	kubeconfig := flag.String("kubeconfig", "", "write a kubeconfig with a context 'fakeapi' pointing at this server")
+	incidents := flag.Bool("incidents", false, "also serve the incidents namespace: one workload for every failure Rubban explains (a demo cluster)")
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
+	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
 	flag.Parse()
+	if *printIncidents {
+		out, _ := json.MarshalIndent(livetest.Incidents, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
 
 	server, err := livetest.NewOn(*addr)
 	if err != nil {
@@ -41,6 +49,10 @@ func main() {
 		what = "nothing else"
 	} else {
 		livetest.SeedCluster(server, time.Now())
+		if *incidents {
+			livetest.SeedIncidents(server, time.Now())
+			what += fmt.Sprintf(", and %d incidents in namespace %s", len(livetest.Incidents), livetest.IncidentsNamespace)
+		}
 	}
 	fmt.Printf("fake API server: %s (%d pods in %d namespaces, %d changes/s; %s)\n", server.BaseURL(), *pods, *namespaces, *churn, what)
 

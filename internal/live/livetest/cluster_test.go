@@ -31,7 +31,11 @@ func listAll(t *testing.T, s *Server, path string) []any {
 	for {
 		p := path
 		if next != "" {
-			p += "?continue=" + next
+			sep := "?"
+			if strings.Contains(p, "?") {
+				sep = "&"
+			}
+			p += sep + "continue=" + next
 		}
 		code, body := getJSON(t, s, p)
 		if code != 200 {
