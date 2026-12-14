@@ -84,6 +84,7 @@ type Backend struct {
 
 	port     atomic.Int64
 	closed   atomic.Bool
+	closing  sync.Once // runs the Closing hooks before closed is set
 	srv      *http.Server
 	listener net.Listener
 
@@ -129,12 +130,14 @@ func New(opts Options) *Backend {
 }
 
 // Hooks let a feature package take part in a Backend's life: New runs at the end of New, Start
-// once the listener is up, Close after Close has cancelled the tracked runs and killed the child
-// processes. Features register them from init() with RegisterHooks.
+// once the listener is up, Closing once at the start of Close while commands still run (it must
+// return within a few seconds: quit waits for it), Close after Close has cancelled the tracked runs
+// and killed the child processes. Features register them from init() with RegisterHooks.
 type Hooks struct {
-	New   func(b *Backend)
-	Start func(b *Backend)
-	Close func(b *Backend)
+	New     func(b *Backend)
+	Start   func(b *Backend)
+	Closing func(b *Backend)
+	Close   func(b *Backend)
 }
 
 var hooks []Hooks
@@ -271,6 +274,13 @@ func (b *Backend) connection() Connection {
 
 // Close stops the listener and every child process.
 func (b *Backend) Close() error {
+	b.closing.Do(func() {
+		for _, h := range hooks {
+			if h.Closing != nil {
+				h.Closing(b)
+			}
+		}
+	})
 	if !b.closed.CompareAndSwap(false, true) {
 		return nil
 	}

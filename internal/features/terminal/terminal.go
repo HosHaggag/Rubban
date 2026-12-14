@@ -117,10 +117,58 @@ func stateOf(b Backend) *terminalState {
 
 func init() {
 	server.RegisterHooks(server.Hooks{
-		New:   func(b *server.Backend) { wipeTerminals(b) },
-		Close: func(b *server.Backend) { closeTerminals(b) },
+		New:     func(b *server.Backend) { wipeTerminals(b) },
+		Closing: func(b *server.Backend) { removeDebugPodsOnQuit(b, quitDeleteWait) },
+		Close:   func(b *server.Backend) { closeTerminals(b) },
 	})
 	server.RegisterStream("/api/terminal", func(b *server.Backend, w http.ResponseWriter, r *http.Request) { serveTerminal(b, w, r) })
+}
+
+// quitDeleteWait bounds how long quitting waits for the debug pods of open node shells to be deleted.
+const quitDeleteWait = 5 * time.Second
+
+// removeDebugPodsOnQuit deletes the debug pod of every node shell still open when Rubban quits; a
+// closed tab deletes its own (removeDebugPod), but once the Backend is closed no command may run.
+// The deletes run in parallel with --wait=false, and quit waits at most `wait` for them. A failure
+// is logged: the pod is left behind as it was before.
+func removeDebugPodsOnQuit(b Backend, wait time.Duration) {
+	t := stateOf(b)
+	t.mu.Lock()
+	sessions := make([]*terminalSession, 0, len(t.sessions))
+	for s := range t.sessions {
+		sessions = append(sessions, s)
+	}
+	t.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, s := range sessions {
+		s.mu.Lock()
+		pod := s.debugPod
+		s.debugPod = ""
+		s.mu.Unlock()
+		if pod == "" || s.plan == nil {
+			continue
+		}
+		args, err := validate.ContextArgs(s.plan.kubeCtx)
+		if err != nil {
+			continue
+		}
+		args = append(args, "--namespace=kube-system", "delete", "pod", pod, "--wait=false", "--ignore-not-found=true")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := b.Kube(ctx, args, server.RunOptions{Timeout: wait}); err != nil {
+				b.Logger().Warn("Could not delete the node shell pod "+pod+" on quit: "+apierr.ShortError(err), nil)
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 func terminalsDir(b Backend) string { return filepath.Join(b.DataDir(), "terminals") }

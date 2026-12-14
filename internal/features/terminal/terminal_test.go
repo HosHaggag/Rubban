@@ -518,7 +518,7 @@ func TestTerminalNodeShellImageAndNoPodMeansNoDelete(t *testing.T) {
 	}
 }
 
-func TestTerminalDebugPodIsNotDeletedWhenBackendIsClosed(t *testing.T) {
+func TestTerminalQuitDeletesTheDebugPodOfAnOpenNodeShell(t *testing.T) {
 	t.Setenv("RUBBAN_DISABLE_PTY", "")
 	tb := newTermBackend(t)
 	tc := dialTerm(t, tb.conn, url.Values{"context": {"dev"}, "node": {"n1"}})
@@ -528,8 +528,27 @@ func TestTerminalDebugPodIsNotDeletedWhenBackendIsClosed(t *testing.T) {
 	tb.b.Close()
 	waitUntil(t, "kill on backend close", func() bool { _, _, k := proc.state(); return k })
 	tc.awaitClose()
-	time.Sleep(100 * time.Millisecond)
-	if calls := tb.kubectlCalls(); len(calls) != 0 {
+	calls := tb.kubectlCalls()
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0], args("--context=dev", "--namespace=kube-system", "delete", "pod", "node-debugger-n1-xyz12", "--wait=false", "--ignore-not-found=true")) {
+		t.Fatalf("%q", calls)
+	}
+}
+
+func TestTerminalQuitIsNotHeldUpByAClusterThatDoesNotAnswer(t *testing.T) {
+	t.Setenv("RUBBAN_DISABLE_PTY", "")
+	tb := newTermBackend(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	tb.handler = func(args []string) server.Result { <-release; return server.Result{} }
+	tc := dialTerm(t, tb.conn, url.Values{"context": {"dev"}, "node": {"n1"}})
+	tb.spawner.proc(t, 0).out <- []byte("debugging pod node-debugger-n1-xyz12 with\n")
+	tc.awaitOutput("xyz12")
+	started := time.Now()
+	tb.b.Close()
+	if took := time.Since(started); took > 6*time.Second {
+		t.Fatalf("quit waited %v for the cluster", took)
+	}
+	if calls := tb.kubectlCalls(); len(calls) != 1 || !containsArg(calls[0], "delete") {
 		t.Fatalf("%q", calls)
 	}
 }
