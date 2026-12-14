@@ -308,7 +308,20 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			matching = append(matching, o)
 		}
 	}
-	sort.Slice(matching, func(i, j int) bool { return keyOf(matching[i]) < keyOf(matching[j]) })
+	// Keys once per object, not twice per comparison: at 10,000 pods the formatting inside the
+	// comparison was half of every page's time, and the store lock is held meanwhile.
+	order := make([]int, len(matching))
+	keyAt := make([]string, len(matching))
+	for i, o := range matching {
+		order[i] = i
+		keyAt[i] = keyOf(o)
+	}
+	sort.Slice(order, func(i, j int) bool { return keyAt[order[i]] < keyAt[order[j]] })
+	sorted := make([]Object, len(matching))
+	for i, at := range order {
+		sorted[i] = matching[at]
+	}
+	matching = sorted
 	rv := s.rv
 	pageSize := s.pageSize
 	s.mu.Unlock()
