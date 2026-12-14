@@ -10,11 +10,11 @@ import (
 var secondWave = []Incident{
 	{"unschedulable-memory", "pods", "Unschedulable", true, "scheduled", "no node has enough memory"},
 	{"unschedulable-selector", "pods", "Unschedulable", true, "scheduled", "the nodeSelector matches no node"},
-	{"unschedulable-claim", "pods", "", false, "", "its claim is not bound (Problems folds it into unschedulable's row: T-012)"},
+	{"unschedulable-claim", "pods", "Unschedulable", true, "scheduled", "its claim is not bound"},
 	{"unschedulable-anti-affinity", "pods", "Unschedulable", true, "scheduled", "pod anti-affinity leaves no node"},
 	{"unschedulable-spread", "pods", "Unschedulable", true, "scheduled", "topology spread constraints leave no node"},
 	{"unschedulable-volume-zone", "pods", "Unschedulable", true, "scheduled", "its volume is in another zone"},
-	{"unschedulable-ports", "pods", "", false, "", "the host port is taken on every node (folded like unschedulable-claim)"},
+	{"unschedulable-ports", "pods", "Unschedulable", true, "scheduled", "the host port is taken on every node"},
 	{"unschedulable-max-pods", "pods", "Unschedulable", true, "scheduled", "every node is at its pod limit"},
 	{"stranded", "deployments", "0/2 available", true, "node", "both pods run on node-down, which stopped reporting"},
 	{"svc-no-endpoints", "services", "", true, "matches no pod", "the selector matches no pod"},
