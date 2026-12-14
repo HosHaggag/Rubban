@@ -47,7 +47,7 @@ The **Timeline** view answers the first question of every incident: rollouts (wi
 
 ### Why it is failing, in plain words
 
-Open an unhealthy pod or workload and its details start with a **Diagnosis**: what is wrong, the likely cause and the next step. It reads exit codes, image pull errors, missing ConfigMaps and Secrets, probes aimed at the wrong port and requests larger than any node, and puts **Logs of the crashed run**, **Events** or **Roll back** one click away. Every list marks the rows that need attention and offers **Healthy · Degraded · Failing** filters.
+Open an unhealthy pod or workload and its details start with a **Diagnosis**: what is wrong, the likely cause and the next step. It reads exit codes, image pull errors, missing ConfigMaps and Secrets, probes aimed at the wrong port and requests larger than any node, and puts **Logs of the crashed run**, **Events** or **Roll back** one click away. Every list marks the rows that need attention and offers **Healthy · Degraded · Failing** filters. [docs/diagnosis.md](docs/diagnosis.md) lists every explanation and what it needs to see.
 
 ### Production and staging, side by side
 
@@ -530,7 +530,7 @@ internal/mcp/      MCP bridge
 ui/                The interface (plain ES modules, no build step) and its styles, embedded into the binary
 scripts/           Installers (Install-Rubban.ps1, Install-Rubban.command), the UI benchmark, the regression and SAST scripts
 test/e2e/          The browser test (npm run test:e2e) against the fake API server
-docs/              Performance notes and measurements (perf.md)
+docs/              Performance notes and measurements (perf.md), the Diagnosis catalogue (diagnosis.md)
 assets/            Icons (.ico for Windows, .icns for macOS, .svg/.png)
 ```
 
