@@ -19,4 +19,5 @@ import (
 	_ "github.com/HosHaggag/rubban/internal/features/snapshot"
 	_ "github.com/HosHaggag/rubban/internal/features/terminal"
 	_ "github.com/HosHaggag/rubban/internal/features/timeline"
+	_ "github.com/HosHaggag/rubban/internal/features/volumes"
 )

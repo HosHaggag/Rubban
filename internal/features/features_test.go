@@ -32,6 +32,7 @@ func TestEveryFeatureRegistersItsRoutes(t *testing.T) {
 		{"GET", "/api/rabbitmq"},
 		{"GET", "/api/logs/tail"},
 		{"GET", "/api/timeline/config"},
+		{"GET", "/api/volumes"},
 	} {
 		var body any
 		if c.method == "POST" {
