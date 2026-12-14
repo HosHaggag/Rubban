@@ -3,7 +3,7 @@
 // The placement logic lives in capacity-core.js; this module only draws it.
 import { state, hooks, el, button, badge, info, page, actions, table, section, readStore, writeStore } from './kit.js';
 import { formatCPU, formatBytes, formatPercent } from './format.js';
-import { buildModel, simulateDrain, fragmentation, explainPlacement, squarify, tileValues, namespaceColors, taintText } from './capacity-core.js';
+import { buildModel, simulateDrain, fragmentation, explainPlacement, squarify, tileValues, namespaceColors, taintText, nodeCardKey, nodeCardShape } from './capacity-core.js';
 import { drainDialog, selectionFor } from './ops.js';
 
 const PALETTE_SIZE = 10;
@@ -120,26 +120,34 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       node && result?.drained.includes(node) ? (where ? `Drain: would move to ${where.to}` : stuck ? `Drain: would not fit (${stuck.message})` : facts.kind === 'daemonset' ? 'Drain: DaemonSet pod, stays' : facts.kind === 'mirror' ? 'Drain: static pod, stays' : facts.kind === 'unmanaged' ? 'Drain: no controller, deleted for good' : '') : '',
     ];
   }
-  function tiles(entry) {
+  function tiles(entry, disposers, restyles) {
     const pods = entry.pods;
     const height = Math.round(Math.max(56, Math.min(220, 26 * Math.sqrt(pods.length || 1))));
     const box = el('div', { class: 'cap-tiles', style: `height:${height}px` });
     if (!pods.length) { box.append(el('div', { class: 'cap-tiles-empty', text: 'No running pods' })); return box; }
     const values = tileValues(pods, view.basis);
-    const nodes = pods.map((facts, index) => {
+    const current = [...pods]; // the facts each tile shows now; restyle() replaces them in place
+    const style = (tile, facts) => {
       const dim = view.highlight && facts.namespace !== view.highlight;
       const moving = result?.drained.includes(entry.name);
       const fate = moving ? (result.unplaced.some(p => p.key === facts.key) ? 'stuck' : result.placed.some(p => p.key === facts.key) ? 'moves' : '') : '';
-      const tile = el('button', { type: 'button', class: `cap-tile${facts.problem ? ' problem' : ''}${dim ? ' dim' : ''}${fate ? ` ${fate}` : ''}`, style: `--ns:${colorOf(facts.namespace)}`, 'data-key': facts.key, 'aria-label': `${facts.namespace}/${facts.name}${facts.problem ? `, ${facts.problem}` : ''}, requests ${formatCPU(facts.requests.cpu)} CPU and ${formatBytes(facts.requests.memory)} memory` },
+      const tiny = tile.classList.contains('tiny');
+      tile.className = `cap-tile${facts.problem ? ' problem' : ''}${dim ? ' dim' : ''}${fate ? ` ${fate}` : ''}${tiny ? ' tiny' : ''}`;
+      tile.setAttribute('aria-label', `${facts.namespace}/${facts.name}${facts.problem ? `, ${facts.problem}` : ''}, requests ${formatCPU(facts.requests.cpu)} CPU and ${formatBytes(facts.requests.memory)} memory`);
+    };
+    const nodes = pods.map((facts, index) => {
+      const tile = el('button', { type: 'button', class: 'cap-tile', style: `--ns:${colorOf(facts.namespace)}`, 'data-key': facts.key },
         el('span', { class: 'cap-tile-name', text: facts.name }));
-      const show = () => tip.show(tile, tileLines(facts, entry.name));
+      style(tile, facts);
+      const show = () => tip.show(tile, tileLines(current[index], entry.name));
       tile.addEventListener('mouseenter', show); tile.addEventListener('focus', show);
       tile.addEventListener('mouseleave', tip.hide); tile.addEventListener('blur', tip.hide);
-      tile.addEventListener('click', () => { tip.hide(); hooks.showResource(facts.pod, 'pods'); });
+      tile.addEventListener('click', () => { tip.hide(); hooks.showResource(current[index].pod, 'pods'); });
       tile.dataset.index = String(index);
       return tile;
     });
     box.append(...nodes);
+    restyles.push(next => next.pods.forEach((facts, index) => { current[index] = facts; style(nodes[index], facts); }));
     // Laid out at the box's real size, again whenever the card is resized.
     let laid = '';
     const layout = () => {
@@ -153,7 +161,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       }
     };
     layout();
-    if (typeof ResizeObserver !== 'undefined') { const observer = new ResizeObserver(layout); observer.observe(box); signal.addEventListener('abort', () => observer.disconnect(), { once: true }); }
+    if (typeof ResizeObserver !== 'undefined') { const observer = new ResizeObserver(layout); observer.observe(box); disposers.push(() => observer.disconnect()); }
     return box;
   }
   function stateBadges(entry) {
@@ -164,7 +172,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     if (entry.taints.length) { const node = badge(plural(entry.taints.length, 'taint'), 'info'); node.title = entry.taints.map(taintText).join('\n'); out.push(node); }
     return out;
   }
-  function nodeCard(entry) {
+  function nodeCard(entry, disposers, restyles) {
     const sample = usage.node(entry.name);
     const drained = result?.drained.includes(entry.name);
     const destination = result?.destinations.find(d => d.name === entry.name && d.incoming.length);
@@ -180,7 +188,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       bar({ label: 'CPU', kind: 'cpu', allocatable: entry.allocatable.cpu, requested: entry.requested.cpu, incoming: incoming?.cpu || 0, used: sample ? sample.cpu : NaN }),
       bar({ label: 'Memory', kind: 'memory', allocatable: entry.allocatable.memory, requested: entry.requested.memory, incoming: incoming?.memory || 0, used: sample ? sample.memory : NaN }),
       bar({ label: 'Pods', kind: 'pods', allocatable: entry.allocatable.pods, requested: entry.requested.pods, incoming: incoming?.pods || 0 }),
-      tiles(entry),
+      tiles(entry, disposers, restyles),
       el('footer', { class: 'cap-node-foot' },
         el('label', { class: 'inline-label' }, check, 'Pick for drain simulation'),
         el('span', { class: 'muted', text: entry.finished ? `${plural(entry.finished, 'finished pod')} not counted` : '' })));
@@ -272,6 +280,43 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
   }
 
   // ---- Drawing ----------------------------------------------------------------------------------
+  // A node card is rebuilt only when what it shows changed (nodeCardKey): with thousands of pods a
+  // pod change used to rebuild and lay out every card and tile several times a second.
+  let nodeCards = new Map(); // node name -> { key, node, dispose }
+  signal.addEventListener('abort', () => { for (const card of nodeCards.values()) card.dispose(); nodeCards = new Map(); }, { once: true });
+  function cardView(entry) {
+    const drained = Boolean(result?.drained.includes(entry.name));
+    const destination = result?.destinations.find(d => d.name === entry.name && d.incoming.length);
+    const fateOf = key => (drained ? (result.unplaced.some(p => p.key === key) ? 'stuck' : result.placed.some(p => p.key === key) ? 'moves' : '') : '');
+    return { sample: usage.node(entry.name), picked: pick.nodes.has(entry.name), drained, incoming: destination ? { cpu: destination.after.cpu - destination.before.cpu, memory: destination.after.memory - destination.before.memory, pods: destination.after.pods - destination.before.pods } : null, highlight: view.highlight, basis: view.basis, colorOf, fateOf };
+  }
+  function drawCards() {
+    if (!model.nodes.length) {
+      for (const card of nodeCards.values()) card.dispose();
+      nodeCards = new Map();
+      grid.replaceChildren(el('div', { class: 'list-note', text: 'This cluster reports no nodes.' }));
+      return;
+    }
+    const next = new Map();
+    const nodes = model.nodes.map(entry => {
+      const cardState = cardView(entry);
+      const key = nodeCardKey(entry, cardState);
+      const shape = nodeCardShape(entry, cardState);
+      const old = nodeCards.get(entry.name);
+      if (old && old.key === key) { next.set(entry.name, old); return old.node; }
+      // Only a pod's problem or drain fate changed: restyle its tiles, keep the layout.
+      if (old && old.shape === shape) { for (const restyle of old.restyles) restyle(entry); old.key = key; next.set(entry.name, old); return old.node; }
+      old?.dispose();
+      const disposers = []; const restyles = [];
+      const card = { key, shape, restyles, node: nodeCard(entry, disposers, restyles), dispose: () => { for (const dispose of disposers) dispose(); } };
+      next.set(entry.name, card);
+      return card.node;
+    });
+    for (const [name, card] of nodeCards) if (!next.has(name)) card.dispose();
+    nodeCards = next;
+    const current = grid.children;
+    if (current.length !== nodes.length || nodes.some((node, index) => current[index] !== node)) grid.replaceChildren(...nodes);
+  }
   function draw() {
     if (!data.nodes || !data.pods) return;
     model = buildModel(data.nodes, data.pods);
@@ -283,13 +328,15 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     summary();
     drawSimulator();
     drawLegend();
-    grid.replaceChildren(...(model.nodes.length ? model.nodes.map(nodeCard) : [el('div', { class: 'list-note', text: 'This cluster reports no nodes.' })]));
+    drawCards();
     drawWaiting();
     if (focused) grid.querySelector(`.cap-tile[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     notes.replaceChildren(...[...errors.values()].map(message => info(message, 'error')));
   }
+  // A capacity picture does not need to follow every pod change: at most one redraw a second.
+  const REDRAW_MS = 1000;
   let pending = null;
-  const schedule = () => { if (!pending) pending = setTimeout(() => { pending = null; draw(); }, 300); };
+  const schedule = () => { if (!pending) pending = setTimeout(() => { pending = null; draw(); }, REDRAW_MS); };
   signal.addEventListener('abort', () => clearTimeout(pending), { once: true });
   const resync = consumeResync();
   const subscribe = (resource, onItems, optional = false) => liveList({ resource, context, namespace: '*', signal, resync,

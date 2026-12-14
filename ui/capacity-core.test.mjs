@@ -320,3 +320,22 @@ test('namespace colours are stable and distinct until the palette runs out', () 
   assert.notEqual(busy.get('shop'), busy.get('rollouts'));
   assert.ok(![...busy].some(([name, slot]) => name !== 'rollouts' && slot === busy.get('rollouts')));
 });
+
+test('a node card key changes only with what the card shows', async () => {
+  const { nodeCardKey } = await import('./capacity-core.js');
+  const node = name => ({ metadata: { name, labels: {} }, status: { conditions: [{ type: 'Ready', status: 'True' }], allocatable: { cpu: '4', memory: '16Gi', pods: '110' } }, spec: {} });
+  const pod = (name, nodeName, extra = {}) => ({ metadata: { name, namespace: 'shop', uid: name }, spec: { nodeName, containers: [{ name: 'app', resources: { requests: { cpu: '100m', memory: '64Mi' } } }] }, status: { phase: 'Running', ...extra } });
+  const keys = pods => Object.fromEntries(buildModel([node('n1'), node('n2')], pods).nodes.map(entry => [entry.name, nodeCardKey(entry, { colorOf: () => 1 })]));
+  const before = keys([pod('a', 'n1'), pod('b', 'n2')]);
+  assert.deepEqual(keys([pod('a', 'n1'), pod('b', 'n2')]), before, 'the same data rebuilt gives the same keys');
+  const crash = keys([pod('a', 'n1'), pod('b', 'n2', { containerStatuses: [{ name: 'app', state: { waiting: { reason: 'CrashLoopBackOff' } } }] })]);
+  assert.equal(crash.n1, before.n1, 'a change on n2 leaves n1 alone');
+  assert.notEqual(crash.n2, before.n2);
+  const { nodeCardShape } = await import('./capacity-core.js');
+  const shapes = pods => Object.fromEntries(buildModel([node('n1'), node('n2')], pods).nodes.map(entry => [entry.name, nodeCardShape(entry, { colorOf: () => 1, fateOf: () => 'moves' })]));
+  assert.equal(shapes([pod('a', 'n1'), pod('b', 'n2', { containerStatuses: [{ name: 'app', state: { waiting: { reason: 'CrashLoopBackOff' } } }] })]).n2, shapes([pod('a', 'n1'), pod('b', 'n2')]).n2, 'a problem changes the style, not the layout');
+  assert.notEqual(shapes([pod('a', 'n1'), pod('c', 'n1')]).n1, shapes([pod('a', 'n1')]).n1, 'a new pod changes the layout');
+  const entry = buildModel([node('n1')], [pod('a', 'n1')]).nodes[0];
+  assert.notEqual(nodeCardKey(entry, { sample: { cpu: 1, memory: 2 } }), nodeCardKey(entry, { sample: { cpu: 1.5, memory: 2 } }));
+  assert.notEqual(nodeCardKey(entry, { picked: true }), nodeCardKey(entry, {}));
+});

@@ -484,3 +484,21 @@ export function namespaceColors(names, size) {
   }
   return out;
 }
+
+// Everything a node card shows, as one string: the Capacity view rebuilds a card only when this
+// changes, so a pod change elsewhere costs nothing here. view: { sample, picked, drained, incoming,
+// highlight, basis, colorOf(namespace), fateOf(podKey) }.
+export function nodeCardKey(entry, view = {}) {
+  const round = n => (Number.isFinite(n) ? Math.round(n * 1000) / 1000 : '');
+  const head = [entry.name, entry.ready, entry.cordoned, entry.pressures.join(','), entry.taints.length, entry.roles.join(','), entry.zone, entry.instanceType,
+    entry.allocatable.cpu, entry.allocatable.memory, entry.allocatable.pods, round(entry.requested.cpu), entry.requested.memory, entry.requested.pods, entry.finished,
+    round(view.sample?.cpu), view.sample?.memory ?? '', view.picked ? 1 : 0, view.drained ? 1 : 0, view.incoming ? `${round(view.incoming.cpu)}/${view.incoming.memory}/${view.incoming.pods}` : '', view.highlight || '', view.basis || ''].join('|');
+  const pods = entry.pods.map(p => `${p.key}:${p.problem || ''}:${round(p.requests.cpu)}:${p.requests.memory}:${view.colorOf ? view.colorOf(p.namespace) : ''}:${view.fateOf ? view.fateOf(p.key) : ''}`).join(';');
+  return `${head}#${pods}`;
+}
+
+// The part of nodeCardKey that decides the card's layout: the same as the key without each pod's
+// problem and drain fate. When only those differ, the card's tiles are restyled in place.
+export function nodeCardShape(entry, view = {}) {
+  return nodeCardKey({ ...entry, pods: entry.pods.map(p => ({ ...p, problem: '' })) }, { ...view, fateOf: null });
+}
