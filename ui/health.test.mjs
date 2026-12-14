@@ -38,3 +38,14 @@ test('facet chips classify each item once and remember it by the object', async 
   assert.equal(reads, seen, 'the second look is a lookup');
   assert.equal(healthFacets('configmaps'), null);
 });
+
+test('a volume claim that is nearly full or stuck deleting is not a green row', async () => {
+  const { healthTone } = await import('./health.js');
+  const bound = { status: { phase: 'Bound' }, metadata: {} };
+  assert.equal(healthTone('persistentvolumeclaims', bound), 'good');
+  assert.equal(healthTone('persistentvolumeclaims', bound, { fill: 'warning' }), 'warn');
+  assert.equal(healthTone('persistentvolumeclaims', bound, { fill: 'critical' }), 'bad');
+  assert.equal(healthTone('persistentvolumeclaims', { status: { phase: 'Bound' }, metadata: { deletionTimestamp: '2026-12-14T10:00:00Z' } }), 'warn');
+  assert.equal(healthTone('persistentvolumeclaims', { status: { phase: 'Pending' }, metadata: {} }), 'warn');
+  assert.equal(healthTone('persistentvolumeclaims', { status: { phase: 'Lost' }, metadata: {} }), 'bad');
+});

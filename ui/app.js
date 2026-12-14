@@ -26,6 +26,7 @@ import { searchContexts, groupByKind, resultDetail, searchable } from './search.
 import { permissionText, scopeText, groupByFeature, asText, summary } from './access.js';
 import { createForwardsPoller, statusText, statusLevel } from './forwards.js';
 import { healthTone, healthFacets } from './health.js';
+import { volumeFill } from './volumes-core.js';
 import { diagnosisCard } from './diagnosis-view.js';
 import { explainError, clusterDown } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
@@ -1036,7 +1037,9 @@ async function resourcePage(tab) {
   root.classList.add('fill-page');
   if (resource === 'secrets') root.append(info('Secret names, types and keys are listed here. Values are fetched only when you reveal them in a secret’s details.'));
   const strip = el('div', { class: 'usage-strip' });
-  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.version()}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: item => healthTone(resource, item), facets: healthFacets(resource), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase()}…` });
+  // Volume claims also take their fill into account (from /api/volumes, once it arrives).
+  const toneOf = resource === 'persistentvolumeclaims' ? item => healthTone(resource, item, { fill: volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.level || '' }) : item => healthTone(resource, item);
+  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.version()}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase()}…` });
   root.append(strip, view);
   let items = [];
   // The totals strip sums every pod: at most once a second on a busy list.

@@ -43,7 +43,9 @@ export function workloadState(resource, item) {
 
 const WORKLOADS = new Set(['deployments', 'statefulsets', 'daemonsets', 'replicasets', 'replicationcontrollers']);
 
-export function healthTone(resource, item) {
+// `fill`: for a volume claim, how full it is ('critical', 'warning' or ''; volumes-core.js), so a
+// claim that Problems calls almost full is not a green row in the list.
+export function healthTone(resource, item, { fill = '' } = {}) {
   if (!item || typeof item !== 'object') return '';
   if (resource === 'pods') return podTone(item);
   if (WORKLOADS.has(resource)) {
@@ -64,7 +66,11 @@ export function healthTone(resource, item) {
     if (conditions.some(c => c.type !== 'Ready' && c.status === 'True')) return 'warn';
     return item.spec?.unschedulable ? 'warn' : 'good';
   }
-  if (resource === 'persistentvolumeclaims') return item.status?.phase === 'Bound' ? 'good' : item.status?.phase === 'Lost' ? 'bad' : 'warn';
+  if (resource === 'persistentvolumeclaims') {
+    if (item.status?.phase === 'Lost' || fill === 'critical') return 'bad';
+    if (item.metadata?.deletionTimestamp || fill === 'warning' || item.status?.phase !== 'Bound') return 'warn';
+    return 'good';
+  }
   if (resource === 'events') return item.type === 'Warning' ? 'warn' : '';
   if (resource === 'applications.argoproj.io') {
     const health = item.status?.health?.status; const sync = item.status?.sync?.status;
@@ -77,13 +83,15 @@ export function healthTone(resource, item) {
 
 const FACET_KINDS = new Set(['pods', 'jobs', 'nodes', 'persistentvolumeclaims', 'applications.argoproj.io', ...WORKLOADS]);
 // Filter chips for a list: only for kinds whose health we can tell.
-export function healthFacets(resource) {
+// `toneOf`: the list's own tone for an item when it knows more than the object (volume fill); then
+// tones are not cached by object, since that knowledge changes without the object changing.
+export function healthFacets(resource, toneFor = null) {
   if (!FACET_KINDS.has(resource)) return null;
   const words = resource === 'pods' ? ['Running', 'Pending / not ready', 'Failing'] : resource === 'nodes' ? ['Ready', 'Pressure / cordoned', 'Not ready'] : ['Healthy', 'Degraded', 'Failing'];
   // A live list hands the same objects back on every batch until they change, so an item's tone is
   // remembered by the object: counting the chips of 10,000 pods then costs one lookup each.
   const tones = new WeakMap();
-  const toneOf = item => { let tone = tones.get(item); if (tone === undefined) { tone = healthTone(resource, item); tones.set(item, tone); } return tone; };
+  const toneOf = toneFor || (item => { let tone = tones.get(item); if (tone === undefined) { tone = healthTone(resource, item); tones.set(item, tone); } return tone; });
   const facets = [
     { id: 'good', label: words[0], tone: 'good', test: item => toneOf(item) === 'good' },
     { id: 'warn', label: words[1], tone: 'warn', test: item => toneOf(item) === 'warn' },
