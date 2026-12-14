@@ -402,7 +402,7 @@ function problemsPage() {
     const pods = problem.pods || [];
     const kindText = pods.length ? `${kindLabel(problem.resource)} · ${pods.length} ${kindLabel('pods')}${pods.length === 1 ? '' : 's'}` : many ? `${problem.members.length} ${kindLabel(problem.resource)}s of ${problem.owner}` : kindLabel(problem.resource);
     const tooltip = pods.length ? `${problem.detail || ''}\n\n${pods.map(member => member.name).join('\n')}` : many ? `${problem.detail || ''}\n\n${problem.members.map(member => member.name).join('\n')}` : problem.detail;
-    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'button', tabindex: '0', title: tooltip },
+    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'button', tabindex: '0', 'data-key': problem.id, title: tooltip },
       el('i', { class: `severity-dot ${problem.severity}`, title: problem.severity }),
       el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: kindText }), el('strong', { text: many ? problem.owner : problem.name })),
       el('span', { class: 'problem-ns muted', text: problem.namespace }),
@@ -1429,7 +1429,7 @@ async function showResource(item, resource, options = {}) {
   const opening = $('#drawer').classList.contains('hidden');
   // Remember where the details were opened from (a list row is re-created by live updates, so
   // keep its key too) and move the keyboard into the drawer; closing it brings focus back.
-  if (opening) { const from = document.activeElement; drawerReturn = from && from !== document.body ? { node: from, key: from.closest?.('tr[data-key]')?.dataset.key || '' } : null; }
+  if (opening) { const from = document.activeElement; drawerReturn = from && from !== document.body ? { node: from, key: from.closest?.(RETURN_ROWS)?.dataset.key || '' } : null; }
   state.selected = selected; $('#drawer').classList.remove('hidden');
   if (opening) $('#drawer-name').focus({ preventScroll: true });
   $('#drawer-kind').textContent = `${item.kind || resource} · ${item.metadata?.namespace || 'cluster scoped'}`; $('#drawer-name').textContent = selected.name;
@@ -1445,13 +1445,15 @@ async function showResource(item, resource, options = {}) {
   } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Could not load this resource')); }
 }
 let drawerReturn = null;
+// Rows that live updates re-create: list rows and Problems rows carry a key to be found again by.
+const RETURN_ROWS = 'tr[data-key], .problem-row[data-key]';
 function closeDrawer({ restoreFocus = false } = {}) {
   const wasOpen = !$('#drawer').classList.contains('hidden');
   state.selected = null; state.drawerHistory = [];
   $('#drawer').classList.add('hidden'); $('#drawer-back').classList.add('hidden');
   const back = drawerReturn; drawerReturn = null;
   if (!restoreFocus || !wasOpen) return;
-  const row = back?.key ? [...document.querySelectorAll('#main tr[data-key]')].find(tr => tr.dataset.key === back.key) : null;
+  const row = back?.key ? [...document.querySelectorAll(`#main :is(${RETURN_ROWS})`)].find(node => node.dataset.key === back.key) : null;
   const target = back?.node?.isConnected ? back.node : row || $('#main');
   target.focus({ preventScroll: Boolean(row || back?.node?.isConnected) });
 }

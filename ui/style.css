@@ -773,6 +773,7 @@ input.narrow{width:70px;padding:4px 8px}
 .problem-cluster{display:flex;align-items:center;gap:8px;margin:14px 0 4px;font-size:12.5px}
 .problem-row{display:grid;grid-template-columns:12px minmax(160px,1.3fr) 110px minmax(200px,2fr) 50px auto;align-items:center;gap:12px;padding:7px 10px;border-bottom:1px solid var(--line-soft);cursor:pointer;font-size:12px}
 .problem-row:hover,.problem-row:focus{background:var(--hover);outline:0}
+.problem-row:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
 .problem-what{display:flex;flex-direction:column;min-width:0}
 .problem-kind{font-size:10.5px;color:var(--dim)}
 .problem-what strong,.problem-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
