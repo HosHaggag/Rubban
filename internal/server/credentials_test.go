@@ -164,4 +164,3 @@ func TestTagCredentialsKeepsExistingCodeAndIgnoresOtherErrors(t *testing.T) {
 		t.Fatal("clearAuth")
 	}
 }
-

@@ -1,4 +1,7 @@
-package server
+// Package logs serves /api/logs: one container's log stream, or, for a label selector, every
+// container of every matching pod at once. It also builds the kubectl logs arguments the incident
+// snapshot reuses (Args).
+package logs
 
 import (
 	"context"
@@ -11,12 +14,24 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/procutil"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
 
-// LogArgs builds the kubectl logs command for a /api/logs request.
-func LogArgs(query map[string]string) ([]string, error) {
+// Backend is what this package needs from the server.
+type Backend interface {
+	server.WebSockets
+	server.Cluster
+	server.Tools
+	server.Credentials
+	server.Processes
+	server.Children
+	RunnerInjected() bool
+}
+
+// Args builds the kubectl logs command for a /api/logs request.
+func Args(query map[string]string) ([]string, error) {
 	get := func(k string) any {
 		if v, ok := query[k]; ok {
 			return v
@@ -95,9 +110,11 @@ func LogArgs(query map[string]string) ([]string, error) {
 	return args, nil
 }
 
-func init() { RegisterStream("/api/logs", (*Backend).serveLogs) }
+func init() {
+	server.RegisterStream("/api/logs", func(b *server.Backend, w http.ResponseWriter, r *http.Request) { serveLogs(b, w, r) })
+}
 
-func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
+func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 	conn, err := b.AcceptWS(w, r)
 	if err != nil {
 		return
@@ -116,10 +133,10 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	// A selector follows every pod of the workload, new ones included.
 	if query["selector"] != "" {
-		b.serveMultiLogs(conn, ctx, cancel, query)
+		serveMultiLogs(b, conn, ctx, cancel, query)
 		return
 	}
-	args, err := LogArgs(query)
+	args, err := Args(query)
 	if err != nil {
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return
@@ -129,7 +146,7 @@ func (b *Backend) serveLogs(w http.ResponseWriter, r *http.Request) {
 		fail(websocket.StatusPolicyViolation, "Invalid log request", err)
 		return
 	}
-	if b.opts.Runner != nil {
+	if b.RunnerInjected() {
 		fail(websocket.StatusInternalError, "Log command failed", apierr.New("The injected runner does not support streaming commands", 503))
 		return
 	}

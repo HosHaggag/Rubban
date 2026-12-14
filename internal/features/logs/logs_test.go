@@ -1,4 +1,4 @@
-package server
+package logs
 
 import (
 	"context"
@@ -6,20 +6,24 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 	"github.com/coder/websocket"
 )
 
 // logBackend is a backend whose pod lists come from the test and whose log readers are fakes.
 type logBackend struct {
 	t       *testing.T
-	b       *Backend
-	conn    Connection
+	b       *server.Backend
+	conn    server.Connection
 	spawner *fwdFakeSpawner
+	hooks   *testHooks
 
 	mu   sync.Mutex
 	pods []map[string]any
@@ -37,22 +41,22 @@ func pod(name, phase string, containers ...string) map[string]any {
 func newLogBackend(t *testing.T, pods ...map[string]any) *logBackend {
 	t.Helper()
 	lb := &logBackend{t: t, pods: pods, spawner: &fwdFakeSpawner{}}
-	runner := func(_ context.Context, _ string, args []string, _ RunOptions) (Result, error) {
+	runner := func(_ context.Context, _ string, args []string, _ server.RunOptions) (server.Result, error) {
 		lb.mu.Lock()
 		defer lb.mu.Unlock()
 		if lb.fail != "" {
-			return Result{Stderr: lb.fail, Code: 1}, nil
+			return server.Result{Stderr: lb.fail, Code: 1}, nil
 		}
 		items := make([]any, len(lb.pods))
 		for i, p := range lb.pods {
 			items[i] = p
 		}
-		return out(map[string]any{"items": items}, 0), nil
+		return servertest.Out(map[string]any{"items": items}, 0), nil
 	}
-	lb.b = New(Options{DataDir: filepath.Join(t.TempDir(), "data"), KubectlPath: "test-kubectl", Runner: runner})
-	lb.b.childSpawn = lb.spawner.spawn
-	lb.b.logPoll = 25 * time.Millisecond
-	lb.b.logRestartDelay = func(int) time.Duration { return 5 * time.Millisecond }
+	lb.b = server.New(server.Options{DataDir: filepath.Join(t.TempDir(), "data"), KubectlPath: "test-kubectl", Runner: runner})
+	lb.hooks = &testHooks{spawn: lb.spawner.spawn, poll: 25 * time.Millisecond, restartDelay: func(int) time.Duration { return 5 * time.Millisecond }}
+	hooksByBackend.Store(lb.b, lb.hooks)
+	t.Cleanup(func() { hooksByBackend.Delete(lb.b) })
 	conn, err := lb.b.Start(0)
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +274,7 @@ func TestMultiLogsRestartCountStartsOverOnceTheReaderProducesOutput(t *testing.T
 
 func TestMultiLogsDoNotRestartAReaderOfAPodThatStoppedRunning(t *testing.T) {
 	lb := newLogBackend(t, pod("web-1", "Running", "app"))
-	lb.b.logRestartDelay = func(int) time.Duration { return 120 * time.Millisecond }
+	lb.hooks.restartDelay = func(int) time.Duration { return 120 * time.Millisecond }
 	lb.dial(logQuery())
 	fwdWaitFor(t, "reader", func() bool { return lb.spawner.count() == 1 })
 	lb.spawner.child(0).exit(0)
@@ -291,7 +295,7 @@ func TestMultiLogsHonourContainerFilterFlagsAndLimit(t *testing.T) {
 	}
 	args := lb.spawner.child(0).args
 	for _, want := range []string{"--container=sidecar", "--timestamps=true", "--since=300s", "--tail=50"} {
-		if !contains(args, want) {
+		if !slices.Contains(args, want) {
 			t.Errorf("missing %s in %v", want, args)
 		}
 	}
@@ -302,7 +306,7 @@ func TestMultiLogsWithoutFollowEndWhenEveryReaderEnded(t *testing.T) {
 	lb := newLogBackend(t, pod("job-1", "Succeeded", "main"), pod("job-2", "Failed", "main"))
 	lc := lb.dial(logQuery("follow", "false", "previous", "false"))
 	fwdWaitFor(t, "readers for finished pods too", func() bool { return lb.spawner.count() == 2 })
-	if !contains(lb.spawner.child(0).args, "--follow=false") {
+	if !slices.Contains(lb.spawner.child(0).args, "--follow=false") {
 		t.Fatalf("%v", lb.spawner.child(0).args)
 	}
 	lb.spawner.child(0).say("done\n")
@@ -357,13 +361,13 @@ func TestMultiLogsReportAFailedPodListAndMarkExpiredCredentials(t *testing.T) {
 	if _, status := lc.isClosed(); status != websocket.StatusInternalError || !strings.Contains(lc.all(), "[error]") {
 		t.Fatalf("status %d %q", status, lc.all())
 	}
-	if lb.b.authOf("dev").Status != "expired" {
-		t.Fatalf("auth %+v", lb.b.authOf("dev"))
+	if lb.b.CredentialStatus("dev") != "expired" {
+		t.Fatalf("auth %+v", lb.b.CredentialStatus("dev"))
 	}
 }
 
 func TestSinglePodLogsKeepTheirOwnPath(t *testing.T) {
-	args, err := LogArgs(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "container": "app", "tail": "10"})
+	args, err := Args(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "container": "app", "tail": "10"})
 	if err != nil || !reflect.DeepEqual(args, []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--follow=true", "--tail=10", "--container=app"}) {
 		t.Fatalf("%v %v", args, err)
 	}

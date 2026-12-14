@@ -12,6 +12,7 @@ import (
 	_ "github.com/HosHaggag/rubban/internal/features/extras"
 	_ "github.com/HosHaggag/rubban/internal/features/forwards"
 	_ "github.com/HosHaggag/rubban/internal/features/helm"
+	_ "github.com/HosHaggag/rubban/internal/features/logs"
 	_ "github.com/HosHaggag/rubban/internal/features/prometheus"
 	_ "github.com/HosHaggag/rubban/internal/features/rabbitmq"
 	_ "github.com/HosHaggag/rubban/internal/features/search"

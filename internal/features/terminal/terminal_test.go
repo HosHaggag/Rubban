@@ -588,7 +588,9 @@ func TestTerminalScopedKubeconfigForLocalShell(t *testing.T) {
 func TestTerminalScopedKubeconfigFailureFailsClosed(t *testing.T) {
 	t.Setenv("RUBBAN_DISABLE_PTY", "")
 	tb := newTermBackend(t)
-	tb.handler = func([]string) server.Result { return server.Result{Stderr: "error: context \"dev\" does not exist", Code: 1} }
+	tb.handler = func([]string) server.Result {
+		return server.Result{Stderr: "error: context \"dev\" does not exist", Code: 1}
+	}
 	tc := dialTerm(t, tb.conn, url.Values{"context": {"dev"}})
 	msg := tc.awaitType("error")
 	if !strings.HasPrefix(msg["error"].(string), "Could not prepare a kubeconfig for dev: ") || !strings.Contains(msg["error"].(string), "does not exist") {
@@ -638,7 +640,9 @@ func TestTerminalDirectoryIsWipedAtStartAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(stale, []byte("{}"), 0o600)
-	b := server.New(server.Options{DataDir: dir, Runner: func(context.Context, string, []string, server.RunOptions) (server.Result, error) { return server.Result{}, nil }})
+	b := server.New(server.Options{DataDir: dir, Runner: func(context.Context, string, []string, server.RunOptions) (server.Result, error) {
+		return server.Result{}, nil
+	}})
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatal("stale kubeconfig survived start")
 	}

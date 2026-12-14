@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/features/logs"
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
@@ -54,7 +55,7 @@ func logTailArgs(query map[string]string) ([]string, error) {
 	params["follow"] = "false"
 	delete(params, "since")
 	delete(params, "timestamps")
-	args, err := server.LogArgs(params)
+	args, err := logs.Args(params)
 	if err != nil {
 		return nil, err
 	}

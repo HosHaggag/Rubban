@@ -1,4 +1,4 @@
-package server
+package logs
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
@@ -21,7 +22,7 @@ import (
 // ({"type":"pods"} and {"type":"reader"}) go out as binary frames, which cannot be mistaken for a log
 // line.
 
-// defaultLogPoll is how often the pod list of a selector is read again (Backend.logPoll overrides it in tests).
+// defaultLogPoll is how often the pod list of a selector is read again (testHooks.poll overrides it in tests).
 const defaultLogPoll = 10 * time.Second
 
 // restartSince is how many seconds back a reader looks when it is started again after its kubectl ended
@@ -129,7 +130,7 @@ type logPod struct {
 
 type logReader struct {
 	pod, container string
-	child          ChildProc
+	child          server.ChildProc
 	buf            string
 	restarted      bool
 	restarts       int  // consecutive restarts without output
@@ -138,7 +139,7 @@ type logReader struct {
 }
 
 type multiLogSession struct {
-	b      *Backend
+	b      Backend
 	conn   *websocket.Conn
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -174,9 +175,26 @@ func (s *multiLogSession) control(v any) {
 	}
 }
 
-func (b *Backend) spawnLogChild(command string, args, env []string, hooks ChildHooks) (ChildProc, error) {
-	if b.childSpawn != nil {
-		return b.childSpawn(command, args, env, hooks)
+// testHooks replace the log readers' process spawning, the pod list refresh and the reader restart
+// delay of one Backend (tests). They were Backend fields before this package moved out.
+type testHooks struct {
+	spawn        server.ChildSpawner
+	poll         time.Duration
+	restartDelay func(n int) time.Duration
+}
+
+var hooksByBackend sync.Map // Backend (the *server.Backend) -> *testHooks
+
+func hooksOf(b Backend) *testHooks {
+	if v, ok := hooksByBackend.Load(b); ok {
+		return v.(*testHooks)
+	}
+	return &testHooks{}
+}
+
+func spawnLogChild(b Backend, command string, args, env []string, hooks server.ChildHooks) (server.ChildProc, error) {
+	if spawn := hooksOf(b).spawn; spawn != nil {
+		return spawn(command, args, env, hooks)
 	}
 	return b.SpawnChild(command, args, env, hooks)
 }
@@ -239,11 +257,11 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 	r.restarted, r.stopped, r.buf = restarted, false, ""
 	s.live++
 	s.mu.Unlock()
-	hooks := ChildHooks{
+	hooks := server.ChildHooks{
 		Output: func(chunk string) { s.emit(r, gen, chunk, false) },
 		Exited: func(code int) { s.readerExited(r, gen, code) },
 	}
-	child, err := s.b.spawnLogChild(s.tool, s.req.readerArgs(pod, container, restarted), s.b.KubeEnv(), hooks)
+	child, err := spawnLogChild(s.b, s.tool, s.req.readerArgs(pod, container, restarted), s.b.KubeEnv(), hooks)
 	if err != nil {
 		s.writeText(fmt.Sprintf("[%s/%s] could not start kubectl logs: %s\n", pod, container, apierr.ShortError(err)))
 		s.mu.Lock()
@@ -274,7 +292,7 @@ func (s *multiLogSession) readerExited(r *logReader, gen int, code int) {
 	again := s.req.follow && !r.stopped && r.restarts < maxReaderRestarts && s.ctx.Err() == nil && running && pod.Phase == "Running"
 	delay := time.Duration(0)
 	if again {
-		delay = s.b.readerDelay(r.restarts)
+		delay = readerDelay(s.b, r.restarts)
 		r.restarts++
 	}
 	s.live-- // a restart is counted again by startReader
@@ -326,7 +344,7 @@ func podsOf(doc kobj.Obj) []logPod {
 // sync reads the pod list and starts readers for new pods and containers and stops readers of pods that
 // are gone. It reports whether the list could be read.
 func (s *multiLogSession) sync() error {
-	doc, err := s.b.ListObjects(s.ctx, s.req.context, "pods", s.req.namespace, ListOptions{LabelSelector: s.req.selector})
+	doc, err := s.b.ListObjects(s.ctx, s.req.context, "pods", s.req.namespace, server.ListOptions{LabelSelector: s.req.selector})
 	if err != nil {
 		return err
 	}
@@ -343,7 +361,7 @@ func (s *multiLogSession) sync() error {
 		}
 	}
 	s.pods = byName
-	var gone []ChildProc
+	var gone []server.ChildProc
 	for key, r := range s.readers {
 		if _, ok := byName[r.pod]; !ok {
 			r.stopped = true
@@ -405,7 +423,7 @@ func (s *multiLogSession) run() error {
 			}
 		}
 	}
-	interval := s.b.logPoll
+	interval := hooksOf(s.b).poll
 	if interval <= 0 {
 		interval = defaultLogPoll
 	}
@@ -424,7 +442,7 @@ func (s *multiLogSession) run() error {
 
 func (s *multiLogSession) killAll() {
 	s.mu.Lock()
-	var children []ChildProc
+	var children []server.ChildProc
 	for _, r := range s.readers {
 		r.stopped = true
 		if r.child != nil {
@@ -437,7 +455,7 @@ func (s *multiLogSession) killAll() {
 	}
 }
 
-func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, cancel context.CancelFunc, query map[string]string) {
+func serveMultiLogs(b Backend, conn *websocket.Conn, ctx context.Context, cancel context.CancelFunc, query map[string]string) {
 	fail := func(code websocket.StatusCode, reason string, err error) {
 		_ = conn.Write(ctx, websocket.MessageText, []byte("[error] "+apierr.ShortError(err)+"\n"))
 		_ = conn.Close(code, reason)
@@ -465,7 +483,7 @@ func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, canc
 	defer s.killAll()
 	if err := s.run(); err != nil {
 		if ctx.Err() == nil {
-			b.noteLogAuth(err, req.context)
+			noteLogAuth(b, err, req.context)
 			fail(websocket.StatusInternalError, "Log command failed", err)
 		}
 		return
@@ -478,13 +496,13 @@ func (b *Backend) serveMultiLogs(conn *websocket.Conn, ctx context.Context, canc
 }
 
 // noteLogAuth records expired credentials found while listing pods for a log stream.
-func (b *Backend) noteLogAuth(err error, kubeContext string) {
-	b.TagCredentials(LiveProblem(err), kubeContext)
+func noteLogAuth(b Backend, err error, kubeContext string) {
+	b.TagCredentials(server.LiveProblem(err), kubeContext)
 }
 
-func (b *Backend) readerDelay(n int) time.Duration {
-	if b.logRestartDelay != nil {
-		return b.logRestartDelay(n)
+func readerDelay(b Backend, n int) time.Duration {
+	if delay := hooksOf(b).restartDelay; delay != nil {
+		return delay(n)
 	}
 	return readerRestartDelay(n)
 }

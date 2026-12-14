@@ -41,7 +41,7 @@ Steps 1 to 3 of the order below are done:
   `Credentials`, `WebSockets`, `Lifecycle`, `ArgoCDPresence`, `Discovery`. A feature that needs
   two of them declares a small local `backend` interface that embeds both.
 - Shared helpers the leaf features needed are exported from the core: `Settle`, `Settled`,
-  `TrimOutput` (actions_util.go), `LogArgs` (ws_logs.go), `FindExecutable` (tools.go),
+  `TrimOutput` (actions_util.go), `LogArgs` (ws_logs.go; now `logs.Args`), `FindExecutable` (tools.go),
   `MetadataOnlyAccept` (routes_metrics.go), `RunError` (runner.go). `parseJSON`/`parseObject`
   stay unexported; features call `kobj.ParseJSON(res.Stdout, label)` directly. `pathEscape` and
   `itoa` were copied (one line each) rather than exported.
@@ -67,7 +67,7 @@ check with a quick grep before moving. The `init()` of a moved file must call
 `server.RegisterRoutes`, and its handler should take the capability interface, not
 `*server.Backend`, so the package's tests can pass a fake.
 
-## Phase 2 (steps 1–4 done, step 5 to do)
+## Phase 2 (steps 1–5 done)
 
 ### The rule
 
@@ -114,7 +114,7 @@ the interface a feature package asks for is the row, not the whole Backend.
 | apply_preview (`apply_preview.go`) | `kube` | – | `Kubectl` (core candidate: it is part of apply) |
 | forwards, done: `internal/features/forwards` (forwards.go, embedproxy.go) | `IsClosed`, `KubeEnv`, `RequireTool`, `TrackRun`, `SpawnChild` | – (`DataDir()`, `Logger()`, `Port()` through `Host`) | `Lifecycle` + `Tools` + `Processes` + `Children` + `Host`; the state is `stateOf(b)` in the package, restored from a `Start` hook. The package exports `Spec`, `ConsoleSpec`, `Opened` and `OpenEmbedded` for rabbitmq |
 | terminal, done: `internal/features/terminal` (terminal.go, ws_terminal.go, pty_*.go) | `AcceptWS`, `IsClosed`, `Kube`, `KubeEnv`, `RequireTool`, `SignInPlan`, `TrackProcess` | – (`DataDir()` through `Host`) | `WebSockets` + `Lifecycle` + `Kubectl` + `Tools` + `Credentials` + `Processes` + `Host`; the `term` field is gone, the sessions are `stateOf(b)` in the package; `/api/terminal` is claimed with `RegisterStream`, and New/Close hooks wipe the scoped kubeconfigs |
-| logs (`ws_logs.go`, `ws_logs_multi.go`) | `acceptWS`, `kubeEnv`, `listObjects`, `requireTool`, `spawnChild`, `tagCredentials` | `childSpawn`, `logPoll`, `logRestartDelay`, `opts`, `procs` | `WebSockets` + `Cluster` + `Tools` + `Processes`; the three test hooks become options of the package |
+| logs, done: `internal/features/logs` (logs.go, multi.go) | `AcceptWS`, `KubeEnv`, `ListObjects`, `RequireTool`, `SpawnChild`, `TagCredentials`, `TrackProcess`, `RunnerInjected` | – | `WebSockets` + `Cluster` + `Tools` + `Credentials` + `Processes` + `Children` + `RunnerInjected`; the `childSpawn`, `logPoll` and `logRestartDelay` fields are gone, the tests set the same three hooks per Backend in the package (`testHooks`). `LogArgs` is `logs.Args`, which snapshot imports |
 | watch (`ws_watch.go`) | `acceptWS`, `clearAuth`, `tagCredentials` | `live` | `WebSockets` + `Credentials` + `Live`; core candidate, it is the live layer's socket |
 | desktop (`desktop.go`) | `acceptWS` | `opts` | `WebSockets` + the desktop hooks; core candidate |
 
@@ -159,7 +159,7 @@ needs them from outside:
   `rabbitmq.go` reached it through a temporary `consoles.go`, removed with the rabbitmq move. The
   console tests that drive `/api/rabbitmq/open` are in the rabbitmq package (`console_test.go`)
   and fake kubectl with `forwards.UseSpawner`. The fake child spawner the log tests
-  share with the forwards tests is copied into `ws_logs_fake_test.go`.
+  share with the forwards tests is copied into the logs package (`fake_test.go`).
 - Done with terminal: `terminalSpec`, `terminalProcess`, `terminalPlan`, `exitCodeOf` and
   `utf8Carry` moved with it. The sign-in preset test (`TestTerminalSignInPresets`) moved from
   `credentials_test.go` to the terminal package and replaces the PATH lookup with
@@ -175,7 +175,10 @@ needs them from outside:
 4. Done: prometheus (with rightsizing and metrics), search and accesscheck live under
    `internal/features/`; their per-Backend state is in the packages, keyed by the Backend, and
    the `search`/`accessMemo` fields are gone from the Backend struct.
-5. Move forwards and embedproxy (done), then rabbitmq (done), then terminal (done) and logs.
+5. Done: forwards (with embedproxy), rabbitmq, terminal and logs live under
+   `internal/features/`. Their per-Backend state is in the packages, the `term`, `childSpawn`,
+   `logPoll` and `logRestartDelay` fields are gone from the Backend struct, and the WebSocket
+   paths `/api/terminal` and `/api/logs` are claimed with `RegisterStream`.
 6. Leave `ws_watch.go`, `desktop.go`, `apply_preview.go`, `access.go`, `access_check`'s
    discovery, `credentials.go`, `kubeconfigs.go`, `runner.go`, `tools.go`, `shellenv.go`,
    `prefs.go`, `routes_core.go` and `routes_actions.go` in the core. That core is roughly 4,000

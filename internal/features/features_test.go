@@ -47,7 +47,7 @@ func TestEveryFeatureRegistersItsRoutes(t *testing.T) {
 // path refuses the upgrade with 404. Each request is invalid, so nothing is started.
 func TestEveryFeatureRegistersItsStreams(t *testing.T) {
 	f := servertest.New(t, nil)
-	for _, path := range []string{"/api/terminal?cols=1"} {
+	for _, path := range []string{"/api/logs", "/api/terminal?cols=1"} {
 		u, _ := url.Parse("ws" + strings.TrimPrefix(f.Conn.URL, "http") + path)
 		q := u.Query()
 		q.Set("token", f.Conn.Token)

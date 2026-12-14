@@ -1,16 +1,18 @@
-package server
+package logs
 
 import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/server"
 )
 
-// The fake child spawner the log-stream tests use; the port-forward feature has its own copy.
+// The fake child spawner the log-stream tests use; the forwards and rabbitmq packages have their own copies.
 // fwdFakeChild stands in for one `kubectl port-forward` process.
 type fwdFakeChild struct {
 	args      []string
-	hooks     ChildHooks
+	hooks     server.ChildHooks
 	mu        sync.Mutex
 	killed    bool
 	killCalls int
@@ -46,7 +48,7 @@ type fwdFakeSpawner struct {
 	command  string
 }
 
-func (s *fwdFakeSpawner) spawn(command string, args, env []string, hooks ChildHooks) (ChildProc, error) {
+func (s *fwdFakeSpawner) spawn(command string, args, env []string, hooks server.ChildHooks) (server.ChildProc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	child := &fwdFakeChild{args: args, hooks: hooks}
