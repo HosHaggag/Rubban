@@ -99,14 +99,14 @@ test('planColumns keeps name and status whole and hides the least important colu
   assert.deepEqual(wide.hide, ['qos']);
   assert.equal(total(wide.widths), 1000);
   const kept = pods.filter(cell => !wide.hide.includes(cell.id));
-  assert.equal(wide.widths[kept.findIndex(c => c.id === 'name')], 185);
+  assert.ok(wide.widths[kept.findIndex(c => c.id === 'name')] >= 185);
   assert.equal(wide.widths[kept.findIndex(c => c.id === 'status')], 135);
   // 1000 wide window: QoS, Node, Age, Containers and Ready give way, in that order; name and status whole.
   const narrow = planColumns(pods, 720);
   assert.deepEqual(narrow.hide, ['qos', 'node', 'age', 'containers', 'ready']);
   const rest = pods.filter(cell => !narrow.hide.includes(cell.id));
   assert.ok(total(narrow.widths) <= 720);
-  assert.equal(narrow.widths[rest.findIndex(c => c.id === 'name')], 185);
+  assert.ok(narrow.widths[rest.findIndex(c => c.id === 'name')] >= 185);
   assert.equal(narrow.widths[rest.findIndex(c => c.id === 'status')], 135);
   // It fits: nothing hidden, the spare room goes to the name.
   const roomy = planColumns(pods, 1300);
@@ -128,4 +128,13 @@ test('rowTarget moves between rows and stops at the ends', async () => {
   assert.equal(rowTarget('End', 3, 2000), 1999);
   assert.equal(rowTarget('Enter', 3, 2000), null);
   assert.equal(rowTarget('ArrowDown', 0, 0), null);
+});
+
+test('planColumns never takes less than a pixel from a column (that only adds an ellipsis)', async () => {
+  const { planColumns } = await import('./virtual.js');
+  const cells = [{ id: '', width: 28, fixed: true }, { id: 'name', width: 120, protect: true }, { id: 'labels', width: 220 }, { id: 'keys', width: 220 }, { id: 'expires', width: 127 }, { id: 'age', width: 50 }];
+  const { widths } = planColumns(cells, 762);
+  assert.equal(widths.reduce((a, b) => a + b, 0), 762);
+  assert.equal(widths[4], 127); assert.equal(widths[5], 50);
+  assert.ok(widths.every(Number.isInteger));
 });

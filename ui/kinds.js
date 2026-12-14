@@ -439,7 +439,7 @@ function volumeTooltip(store, item) {
 const pvcColumns = ctx => [nameColumn, namespaceColumn,
   { id: 'storageClass', title: 'Storage class', render: item => item.spec?.storageClassName || '—', sort: item => item.spec?.storageClassName },
   { id: 'size', title: 'Size', class: 'num', render: item => { const bytes = parseMemory(pvcSize(item)); return Number.isFinite(bytes) ? formatBytes(bytes) : pvcSize(item) || '—'; }, sort: item => parseMemory(pvcSize(item)), tooltip: item => pvcSize(item) || '' },
-  { id: 'used', title: 'Used', render: item => volumeCell(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name)), sort: item => volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.fraction ?? NaN, tooltip: item => volumeTooltip(ctx.volumes, item) },
+  { id: 'used', title: 'Used', min: 140, render: item => volumeCell(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name)), sort: item => volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.fraction ?? NaN, tooltip: item => volumeTooltip(ctx.volumes, item) },
   { id: 'pods', title: 'Pods', class: 'wrap', render: item => (ctx.podsReady ? joinLimited(ctx.podsFor(item).map(p => p.metadata.name), 2) || '—' : '—'), sort: item => ctx.podsFor(item).length },
   { id: 'volume', title: 'Volume', class: 'wrap', hidden: true, render: item => item.spec?.volumeName || '—' },
   { id: 'accessModes', title: 'Access modes', hidden: true, render: item => (item.spec?.accessModes || []).join(', ') || '—' },

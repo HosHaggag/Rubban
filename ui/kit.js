@@ -387,7 +387,7 @@ export function table(items, columns, onRow, options = {}) {
   }
   // Columns hidden for this panel width only (never saved): the least important give way so the
   // name and the status stay whole. The Columns menu says which, and can bring one back.
-  const fitHidden = new Set(); const pinned = new Set(); let chooser = null; let keyboardRow = '';
+  const fitHidden = new Set(); const pinned = new Set(); const everFilled = new Set(); let chooser = null; let keyboardRow = '';
   const isProtected = column => column.keep || String(column.class || '').split(' ').includes('name') || ['name', 'status', 'state'].includes(columnId(column));
   const giveOf = column => (typeof column.give === 'function' ? column.give() : column.give);
   function refitRender(key) { header(); fitted = key; paint(); }
@@ -396,7 +396,11 @@ export function table(items, columns, onRow, options = {}) {
     const head = thead.rows[0];
     const available = scroller.clientWidth;
     if (!head || !available) return;
-    const key = `${available}|${userColumns().length}|${virtual}|${[...pinned].join(',')}`;
+    // Columns that fill in later (usage, volume fill) change what each column needs: which cells of
+    // the first row are still empty is part of the key, so their arrival measures again.
+    const first = [...body.children].find(row => !row.classList.contains('table-spacer') && row.cells.length > 1);
+    if (first) visibleColumns().forEach((column, index) => { const text = first.cells[index + (selectable ? 1 : 0)]?.textContent.trim(); if (text && text !== '—') everFilled.add(columnId(column)); });
+    const key = `${available}|${userColumns().length}|${virtual}|${[...pinned].join(',')}|${[...everFilled].sort().join(',')}`;
     if (key === fitted) return;
     fitted = key;
     if (fitHidden.size) { fitHidden.clear(); refitRender(key); syncChooser(); }
@@ -437,14 +441,16 @@ export function table(items, columns, onRow, options = {}) {
     const step = Math.max(1, Math.floor(lastFiltered.length / 400));
     cols.forEach((column, index) => {
       const cell = index + offset;
-      if (widths[cell] > 120 || /\b(usage|wrap)\b/.test(column.class || '')) return;
+      // The name and the status are kept whole, so they are measured over the whole list too.
+      const whole = isProtected(column) && !/\bwrap\b/.test(column.class || '');
+      if (!whole && (widths[cell] > 120 || /\b(usage|wrap)\b/.test(column.class || ''))) return;
       let longest = '';
       for (let at = 0; at < lastFiltered.length; at += step) {
         let content; try { content = column.render(lastFiltered[at]); } catch { continue; }
         const text = typeof content === 'string' || typeof content === 'number' ? String(content) : content?.textContent || '';
         if (text.length > longest.length) longest = text;
       }
-      if (longest) widths[cell] = Math.min(180, Math.max(widths[cell], Math.ceil(textWidth(longest, font)) + 24));
+      if (longest) widths[cell] = Math.min(whole ? 360 : 180, Math.max(widths[cell], Math.ceil(textWidth(longest, font)) + 24));
     });
   }
   // Real row height (fonts, zoom) for the spacer sizes.

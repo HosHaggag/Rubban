@@ -30,7 +30,7 @@ export function covers(rendered, visible) {
 // 140px; the status never narrows (the table scrolls instead). Returns the ids to hide and the
 // widths of the other cells.
 export function planColumns(cells, available) {
-  let kept = cells.map(cell => ({ ...cell }));
+  let kept = cells.map(cell => ({ ...cell, natural: cell.width }));
   const hide = [];
   const sum = list => list.reduce((total, cell) => total + cell.width, 0);
   const shrink = floorOf => {
@@ -59,7 +59,20 @@ export function planColumns(cells, available) {
   shrink(minOf);
   shrink(labelFloor);
   shrink(cell => (cell.id === 'name' ? Math.min(cell.width, 140) : cell.width));
-  return { hide, widths: kept.map(cell => cell.width) };
+  // Whole pixels. A column that lost less than a pixel would only show an ellipsis: it keeps its
+  // natural width and the widest narrowed column pays for it.
+  const widths = kept.map(cell => (cell.natural - cell.width < 1 ? cell.natural : Math.floor(cell.width)));
+  let over = widths.reduce((a, b) => a + b, 0) - available;
+  while (over > 0) {
+    let widest = -1;
+    kept.forEach((cell, index) => { if (free(cell) && widths[index] < cell.natural && widths[index] > 48 && (widest < 0 || widths[index] > widths[widest])) widest = index; });
+    if (widest < 0) break;
+    const take = Math.min(over, widths[widest] - 48); widths[widest] -= take; over -= take;
+  }
+  // What rounding down freed goes to the name column.
+  const nameAt = kept.findIndex(cell => cell.id === 'name');
+  if (over < 0 && over > -kept.length && nameAt >= 0) widths[nameAt] -= over;
+  return { hide, widths };
 }
 
 // The row a navigation key moves to from row `index` of `count`, `page` rows to a screen; null for
