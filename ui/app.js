@@ -389,14 +389,14 @@ function problemsPage() {
   onlyTab.addEventListener('change', () => { problemFilters.onlyTab = onlyTab.checked; draw(); });
   function row(problem) {
     const actionsNode = el('span', { class: 'problem-actions' },
-      problem.credentials ? button('Sign in again', event => { event.stopPropagation(); signIn(problem.context).catch(error => toast(error.message, true)); }, 'compact') : null,
-      problem.resource === 'pods' ? button('Logs', event => { event.stopPropagation(); task(() => podLogsOf(problem))(); }, 'compact quiet') : null,
-      problem.pods?.length ? el('button', { type: 'button', class: 'compact quiet', text: 'Logs', title: `Logs of ${problem.pods[0].name}${problem.pods.length > 1 ? `, the first of its ${problem.pods.length} failing pods` : ', its failing pod'}`, onclick: event => { event.stopPropagation(); task(() => podLogsOf(problem.pods[0]))(); } }) : null,
-      problem.resource === 'cluster' ? null : button('Open', event => { event.stopPropagation(); task(() => openProblem(problem))(); }, 'compact quiet'),
+      problem.credentials ? button('Sign in again', event => { event.stopPropagation(); signIn(problem.context).catch(error => toast(error.message, true)); }, 'compact pa-lead') : null,
+      problem.resource === 'pods' ? button('Logs', event => { event.stopPropagation(); task(() => podLogsOf(problem))(); }, 'compact quiet pa-lead') : null,
+      problem.pods?.length ? el('button', { type: 'button', class: 'compact quiet pa-lead', text: 'Logs', title: `Logs of ${problem.pods[0].name}${problem.pods.length > 1 ? `, the first of its ${problem.pods.length} failing pods` : ', its failing pod'}`, onclick: event => { event.stopPropagation(); task(() => podLogsOf(problem.pods[0]))(); } }) : null,
+      problem.resource === 'persistentvolumeclaims' && problem.id.endsWith('|full') && !(problem.members?.length > 1) ? button('Expand…', event => { event.stopPropagation(); task(() => openExpand(problem.context, problem.namespace, problem.name))(); }, 'compact quiet pa-lead') : null,
+      problem.resource === 'cluster' ? null : button('Open', event => { event.stopPropagation(); task(() => openProblem(problem))(); }, 'compact quiet pa-open'),
       problem.resource === 'cluster' ? null : el('button', { type: 'button', class: 'compact quiet tl-problem-action', title: 'What changed? The timeline of the 30 minutes before this problem started', 'aria-label': 'What changed?', onclick: event => { event.stopPropagation(); task(() => whatChanged(problem))(); } }, icon('timeline', 'ui-svg'), el('span', { class: 'tl-problem-label', text: 'What changed?' })),
-      problem.resource === 'persistentvolumeclaims' && problem.id.endsWith('|full') && !(problem.members?.length > 1) ? button('Expand…', event => { event.stopPropagation(); task(() => openExpand(problem.context, problem.namespace, problem.name))(); }, 'compact quiet') : null,
-      canSnapshotProblem(problem) ? button('Snapshot', event => { event.stopPropagation(); snapshotProblem(problem); }, 'compact quiet') : null,
-      button('Snooze 1 h', event => { event.stopPropagation(); for (const member of problem.members || [problem]) problemsStore.snooze(member.id); }, 'compact quiet'));
+      canSnapshotProblem(problem) ? button('Snapshot', event => { event.stopPropagation(); snapshotProblem(problem); }, 'compact quiet pa-snapshot') : null,
+      button('Snooze 1 h', event => { event.stopPropagation(); for (const member of problem.members || [problem]) problemsStore.snooze(member.id); }, 'compact quiet pa-snooze'));
     const many = (problem.members?.length || 1) > 1;
     // A workload row that took its failing pods in: "Deployment · 2 Pods", the pods named in the tooltip.
     const pods = problem.pods || [];

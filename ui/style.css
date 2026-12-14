@@ -926,15 +926,25 @@ tr.tone-bad.clickable:hover td{background:color-mix(in srgb,var(--bad) 12%,var(-
    second line under the name instead of wrapping inside a column. */
 .problems-list{container-type:inline-size}
 .filter-chips{display:inline-flex;gap:6px}
-.problem-row{grid-template-columns:12px minmax(170px,1.2fr) 100px minmax(200px,2fr) 44px 410px}
-.problem-actions{justify-content:flex-end;flex-wrap:nowrap;white-space:nowrap}
+.problem-row{grid-template-columns:12px minmax(170px,1.2fr) 100px minmax(200px,2fr) 44px 430px}
+/* Each action has its own slot, so Open, Snapshot and Snooze sit at the same place on every row and the
+   row's own action (Logs, Expand…, Sign in again) comes first. */
+.problem-actions{display:grid;grid-template-columns:74px 52px 132px 74px 81px;justify-content:end;white-space:nowrap}
+.problem-actions>button{justify-self:start}
+.problem-actions .pa-lead{grid-column:1}
+.problem-actions .pa-open{grid-column:2}
+.problem-actions .tl-problem-action{grid-column:3}
+.problem-actions .pa-snapshot{grid-column:4}
+.problem-actions .pa-snooze{grid-column:5}
+.problem-actions .pa-lead:not(.quiet){grid-column:1/4}
 @container (max-width:1240px){
-  .problem-row{grid-template-columns:12px minmax(150px,1.2fr) 90px minmax(160px,2fr) 40px 312px}
+  .problem-row{grid-template-columns:12px minmax(150px,1.2fr) 90px minmax(160px,2fr) 40px 334px}
+  .problem-actions{grid-template-columns:74px 52px 37px 74px 81px}
   .tl-problem-label{display:none}
 }
 @container (max-width:860px){
   .problem-row{grid-template-columns:12px minmax(150px,1.2fr) 90px minmax(160px,2fr) 40px;row-gap:4px}
-  .problem-actions{grid-column:2/-1;justify-content:flex-start;margin-left:-10px}
+  .problem-actions{grid-column:2/-1;justify-content:start;margin-left:-10px}
 }
 /* The keyboard row: the hover tint and an accent edge, readable at a glance in a long list. */
 tr.clickable:focus-visible{outline:none}
