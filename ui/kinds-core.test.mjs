@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics } from './kinds-core.js';
+
+test('kinds map to the resources they are served under', () => {
+  const discovery = [{ name: 'certificates', kind: 'Certificate', group: 'cert-manager.io' }, { name: 'applications', kind: 'Application', group: 'argoproj.io' }, { name: 'widgets', kind: 'Widget', group: '' }];
+  assert.equal(resourceForKindIn(discovery, 'Deployment', 'apps/v1'), 'deployments');
+  assert.equal(resourceForKindIn(discovery, 'Pod', 'v1'), 'pods');
+  assert.equal(resourceForKindIn(discovery, 'Certificate', 'cert-manager.io/v1'), 'certificates.cert-manager.io');
+  assert.equal(resourceForKindIn(discovery, 'Widget', 'v1'), 'widgets');
+  // A custom kind that shares a built-in name stays the custom one.
+  assert.equal(resourceForKindIn([{ name: 'ingresses', kind: 'Ingress', group: 'example.io' }], 'Ingress', 'example.io/v1'), 'ingresses.example.io');
+  assert.equal(resourceForKindIn([], 'Gizmo', 'toys.example/v1'), 'gizmos.toys.example');
+  assert.equal(resourceForKindIn(undefined, 'Service'), 'services');
+  assert.equal(kindOf('statefulsets'), 'StatefulSet');
+  assert.equal(kindOf('verticalpodautoscalers.autoscaling.k8s.io'), 'VerticalPodAutoscaler');
+  assert.equal(kindOf('nope'), '');
+});
+
+test('the controller is the owner marked controller, else the first owner', () => {
+  assert.equal(controllerOf({ metadata: { ownerReferences: [{ kind: 'A' }, { kind: 'B', controller: true }] } }).kind, 'B');
+  assert.equal(controllerOf({ metadata: { ownerReferences: [{ kind: 'A' }] } }).kind, 'A');
+  assert.equal(controllerOf({ metadata: {} }), null);
+});
+
+test('pod restarts and readiness count containers, not init containers', () => {
+  const pod = { spec: { containers: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] }, status: { containerStatuses: [{ ready: true, restartCount: 2 }, { ready: false, restartCount: 5 }], initContainerStatuses: [{ restartCount: 9 }] } };
+  assert.equal(podRestarts(pod), 7);
+  assert.equal(podReady(pod), '1/3');
+  assert.equal(podReady({ status: { containerStatuses: [{ ready: true }] } }), '1/1');
+  assert.equal(podReady({}), '0/0');
+});
+
+test('container states read as tone and words', () => {
+  assert.deepEqual(containerState(undefined), ['pending', 'Pending']);
+  assert.deepEqual(containerState({ ready: true, state: { running: {} } }), ['good', 'Running']);
+  assert.deepEqual(containerState({ ready: false, state: { running: {} } }), ['warn', 'Running, not ready']);
+  assert.deepEqual(containerState({ state: { waiting: { reason: 'CrashLoopBackOff' } } }), ['bad', 'CrashLoopBackOff']);
+  assert.deepEqual(containerState({ state: { waiting: { reason: 'ErrImagePull' } } }), ['bad', 'ErrImagePull']);
+  assert.deepEqual(containerState({ state: { waiting: { reason: 'ContainerCreating' } } }), ['warn', 'ContainerCreating']);
+  assert.deepEqual(containerState({ state: { waiting: {} } }), ['warn', 'Waiting']);
+  assert.deepEqual(containerState({ state: { terminated: { exitCode: 0, reason: 'Completed' } } }), ['done', 'Completed (exit 0)']);
+  assert.deepEqual(containerState({ state: { terminated: { exitCode: 137 } } }), ['bad', 'Terminated (exit 137)']);
+  assert.deepEqual(containerState({ state: {} }), ['pending', 'Unknown']);
+});
+
+test('node roles, control planes and conditions', () => {
+  const node = labels => ({ metadata: { labels } });
+  assert.deepEqual(nodeRoles(node({ 'node-role.kubernetes.io/control-plane': '', 'node-role.kubernetes.io/': '' })), ['control-plane', 'node']);
+  assert.deepEqual(nodeRoles(node({ 'kubernetes.io/role': 'master' })), ['master']);
+  assert.deepEqual(nodeRoles(node({ 'node-role.kubernetes.io/worker': '', 'kubernetes.io/role': 'worker' })), ['worker']);
+  assert.ok(isControlPlane(node({ 'kubernetes.io/role': 'master' })));
+  assert.ok(!isControlPlane(node({ 'node-role.kubernetes.io/worker': '' })));
+  const conditions = (...c) => ({ status: { conditions: c } });
+  assert.deepEqual(nodeCondition({}), ['Unknown', 'warn']);
+  assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'True' }, { type: 'DiskPressure', status: 'False' })), ['Ready', 'good']);
+  assert.deepEqual(nodeCondition({ ...conditions({ type: 'Ready', status: 'True' }, { type: 'MemoryPressure', status: 'True' }), spec: { unschedulable: true } }), ['Ready, SchedulingDisabled, MemoryPressure', 'warn']);
+  assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'Unknown' })), ['Unknown', 'bad']);
+  assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'False' })), ['NotReady', 'bad']);
+});
+
+test('autoscaler metrics pair targets with current values, v2 and v1', () => {
+  const v2 = { spec: { metrics: [
+    { type: 'Resource', resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 70 } } },
+    { type: 'Pods', pods: { metric: { name: 'requests_per_second' }, target: { type: 'AverageValue', averageValue: '100' } } },
+    { type: 'Resource', resource: { name: 'memory', target: { type: 'AverageValue', averageValue: '500Mi' } } },
+  ] }, status: { currentMetrics: [
+    { type: 'Pods', pods: { metric: { name: 'requests_per_second' }, current: { averageValue: '42' } } },
+    { type: 'Resource', resource: { name: 'cpu', current: { averageUtilization: 168 } } },
+  ] } };
+  assert.deepEqual(hpaMetrics(v2).map(m => [m.name, m.current, m.target]), [['cpu', '168%', '70%'], ['requests_per_second', '42', '100'], ['memory', 'unknown', '500Mi']]);
+  const v1 = { spec: { targetCPUUtilizationPercentage: 60 }, status: { currentCPUUtilizationPercentage: 35 } };
+  assert.deepEqual(hpaMetrics(v1).map(m => [m.name, m.current, m.target]), [['cpu', '35%', '60%']]);
+  assert.deepEqual(hpaMetrics({ spec: {}, status: {} }), []);
+  // No current metrics at all (metrics cannot be read): every one is unknown.
+  assert.deepEqual(hpaMetrics({ spec: v2.spec, status: {} }).map(m => m.current), ['unknown', 'unknown', 'unknown']);
+});

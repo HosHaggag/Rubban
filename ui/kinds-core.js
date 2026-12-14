@@ -1,0 +1,60 @@
+// Pure helpers behind the per-kind columns (kinds.js): kind and resource names, owners, container
+// and node states, autoscaler metrics. No DOM, so they have node --test tests (kinds-core.test.mjs).
+export const CORE_KINDS = {
+  Pod: 'pods', Deployment: 'deployments', DaemonSet: 'daemonsets', StatefulSet: 'statefulsets', ReplicaSet: 'replicasets', ReplicationController: 'replicationcontrollers',
+  Job: 'jobs', CronJob: 'cronjobs', Node: 'nodes', Namespace: 'namespaces', Service: 'services', Endpoints: 'endpoints', EndpointSlice: 'endpointslices', Ingress: 'ingresses',
+  IngressClass: 'ingressclasses', NetworkPolicy: 'networkpolicies', ConfigMap: 'configmaps', Secret: 'secrets', ResourceQuota: 'resourcequotas', LimitRange: 'limitranges',
+  HorizontalPodAutoscaler: 'horizontalpodautoscalers', PodDisruptionBudget: 'poddisruptionbudgets', PriorityClass: 'priorityclasses', RuntimeClass: 'runtimeclasses', Lease: 'leases',
+  MutatingWebhookConfiguration: 'mutatingwebhookconfigurations', ValidatingWebhookConfiguration: 'validatingwebhookconfigurations', PersistentVolumeClaim: 'persistentvolumeclaims',
+  PersistentVolume: 'persistentvolumes', StorageClass: 'storageclasses', ServiceAccount: 'serviceaccounts', Role: 'roles', ClusterRole: 'clusterroles', RoleBinding: 'rolebindings',
+  ClusterRoleBinding: 'clusterrolebindings', CustomResourceDefinition: 'customresourcedefinitions', Event: 'events', ControllerRevision: 'controllerrevisions',
+  VerticalPodAutoscaler: 'verticalpodautoscalers.autoscaling.k8s.io',
+};
+// The plural (with .group for non-core kinds) a kind is served under, from the cluster's discovery.
+export function resourceForKindIn(discovery, kind, apiVersion = '') {
+  const group = apiVersion.includes('/') ? apiVersion.split('/')[0] : '';
+  const builtin = !group || ['apps', 'batch', 'autoscaling', 'policy', 'networking.k8s.io', 'rbac.authorization.k8s.io', 'storage.k8s.io', 'apiextensions.k8s.io', 'admissionregistration.k8s.io', 'scheduling.k8s.io', 'node.k8s.io', 'coordination.k8s.io', 'discovery.k8s.io', 'events.k8s.io'].includes(group);
+  if (builtin && CORE_KINDS[kind]) return CORE_KINDS[kind];
+  const found = (discovery || []).find(resource => resource.kind === kind && (!group || resource.group === group));
+  if (found) return found.group ? `${found.name}.${found.group}` : found.name;
+  if (CORE_KINDS[kind]) return CORE_KINDS[kind];
+  return `${kind.toLowerCase()}s${group ? `.${group}` : ''}`;
+}
+export const kindOf = resource => Object.entries(CORE_KINDS).find(([, value]) => value === resource)?.[0] || '';
+export const controllerOf = item => (item.metadata?.ownerReferences || []).find(ref => ref.controller) || (item.metadata?.ownerReferences || [])[0] || null;
+export const podRestarts = item => (item.status?.containerStatuses || []).reduce((sum, c) => sum + (c.restartCount || 0), 0);
+export const podReady = item => { const statuses = item.status?.containerStatuses || []; return `${statuses.filter(c => c.ready).length}/${item.spec?.containers?.length || statuses.length || 0}`; };
+export const nodeRoles = item => { const roles = Object.keys(item.metadata?.labels || {}).filter(key => key.startsWith('node-role.kubernetes.io/')).map(key => key.slice('node-role.kubernetes.io/'.length) || 'node'); const legacy = item.metadata?.labels?.['kubernetes.io/role']; if (legacy && !roles.includes(legacy)) roles.push(legacy); return roles; };
+export const isControlPlane = item => nodeRoles(item).some(role => ['control-plane', 'master'].includes(role));
+const metricKey = metric => { const type = metric?.type || ''; const body = metric?.[type.charAt(0).toLowerCase() + type.slice(1)] || {}; return `${type}:${body.name || body.metric?.name || ''}`; };
+export function containerState(status) {
+  if (!status) return ['pending', 'Pending'];
+  if (status.state?.running) return status.ready === false ? ['warn', 'Running, not ready'] : ['good', 'Running'];
+  if (status.state?.waiting) return [/BackOff|Err|Invalid/.test(status.state.waiting.reason || '') ? 'bad' : 'warn', status.state.waiting.reason || 'Waiting'];
+  if (status.state?.terminated) return [status.state.terminated.exitCode === 0 ? 'done' : 'bad', `${status.state.terminated.reason || 'Terminated'} (exit ${status.state.terminated.exitCode})`];
+  return ['pending', 'Unknown'];
+}
+export function nodeCondition(item) {
+  if (!item.status?.conditions) return ['Unknown', 'warn'];
+  const ready = item.status.conditions.find(c => c.type === 'Ready');
+  const pressures = item.status.conditions.filter(c => c.type !== 'Ready' && c.status === 'True').map(c => c.type);
+  const parts = [ready?.status === 'True' ? 'Ready' : ready?.status === 'Unknown' ? 'Unknown' : 'NotReady'];
+  if (item.spec?.unschedulable) parts.push('SchedulingDisabled');
+  parts.push(...pressures);
+  return [parts.join(', '), ready?.status !== 'True' ? 'bad' : parts.length > 1 ? 'warn' : 'good'];
+}
+export function hpaMetric(metric, current) {
+  const type = metric.type;
+  const spec = metric[type.charAt(0).toLowerCase() + type.slice(1)] || {};
+  const name = spec.name || spec.metric?.name || spec.resource?.name || type;
+  const target = spec.target || {};
+  const currentSpec = current?.[type.charAt(0).toLowerCase() + type.slice(1)]?.current || {};
+  const targetText = target.averageUtilization !== undefined ? `${target.averageUtilization}%` : target.averageValue || target.value || '—';
+  const currentText = currentSpec.averageUtilization !== undefined ? `${currentSpec.averageUtilization}%` : currentSpec.averageValue || currentSpec.value || 'unknown';
+  return { name, type, target: targetText, current: currentText };
+}
+export function hpaMetrics(item) {
+  const specs = item.spec?.metrics || (item.spec?.targetCPUUtilizationPercentage !== undefined ? [{ type: 'Resource', resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: item.spec.targetCPUUtilizationPercentage } } }] : []);
+  const currents = item.status?.currentMetrics || (item.status?.currentCPUUtilizationPercentage !== undefined ? [{ type: 'Resource', resource: { name: 'cpu', current: { averageUtilization: item.status.currentCPUUtilizationPercentage } } }] : []);
+  return specs.map((metric, index) => hpaMetric(metric, currents.find(current => metricKey(current) === metricKey(metric)) || currents[index]));
+}
