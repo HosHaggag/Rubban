@@ -37,11 +37,17 @@ export function createPodColors(size = 8) {
   return { indexOf(pod) { if (!slots.has(pod)) slots.set(pod, slots.size % size); return slots.get(pod); }, known: () => [...slots.keys()] };
 }
 
-// Splits a chunk of output into complete lines (each keeps its newline) and the unfinished rest.
+// Terminal escape sequences (colours, cursor moves, window titles) that coloured loggers write: the
+// dock shows text, so they are removed before search, filters and Download see the line.
+const ANSI = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+export const stripAnsi = line => (line.includes('\u001b') ? line.replace(ANSI, '').replace(/\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*)?$/, '') : line);
+
+// Splits a chunk of output into complete lines (each keeps its newline, escape sequences removed)
+// and the unfinished rest, which may still end inside a sequence.
 export function splitLines(rest, chunk) {
   const text = rest + chunk;
   const cut = text.lastIndexOf('\n') + 1;
-  return { lines: cut ? text.slice(0, cut).match(/[^\n]*\n/g) : [], rest: text.slice(cut) };
+  return { lines: cut ? text.slice(0, cut).match(/[^\n]*\n/g).map(stripAnsi) : [], rest: text.slice(cut) };
 }
 
 // The text of the lines that pass, and the offset of every pod prefix inside it: [{ pod, start, end }].

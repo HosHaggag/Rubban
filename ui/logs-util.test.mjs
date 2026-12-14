@@ -74,3 +74,17 @@ test('status line and container list from the pods the server reported', () => {
   assert.equal(podsStatus([{ phase: 'Running' }, { phase: 'Pending' }]), '2 pods · 1 running');
   assert.deepEqual(containersOfPods([{ containers: ['app', 'sidecar'] }, { containers: ['app'] }, {}]), ['app', 'sidecar']);
 });
+
+test('colour codes are removed, so search and Include filters see the words (T-017)', async () => {
+  const { stripAnsi } = await import('./logs-util.js');
+  const raw = '\u001b[32mINFO\u001b[0m \u001b[2m00:33\u001b[0m worker 1 processed batch 33\n';
+  const { lines } = splitLines('', raw);
+  assert.deepEqual(lines, ['INFO 00:33 worker 1 processed batch 33\n']);
+  assert.equal(passes(lines[0], { include: parseFilter('INFO 00:33 worker') }), true);
+  assert.equal(stripAnsi('\u001b[1;38;5;196mERROR\u001b[m disk \u001b]0;title\u0007full\u001b[K'), 'ERROR disk full');
+  assert.equal(stripAnsi('plain [32m text'), 'plain [32m text', 'brackets without an escape stay');
+  const split = splitLines('', 'a \u001b[3');
+  assert.equal(split.rest, 'a \u001b[3', 'a sequence cut by the chunk waits in the rest');
+  assert.deepEqual(splitLines(split.rest, '1mred\u001b[0m\n').lines, ['a red\n']);
+  assert.equal(stripAnsi('waiting \u001b[3'), 'waiting ', 'an unfinished line shown after a pause drops its cut sequence');
+});

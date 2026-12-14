@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { podOf, parseFilter, createPodColors, splitLines, renderLines, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, createPodColors, splitLines, stripAnsi, renderLines, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -177,7 +177,7 @@ export function openLogs(target) {
     const split = splitLines(rest, chunk); rest = split.rest;
     for (const line of split.lines) { lines.push(line); bytes += line.length; const info = podOf(line); if (info) notePod(info.pod); }
     patterns.ingest(split.lines);
-    clearTimeout(restTimer); restTimer = rest ? setTimeout(() => { if (rest) { lines.push(rest); patterns.ingest([rest]); bytes += rest.length; rest = ''; renderTail(); } }, 300) : null;
+    clearTimeout(restTimer); restTimer = rest ? setTimeout(() => { if (rest) { const line = stripAnsi(rest); lines.push(line); patterns.ingest([line]); bytes += line.length; rest = ''; renderTail(); } }, 300) : null;
     if (bytes > 4000000) {
       // Drop the oldest lines down to 3 MB and draw again.
       let drop = 0; while (bytes > 3000000 && drop < lines.length) bytes -= lines[drop++].length;
