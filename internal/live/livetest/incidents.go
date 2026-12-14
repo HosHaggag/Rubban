@@ -61,7 +61,7 @@ var Incidents = []Incident{
 	{"incidents-terminating", "namespaces", "Namespace stuck terminating", true, "inside", "Terminating for an hour, finalizers remain"},
 	{"hourly-sync", "cronjobs", "Missed its last run", true, "missed", "missed its runs: last scheduled 5 hours ago"},
 	{"nightly-etl", "cronjobs", "Missed its last run", true, "old run", "Forbid: yesterday's run is still going, so today's was skipped"},
-	{"paused-report", "cronjobs", "", false, "", "suspended"},
+	{"paused-report", "cronjobs", "", true, "Suspended", "suspended"},
 	{"compute-quota", "resourcequotas", "Quota used up", false, "", "limits.memory used up (4Gi of 4Gi)"},
 	{"pods-quota", "resourcequotas", "Quota almost used up", false, "", "19 of 20 pods"},
 	{"tls-expiring", "secrets", "Certificate expiring", false, "", "TLS certificate expires in 10 days"},

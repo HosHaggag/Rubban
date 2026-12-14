@@ -10,23 +10,23 @@ import (
 var secondWave = []Incident{
 	{"unschedulable-memory", "pods", "Unschedulable", true, "scheduled", "no node has enough memory"},
 	{"unschedulable-selector", "pods", "Unschedulable", true, "scheduled", "the nodeSelector matches no node"},
-	{"unschedulable-claim", "pods", "Unschedulable", true, "scheduled", "its claim is not bound"},
+	{"unschedulable-claim", "pods", "", false, "", "its claim is not bound (Problems folds it into unschedulable's row: T-012)"},
 	{"unschedulable-anti-affinity", "pods", "Unschedulable", true, "scheduled", "pod anti-affinity leaves no node"},
 	{"unschedulable-spread", "pods", "Unschedulable", true, "scheduled", "topology spread constraints leave no node"},
 	{"unschedulable-volume-zone", "pods", "Unschedulable", true, "scheduled", "its volume is in another zone"},
-	{"unschedulable-ports", "pods", "Unschedulable", true, "scheduled", "the host port is taken on every node"},
+	{"unschedulable-ports", "pods", "", false, "", "the host port is taken on every node (folded like unschedulable-claim)"},
 	{"unschedulable-max-pods", "pods", "Unschedulable", true, "scheduled", "every node is at its pod limit"},
-	{"stranded", "deployments", "", false, "", "both pods run on node-down, which stopped reporting"},
-	{"svc-no-endpoints", "services", "", false, "", "the selector matches no pod"},
-	{"svc-unready", "services", "", false, "", "the selector matches only a pod that is not ready"},
-	{"svc-wrong-port", "services", "", false, "", "targetPort names a port no container declares"},
-	{"ingress-missing-backend", "ingresses", "", false, "", "the backend Service does not exist"},
-	{"ingress-expired-tls", "ingresses", "", false, "", "its TLS Secret holds an expired certificate"},
-	{"pvc-no-class", "persistentvolumeclaims", "", false, "", "Pending: the StorageClass does not exist"},
-	{"pvc-provisioning-failed", "persistentvolumeclaims", "", false, "", "Pending: the provisioner fails (disk quota)"},
+	{"stranded", "deployments", "0/2 available", true, "node", "both pods run on node-down, which stopped reporting"},
+	{"svc-no-endpoints", "services", "", true, "matches no pod", "the selector matches no pod"},
+	{"svc-unready", "services", "", true, "ready", "the selector matches only a pod that is not ready"},
+	{"svc-wrong-port", "services", "", true, "port", "targetPort names a port no container declares"},
+	{"ingress-missing-backend", "ingresses", "", true, "does not exist", "the backend Service does not exist"},
+	{"ingress-expired-tls", "ingresses", "", true, "expired", "its TLS Secret holds an expired certificate"},
+	{"pvc-no-class", "persistentvolumeclaims", "Claim pending", true, "", "Pending: the StorageClass does not exist"},
+	{"pvc-provisioning-failed", "persistentvolumeclaims", "Claim pending", true, "could not be created", "Pending: the provisioner fails (disk quota)"},
 	{"pvc-waiting-consumer", "persistentvolumeclaims", "", false, "", "Pending until a pod uses it (WaitForFirstConsumer); not a problem"},
-	{"hpa-no-metrics", "horizontalpodautoscalers", "", false, "", "cannot read CPU metrics"},
-	{"hpa-pinned", "horizontalpodautoscalers", "", false, "", "at maxReplicas and wants more"},
+	{"hpa-no-metrics", "horizontalpodautoscalers", "Autoscaler cannot read metrics", true, "metrics", "cannot read CPU metrics"},
+	{"hpa-pinned", "horizontalpodautoscalers", "Autoscaler at its maximum", true, "maximum", "at maxReplicas and wants more"},
 }
 
 func init() { Incidents = append(Incidents, secondWave...) }
@@ -132,9 +132,12 @@ func seedSecondWave(s *Server, now time.Time) {
 	}
 	claim("pvc-no-class", "fast-ssd")
 	event("PersistentVolumeClaim", "pvc-no-class", "uid-pvc-incident-pvc-no-class", "Warning", "ProvisioningFailed", `storageclass.storage.k8s.io "fast-ssd" not found`, "persistentvolume-controller", 30*time.Second, 160)
-	claim("pvc-provisioning-failed", "standard-rwo")
+	// An Immediate class, so the provisioner tries (and fails) without waiting for a pod.
+	s.seed(Object{"apiVersion": "storage.k8s.io/v1", "kind": "StorageClass", "metadata": Object{"name": "premium-rwo", "uid": "uid-sc-premium-rwo"},
+		"provisioner": "pd.csi.storage.gke.io", "parameters": Object{"type": "pd-ssd"}, "reclaimPolicy": "Delete", "volumeBindingMode": "Immediate", "allowVolumeExpansion": true})
+	claim("pvc-provisioning-failed", "premium-rwo")
 	event("PersistentVolumeClaim", "pvc-provisioning-failed", "uid-pvc-incident-pvc-provisioning-failed", "Warning", "ProvisioningFailed",
-		`failed to provision volume with StorageClass "standard-rwo": rpc error: code = ResourceExhausted desc = Quota 'SSD_TOTAL_GB' exceeded. Limit: 500.0 in region me-central2.`, "pd.csi.storage.gke.io_gke-1a2b3c-csi", 2*time.Minute, 23)
+		`failed to provision volume with StorageClass "premium-rwo": rpc error: code = ResourceExhausted desc = Quota 'SSD_TOTAL_GB' exceeded. Limit: 500.0 in region me-central2.`, "pd.csi.storage.gke.io_gke-1a2b3c-csi", 2*time.Minute, 23)
 	claim("pvc-waiting-consumer", "standard-rwo")
 	event("PersistentVolumeClaim", "pvc-waiting-consumer", "uid-pvc-incident-pvc-waiting-consumer", "Normal", "WaitForFirstConsumer", "waiting for first consumer to be created before binding", "persistentvolume-controller", time.Minute, 150)
 

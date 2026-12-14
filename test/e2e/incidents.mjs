@@ -1,27 +1,42 @@
 // Every scenario of the fake API server's incidents namespace (fakeapi -print-incidents, which is
 // livetest.Incidents) shows on Problems with its expected title, and when it should, its Diagnosis
 // card renders with a title carrying the expected word and a next step (a hint or an action).
+// Scenarios that have a Diagnosis but no Problems row are opened from their list instead.
 import { execFileSync } from 'node:child_process';
 import { sleep } from './cdp.mjs';
+
+const LIST_VIEW = { pods: 'Pods', deployments: 'Deployments', jobs: 'Jobs', cronjobs: 'Cron Jobs', services: 'Services', ingresses: 'Ingresses',
+  persistentvolumeclaims: 'Persistent Volume Claims', horizontalpodautoscalers: 'Horizontal Pod Autoscalers', secrets: 'Secrets', nodes: 'Nodes' };
 
 export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
   const incidents = JSON.parse(execFileSync(fakeBin, ['-print-incidents'], { encoding: 'utf8' }));
   const failures = []; const checked = []; const uncovered = [];
   await page.click('.rail-button[data-section="problems"]'); await sleep(2500);
   // The smallest element holding the name and an Open button is the row.
-  const rowOf = name => `(() => { const re = new RegExp('(^|\\\\s)' + ${JSON.stringify(name)} + '(\\\\s|$)'); const rows = [...document.querySelectorAll('#main *')].filter(e => e.children.length > 2 && re.test(e.innerText || '') && [...e.querySelectorAll('button')].some(b => b.innerText.trim() === 'Open')); rows.sort((a, b) => a.innerText.length - b.innerText.length); return rows[0] || null; })()`;
+  // With a title, prefer the row that also carries it (a Deployment and its pods can both have rows).
+  const rowOf = (name, title = '') => `(() => { const re = new RegExp('(^|\\\\s)' + ${JSON.stringify(name)} + '(\\\\s|$)'); const all = [...document.querySelectorAll('#main *')].filter(e => e.children.length > 2 && re.test(e.innerText || '') && [...e.querySelectorAll('button')].some(b => b.innerText.trim() === 'Open')); const titled = all.filter(e => e.innerText.includes(${JSON.stringify(title)})); const rows = titled.length ? titled : all; rows.sort((a, b) => a.innerText.length - b.innerText.length); return rows[0] || null; })()`;
   for (const inc of incidents) {
     if (!inc.problem && !inc.diagnose) { uncovered.push(inc.name); continue; }
     checked.push(inc.name);
     const fail = text => failures.push(`[${theme}] incident ${inc.name}: ${text}`);
-    const row = await page.eval(`(${rowOf(inc.name)} || {}).innerText || ''`);
-    if (!row) { fail('no row on Problems'); continue; }
-    if (inc.problem && !row.includes(inc.problem)) fail(`the Problems row does not say "${inc.problem}": ${row.replace(/\s+/g, ' ').slice(0, 120)}`);
-    if (!inc.diagnose) continue;
     page.clearProblems();
-    await page.eval(`[...${rowOf(inc.name)}.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open').setAttribute('data-e2e', 'open')`);
-    await page.click('[data-e2e=open]');
-    await page.eval(`document.querySelector('[data-e2e=open]')?.removeAttribute('data-e2e')`);
+    if (inc.problem) {
+      const row = await page.eval(`(${rowOf(inc.name, inc.problem)} || {}).innerText || ''`);
+      if (!row) { fail('no row on Problems'); continue; }
+      if (!row.includes(inc.problem)) fail(`the Problems row does not say "${inc.problem}": ${row.replace(/\s+/g, ' ').slice(0, 120)}`);
+      if (!inc.diagnose) continue;
+      await page.eval(`[...${rowOf(inc.name, inc.problem)}.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open').setAttribute('data-e2e', 'open')`);
+      await page.click('[data-e2e=open]');
+      await page.eval(`document.querySelector('[data-e2e=open]')?.removeAttribute('data-e2e')`);
+    } else {
+      // No Problems row expected: open it from its list.
+      await page.press('Control+k'); await page.waitFor('#command-search');
+      await page.type('#command-search', LIST_VIEW[inc.resource] || inc.resource); await sleep(300); await page.press('Enter'); await sleep(1500);
+      await page.type('#main input.table-search', inc.name, { clear: true }); await sleep(700);
+      const found = await page.eval(`(() => { const tr = [...document.querySelectorAll('#main tbody tr')].find(r => r.innerText.split(/\\s+/).includes(${JSON.stringify(inc.name)})); if (!tr) return false; tr.setAttribute('data-e2e', 'row'); return true; })()`);
+      if (!found) { fail(`not in the ${LIST_VIEW[inc.resource]} list`); await page.click('.rail-button[data-section="problems"]'); await sleep(1500); continue; }
+      await page.click('[data-e2e=row]');
+    }
     let card = null;
     for (let i = 0; i < 40 && !card; i++) {
       await sleep(150);
@@ -35,6 +50,7 @@ export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
     for (const e of page.problems().exceptions) fail('exception: ' + e.text.split('\n')[0]);
     if (shot) await shot('incident ' + inc.name).catch(() => {});
     await page.press('Escape'); await sleep(250);
+    if (!inc.problem) { await page.click('.rail-button[data-section="problems"]'); await sleep(1500); }
   }
   return { checked, uncovered, failures };
 }
