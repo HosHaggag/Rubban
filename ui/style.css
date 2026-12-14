@@ -154,7 +154,7 @@ nav{flex:1;overflow:auto;min-height:0;padding:2px 8px 14px}
 .rail-svg{width:15px;height:15px;stroke-width:1.45}
 
 /* Workspace chrome */
-.workspace{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg)}
+.workspace{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg)}
 .topbar{height:46px;min-height:46px;display:flex;align-items:center;gap:14px;padding:0 14px 0 18px;border-bottom:1px solid var(--line);background:var(--side)}
 #breadcrumb{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:100px;flex:1 1 0}
 #breadcrumb span{color:var(--line-strong);margin:0 8px}
@@ -411,7 +411,8 @@ td.mono-cell{font-family:var(--mono);font-size:11px;color:var(--muted)}
 
 /* ---- Dock: tabbed logs and terminals ---- */
 .dock{position:relative;height:300px;min-height:150px;display:flex;flex-direction:column;border-top:1px solid var(--line-strong);background:var(--well)}
-.dock.maximized{position:fixed;left:232px;right:0;top:46px;bottom:26px;height:auto!important;z-index:15}
+/* Maximized, the dock covers the workspace below the top bar, whatever the sidebar's width (folded too). */
+.dock.maximized{position:absolute;left:0;right:0;top:46px;bottom:26px;height:auto!important;z-index:15}
 .dock-resize{position:absolute;left:0;right:0;top:-4px;height:7px;cursor:ns-resize;z-index:2}
 .dock-resize:hover{background:linear-gradient(transparent 3px,var(--accent-line) 3px,var(--accent-line) 4px,transparent 4px)}
 .dock-bar{display:flex;gap:6px;align-items:center;padding:0 8px 0 0;border-bottom:1px solid var(--line);background:var(--side);font-size:11.5px;min-height:32px}
@@ -618,7 +619,7 @@ a.link:hover{text-decoration:underline}
 .markdown blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--line-strong);color:var(--muted)}
 .markdown hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 
-@media(max-width:1180px){.usage-columns,.two-columns{grid-template-columns:1fr}.dock.maximized{left:200px}}
+@media(max-width:1180px){.usage-columns,.two-columns{grid-template-columns:1fr}}
 
 /* ---- Argo CD management ---- */
 .argo-cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
