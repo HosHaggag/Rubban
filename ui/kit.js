@@ -311,6 +311,9 @@ export function table(items, columns, onRow, options = {}) {
       trs.push(tr);
     }
     if (keyed) rowCache = nextCache;
+    // A windowed list holds only the rows on screen: say how many there are and where each one sits
+    // (row 1 is the header), so a screen reader reads "row 12 of 2,001", not "row 3 of 40".
+    if (virtual) { tableNode.setAttribute('aria-rowcount', String(filtered.length + 1)); thead.firstElementChild?.setAttribute('aria-rowindex', '1'); trs.forEach((tr, offset) => tr.setAttribute('aria-rowindex', String(start + offset + 2))); }
     // Re-inserting rows blurs whatever had focus in them; keep the keyboard on the same row (by key
     // when live data replaced the row) so a focused list survives live updates and scrolling.
     const focused = body.contains(document.activeElement) ? document.activeElement : null;

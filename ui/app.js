@@ -342,12 +342,16 @@ const problemsStore = createProblemStore({
 });
 let problemsPageRefresh = null;
 hooks.problemsIn = (context, namespace) => problemsStore.all().filter(problem => problem.context === context && problem.namespace === namespace);
+let lastCritical = 0;
 function problemsChanged() {
   const totals = problemsStore.totals();
   const badgeNode = $('#problems-badge');
   const count = totals.critical || totals.warning;
   badgeNode.textContent = count > 99 ? '99+' : String(count || '');
   badgeNode.className = `rail-badge ${totals.critical ? 'critical' : totals.warning ? 'warning' : 'hidden'}`;
+  // A screen reader hears when the critical count goes up (not on every redraw).
+  if (totals.critical > lastCritical) $('#announcer').textContent = `${totals.critical} critical problem${totals.critical === 1 ? '' : 's'} in your open clusters`;
+  lastCritical = totals.critical;
   $('#problems-button').title = count ? `${totals.critical} critical, ${totals.warning} warning${totals.warning === 1 ? '' : 's'} in your open clusters` : 'Problems in your open clusters';
   renderTabs();
   problemsPageRefresh?.();
@@ -403,7 +407,7 @@ function problemsPage() {
     const pods = problem.pods || [];
     const kindText = pods.length ? `${kindLabel(problem.resource)} · ${pods.length} ${kindLabel('pods')}${pods.length === 1 ? '' : 's'}` : many ? `${problem.members.length} ${kindLabel(problem.resource)}s of ${problem.owner}` : kindLabel(problem.resource);
     const tooltip = pods.length ? `${problem.detail || ''}\n\n${pods.map(member => member.name).join('\n')}` : many ? `${problem.detail || ''}\n\n${problem.members.map(member => member.name).join('\n')}` : problem.detail;
-    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'button', tabindex: '0', 'data-key': problem.id, title: tooltip },
+    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'group', 'aria-label': `${problem.severity}: ${kindText} ${many ? problem.owner : problem.name}${problem.namespace ? ` in ${problem.namespace}` : ''}, ${problem.title}`, tabindex: '0', 'data-key': problem.id, title: tooltip },
       el('i', { class: `severity-dot ${problem.severity}`, title: problem.severity }),
       el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: kindText }), el('strong', { text: many ? problem.owner : problem.name })),
       el('span', { class: 'problem-ns muted', text: problem.namespace }),

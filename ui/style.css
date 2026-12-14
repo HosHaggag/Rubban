@@ -956,6 +956,8 @@ tr.tone-bad.clickable:hover td{background:color-mix(in srgb,var(--bad) 12%,var(-
 tr.clickable:focus-visible{outline:none}
 tr.clickable:focus-visible>td{background:var(--hover)}
 tr.clickable:focus-visible>td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+/* Text for screen readers only (announcements). */
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 /* Windows contrast themes (forced colours) replace every background with the theme's own colour, so
    status marks drawn as coloured boxes (dots, container squares, usage bars, tiles) would vanish and the
    coloured row edges (box shadows) are dropped. The marks keep their status colours; the row edges
