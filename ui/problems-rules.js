@@ -9,7 +9,7 @@ import { formatDuration } from './format.js';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 export const GRACE = 5 * MINUTE;
-const FATAL_WAITING = new Set(['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'InvalidImageName']);
+const FATAL_WAITING = new Set(['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CreateContainerError', 'RunContainerError', 'InvalidImageName']);
 
 const time = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : NaN; };
 const meta = item => item.metadata || {};

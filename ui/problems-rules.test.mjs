@@ -136,3 +136,10 @@ test('long pendings read as a duration, like the age column, not as thousands of
   const [recent] = evaluate('pods', [{ metadata: { name: 'q', namespace: 'shop', creationTimestamp: ago(GRACE + 2 * MIN) }, status: { phase: 'Pending', conditions: [] } }], ctx());
   assert.equal(recent.detail, 'Pending for 7m');
 });
+
+test('containers the runtime cannot start are critical, as the Diagnosis says', () => {
+  for (const [reason, message] of [['RunContainerError', 'failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: exec: "gunicorn": executable file not found in $PATH: unknown'], ['CreateContainerError', 'Error: container create failed: unable to start container process: exec: "/app/server": stat /app/server: no such file or directory']]) {
+    const [problem] = evaluate('pods', [pod('api', { phase: 'Pending', containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { waiting: { reason, message } } }] })], ctx());
+    assert.equal(problem?.severity, 'critical', reason); assert.equal(problem.title, reason);
+  }
+});
