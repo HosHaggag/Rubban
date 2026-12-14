@@ -25,12 +25,13 @@ function show() {
 }
 function renderTabs() {
   $('#dock-tabs').replaceChildren(...sessions.map(session => {
-    const tab = el('div', { class: `dock-tab${session === active ? ' active' : ''}`, role: 'tab', title: session.title, tabindex: '0' },
+    const tab = el('div', { class: `dock-tab${session === active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(session === active), title: session.title, tabindex: '0' },
       el('span', { class: `dock-tab-icon ${session.kind}`, text: session.kind === 'logs' ? '≋' : '›_' }),
       el('span', { class: 'dock-tab-title', text: session.title }),
       el('span', { class: `dock-tab-state ${session.status || ''}` }),
       el('button', { type: 'button', class: 'dock-tab-close', 'aria-label': `Close ${session.title}`, text: '×', onclick: event => { event.stopPropagation(); close(session); } }));
     tab.addEventListener('click', () => activate(session));
+    tab.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === tab) { event.preventDefault(); activate(session); } });
     tab.addEventListener('auxclick', event => { if (event.button === 1) close(session); });
     return tab;
   }));
@@ -200,7 +201,7 @@ export function openLogs(target) {
     includeInput, excludeInput, legend, patterns.bar,
     el('span', { class: 'spacer' }),
     searchInput, searchCount,
-    button('▴', () => search(-1), 'quiet compact icon-text'), button('▾', () => search(1), 'quiet compact icon-text'),
+    Object.assign(button('▴', () => search(-1), 'quiet compact icon-text'), { title: 'Previous match (Shift+Enter)', ariaLabel: 'Previous match' }), Object.assign(button('▾', () => search(1), 'quiet compact icon-text'), { title: 'Next match (Enter)', ariaLabel: 'Next match' }),
     button('Download', () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, textNode.data), 'quiet compact'),
     button('Clear', () => { lines.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); }, 'quiet compact'));
   const root = el('div', { class: 'dock-session logs' }, toolbar, output, patterns.root);

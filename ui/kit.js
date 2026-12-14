@@ -239,10 +239,18 @@ export function table(items, columns, onRow, options = {}) {
       const th = el('th', { class: ['resizable', column.class === 'num' ? 'num' : '', column.sort ? 'sortable' : '', sorted ? 'sorted' : ''].filter(Boolean).join(' '), title: column.help || (column.sort ? 'Sort by this column' : '') }, column.title, sorted ? el('span', { class: 'sort-arrow', text: sortDesc ? ' ▾' : ' ▴' }) : null);
       if (column.sort) th.setAttribute('aria-sort', sorted ? (sortDesc ? 'descending' : 'ascending') : 'none');
       th.append(resizeHandle(th, id, column.title || id));
-      if (column.sort) th.addEventListener('click', () => {
-        if (!sorted) { sortBy = id; sortDesc = Boolean(column.sortDesc); } else if (sortDesc === Boolean(column.sortDesc)) sortDesc = !sortDesc; else { sortBy = null; sortDesc = false; }
-        persist(); header(); rows();
-      });
+      if (column.sort) {
+        th.tabIndex = 0;
+        th.addEventListener('click', event => {
+          if (event.target.closest('.column-resize-handle')) return;
+          if (!sorted) { sortBy = id; sortDesc = Boolean(column.sortDesc); } else if (sortDesc === Boolean(column.sortDesc)) sortDesc = !sortDesc; else { sortBy = null; sortDesc = false; }
+          persist(); header(); rows();
+          // The header row is rebuilt: keep the keyboard on the column just sorted.
+          if (event.detail === 0) [...thead.rows[0].cells].find(cell => cell.dataset.column === id)?.focus();
+        });
+        th.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === th) { event.preventDefault(); th.click(); } });
+      }
+      th.dataset.column = id;
       cells.push(th);
     }
     if (options.menu) cells.push(el('th', { class: 'menu-col' }));
