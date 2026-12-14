@@ -60,3 +60,29 @@ test('ingresses: missing Service, missing port, missing or expiring TLS Secret',
   assert.match(findings[0].text, /port 8080 of Service `web`, which has 80 \(http\)/);
   assert.equal(findings[2].tone, 'bad'); assert.match(findings[2].text, /expires in 2 days/);
 });
+
+import { diagnosePendingClaim, waitsForFirstConsumer } from './diagnose-objects.js';
+
+const claim = (spec = {}, extra = {}) => ({ metadata: { name: 'data', namespace: 'shop', creationTimestamp: ago(20), ...extra }, spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: '10Gi' } }, ...spec }, status: { phase: 'Pending' } });
+const sc = (name, extra = {}) => ({ metadata: { name, ...(extra.default ? { annotations: { 'storageclass.kubernetes.io/is-default-class': 'true' } } : {}) }, provisioner: 'ebs.csi.aws.com', volumeBindingMode: extra.mode || 'Immediate' });
+
+test('claims: no default class, a class that does not exist, an empty class', () => {
+  assert.equal(diagnosePendingClaim(claim(), { storageClasses: [sc('gp3')], now: NOW })[0].code, 'pvc-no-default');
+  const missing = diagnosePendingClaim(claim({ storageClassName: 'fast' }), { storageClasses: [sc('gp3', { default: true })], now: NOW })[0];
+  assert.equal(missing.code, 'pvc-no-class'); assert.match(missing.text, /`fast`.*\(it has `gp3`\)/);
+  assert.equal(diagnosePendingClaim(claim({ storageClassName: '' }), { now: NOW })[0].code, 'pvc-static');
+});
+
+test('claims: WaitForFirstConsumer without a pod is normal; failed or slow provisioning is not', () => {
+  const classes = [sc('gp3', { default: true, mode: 'WaitForFirstConsumer' })];
+  const [wait] = diagnosePendingClaim(claim(), { storageClasses: classes, now: NOW });
+  assert.equal(wait.code, 'pvc-first-consumer'); assert.match(wait.title, /normal/);
+  assert.ok(waitsForFirstConsumer(claim(), classes, []));
+  const user = { metadata: { name: 'db-0', namespace: 'shop' }, spec: { volumes: [{ persistentVolumeClaim: { claimName: 'data' } }] }, status: { phase: 'Pending' } };
+  assert.ok(!waitsForFirstConsumer(claim(), classes, [user]));
+  const events = [{ reason: 'ProvisioningFailed', type: 'Warning', message: 'failed to provision volume with StorageClass "gp3": rpc error: code = ResourceExhausted desc = Could not create volume: VolumeLimitExceeded: maximum number of volumes reached', lastTimestamp: ago(1) }];
+  const [failed] = diagnosePendingClaim(claim({ storageClassName: 'gp3' }), { storageClasses: [sc('gp3')], events, now: NOW });
+  assert.equal(failed.code, 'pvc-provisioning-failed'); assert.match(failed.text, /VolumeLimitExceeded/);
+  const slow = diagnosePendingClaim(claim({ storageClassName: 'gp3' }), { storageClasses: [sc('gp3')], events: [{ reason: 'ExternalProvisioning', type: 'Normal', message: 'Waiting for a volume to be created either by the external provisioner \'ebs.csi.aws.com\' or manually by the system administrator. If volume creation is delayed, please verify that the provisioner is running and correctly registered.', lastTimestamp: ago(1) }, { reason: 'ExternalProvisioning', type: 'Normal', message: 'waiting for a volume to be created, either by external provisioner "ebs.csi.aws.com" or manually created by system administrator', lastTimestamp: ago(2) }], now: NOW })[0];
+  assert.equal(slow.code, 'pvc-provisioner'); assert.equal(slow.tone, 'bad'); assert.match(slow.title, /ebs\.csi\.aws\.com/);
+});

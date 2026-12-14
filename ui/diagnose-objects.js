@@ -123,3 +123,46 @@ export function diagnoseIngress(ing, { services = [], secrets = [], now = Date.n
   }
   return findings;
 }
+
+const DEFAULT_CLASS = ['storageclass.kubernetes.io/is-default-class', 'storageclass.beta.kubernetes.io/is-default-class'];
+export const defaultStorageClass = classes => (classes || []).find(c => DEFAULT_CLASS.some(a => c.metadata?.annotations?.[a] === 'true')) || null;
+export const claimInUse = (pvc, pods) => (pods || []).some(p => p.metadata?.namespace === pvc.metadata?.namespace && !['Succeeded', 'Failed'].includes(p.status?.phase) && (p.spec?.volumes || []).some(v => v.persistentVolumeClaim?.claimName === pvc.metadata?.name));
+
+// Is this Pending claim simply waiting for its first pod (WaitForFirstConsumer)? That is normal.
+export function waitsForFirstConsumer(pvc, classes, pods) {
+  const name = pvc?.spec?.storageClassName ?? defaultStorageClass(classes)?.metadata?.name;
+  const cls = (classes || []).find(c => c.metadata?.name === name);
+  return cls?.volumeBindingMode === 'WaitForFirstConsumer' && !claimInUse(pvc, pods);
+}
+
+// A claim that stays Pending: no default StorageClass, one that does not exist, a provisioner that
+// failed or has not answered, or (not a problem) a class that binds only once a pod uses the claim.
+export function diagnosePendingClaim(pvc, { storageClasses = [], events = [], pods = [], now = Date.now() } = {}) {
+  if (pvc?.status?.phase !== 'Pending' || pvc.metadata?.deletionTimestamp) return [];
+  const newest = reason => events.filter(e => e.reason === reason).sort((a, b) => time(b.lastTimestamp || b.eventTime) - time(a.lastTimestamp || a.eventTime))[0];
+  const failed = newest('ProvisioningFailed');
+  const findings = [];
+  if (failed) findings.push({ tone: 'bad', code: 'pvc-provisioning-failed', title: 'The volume could not be created', text: failed.message || 'ProvisioningFailed', hints: ['The provisioner\'s message says why: a quota, a parameter of the StorageClass, or a zone without capacity are common.'], actions: ['events'] });
+  const asked = pvc.spec?.storageClassName;
+  if (asked === '') {
+    findings.push({ tone: 'warn', code: 'pvc-static', title: 'Waiting for a matching PersistentVolume', text: 'storageClassName is empty, so nothing creates a volume for it: it binds only to a PersistentVolume created by hand that matches its size and access modes.', hints: ['Create such a PersistentVolume, or set a StorageClass.'], actions: ['yaml'] });
+    return findings;
+  }
+  const cls = asked === undefined || asked === null ? defaultStorageClass(storageClasses) : storageClasses.find(c => c.metadata?.name === asked);
+  if (!cls) {
+    findings.push(asked ? { tone: 'bad', code: 'pvc-no-class', title: 'Its StorageClass does not exist', text: `It asks for StorageClass \`${asked}\`, which this cluster does not have${storageClasses.length ? ` (it has ${quoted(storageClasses.map(c => c.metadata.name))})` : ''}.`, hints: ['Use an existing StorageClass; the claim\'s class cannot be changed later, so recreate it.'], actions: ['yaml'] }
+      : { tone: 'bad', code: 'pvc-no-default', title: 'No default StorageClass', text: 'The claim names no StorageClass and the cluster has no default one, so nothing creates its volume.', hints: [storageClasses.length ? `Mark one as default (annotation storageclass.kubernetes.io/is-default-class: "true"), or name one of ${quoted(storageClasses.map(c => c.metadata.name))} in the claim.` : 'The cluster has no StorageClass at all: install a CSI driver and its StorageClass, or create PersistentVolumes by hand.'], actions: ['yaml'] });
+    return findings;
+  }
+  if (cls.volumeBindingMode === 'WaitForFirstConsumer' && !claimInUse(pvc, pods)) {
+    findings.push({ tone: 'warn', code: 'pvc-first-consumer', title: 'Waiting for its first pod (this is normal)', text: `StorageClass \`${cls.metadata.name}\` creates the volume only once a pod uses the claim (WaitForFirstConsumer), so it can be placed in that pod's zone. No pod uses it yet.`, hints: ['Nothing to fix: it binds when a pod mounts it.'], actions: [] });
+    return findings;
+  }
+  const waiting = newest('ExternalProvisioning');
+  if (!failed && waiting) {
+    const driver = (waiting.message || '').match(/external provisioner ["']([^"']+)["']/)?.[1] || cls.provisioner;
+    const age = now - time(pvc.metadata?.creationTimestamp);
+    findings.push({ tone: age > 5 * 60_000 ? 'bad' : 'warn', code: 'pvc-provisioner', title: `Waiting for the provisioner${driver ? ` ${driver}` : ''}`, text: waiting.message, hints: [age > 5 * 60_000 ? `It has waited ${since(pvc.metadata.creationTimestamp, now)}: check that the ${driver || 'CSI'} driver's controller pods are running and their logs.` : 'A volume usually takes seconds to a minute.'], actions: ['events'] });
+  }
+  return findings;
+}

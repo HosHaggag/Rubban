@@ -155,6 +155,8 @@ function pvcProblems(pvc, ctx) {
     return full ? [make(ctx, 'persistentvolumeclaims', pvc, 'full', full.severity, full.title, full.detail)] : [];
   }
   if (pvc.status?.phase !== 'Pending' || ctx.now - time(meta(pvc).creationTimestamp) <= GRACE) return [];
+  // A class that binds when the first pod uses the claim leaves it Pending until then: that is normal.
+  if (ctx.waitsForFirstConsumer?.(pvc)) return [];
   return [make(ctx, 'persistentvolumeclaims', pvc, 'pending', 'warning', 'Claim pending', `Not bound after ${formatDuration(ctx.now - time(meta(pvc).creationTimestamp))}`, meta(pvc).creationTimestamp)];
 }
 
@@ -183,7 +185,7 @@ function argoProblems(app, ctx) {
 const RULES = {
   pods: podProblems, deployments: (i, c) => workloadProblems('deployments', i, c), statefulsets: (i, c) => workloadProblems('statefulsets', i, c),
   daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems, cronjobs: cronJobProblems, resourcequotas: quotaProblems,
-  secrets: secretProblems,
+  secrets: secretProblems, storageclasses: () => [], // read for the claim rule only
   'applications.argoproj.io': argoProblems, 'certificates.cert-manager.io': certificateProblems,
 };
 export const RESOURCES = Object.keys(RULES);

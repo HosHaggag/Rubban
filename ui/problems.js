@@ -1,6 +1,7 @@
 // The problems inbox: one set of live feeds per cluster that has a tab open, judged by problems-rules.js.
 // No DOM here; app.js passes liveList in and draws the result.
 import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts } from './problems-rules.js';
+import { waitsForFirstConsumer } from './diagnose-objects.js';
 
 // Problems follow the feeds within a second; recomputing every pod more often costs a busy cluster dearly.
 const DEBOUNCE_MS = 1000;
@@ -26,7 +27,8 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     const asked = new Set();
     const at = now();
     const owned = new Set((entry.raw.get('certificates.cert-manager.io') || []).map(cert => `${cert.metadata?.namespace}/${cert.spec?.secretName}`));
-    const ctx = { context, now: at, ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
+    const classes = entry.raw.get('storageclasses') || []; const pods = entry.raw.get('pods') || [];
+    const ctx = { context, now: at, waitsForFirstConsumer: pvc => waitsForFirstConsumer(pvc, classes, pods), ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
     const problems = [];
     for (const [resource, items] of entry.raw) problems.push(...evaluate(resource, items, ctx));
     for (const id of [...entry.seen.keys()]) if (!asked.has(id)) entry.seen.delete(id);

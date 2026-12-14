@@ -209,3 +209,9 @@ test('TLS certificates: Secrets and cert-manager Certificates, and a Secret a Ce
   const [c] = evaluate('certificates.cert-manager.io', [cert], ctx());
   assert.equal(c.severity, 'critical'); assert.equal(c.resource, 'certificates.cert-manager.io');
 });
+
+test('a Pending claim that waits for its first pod (WaitForFirstConsumer) is not a problem', () => {
+  const pvc = { metadata: { name: 'data', namespace: 'shop', creationTimestamp: ago(60 * MIN) }, spec: {}, status: { phase: 'Pending' } };
+  assert.equal(evaluate('persistentvolumeclaims', [pvc], ctx()).length, 1);
+  assert.deepEqual(evaluate('persistentvolumeclaims', [pvc], ctx({ waitsForFirstConsumer: () => true })), []);
+});
