@@ -120,3 +120,20 @@ test('every confirming form names the cluster of what it acts on', () => {
   }
   assert.deepEqual(missing, []);
 });
+
+test('Sign in again on an error offers the cluster the server names, not the tab in front (Compare)', async () => {
+  reset('prod');
+  const { displayError } = await import('./kit.js');
+  const signedIn = [];
+  hooks.signIn = context => signedIn.push(context);
+  const error = Object.assign(new Error('getting credentials: exec: executable gke-gcloud-auth-plugin failed'), { status: 502, code: 'credentials', context: 'staging' });
+  const view = displayError(error, 'Could not compare');
+  const signIn = [...view.walk()].find(node => node.tagName === 'BUTTON' && [...node.walk(), node].some(part => /Sign in again/.test(part.textContent)));
+  assert.ok(signIn, 'the error offers Sign in again');
+  signIn.dispatch('click');
+  assert.deepEqual(signedIn, ['staging']);
+  // Without a context from the server it stays the tab's cluster.
+  const plain = displayError(Object.assign(new Error('Unauthorized'), { status: 401 }), '');
+  [...plain.walk()].find(node => node.tagName === 'BUTTON' && [...node.walk(), node].some(part => /Sign in again/.test(part.textContent))).dispatch('click');
+  assert.deepEqual(signedIn, ['staging', 'prod']);
+});

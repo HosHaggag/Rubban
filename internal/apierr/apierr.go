@@ -14,6 +14,9 @@ type Problem struct {
 	// Code names a failure the UI can act on ("credentials"); Plugin is the exec plugin behind it.
 	Code   string
 	Plugin string
+	// Context is the kubeconfig context whose credentials failed, so the UI signs in to that one
+	// (a request can touch two, as Compare does).
+	Context string
 }
 
 func (p *Problem) Error() string { return p.Msg }

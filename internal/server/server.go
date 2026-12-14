@@ -510,6 +510,9 @@ func errorBody(err error) map[string]string {
 		if p.Plugin != "" {
 			body["plugin"] = p.Plugin
 		}
+		if p.Context != "" {
+			body["context"] = p.Context
+		}
 	}
 	return body
 }

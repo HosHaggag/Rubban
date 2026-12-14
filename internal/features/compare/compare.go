@@ -5,6 +5,7 @@ package compare
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 
@@ -151,18 +152,33 @@ func routeCompare(b backend, q *server.Request) (any, int, error) {
 			return nil, 0, r.err
 		}
 	}
-	if results[0].err != nil && results[1].err != nil {
-		b.TagCredentials(results[1].err, right.context)
-		return nil, 0, b.TagCredentials(results[0].err, left.context)
+	leftErr, rightErr := b.TagCredentials(results[0].err, left.context), b.TagCredentials(results[1].err, right.context)
+	if leftErr != nil && rightErr != nil {
+		// The side whose sign-in expired is the one worth acting on: it carries its own context.
+		if credentialsCode(rightErr) != "" && credentialsCode(leftErr) == "" {
+			return nil, 0, rightErr
+		}
+		return nil, 0, leftErr
 	}
 	answer := kobj.Obj{"left": results[0].yaml, "right": results[1].yaml, "leftMeta": sideMeta(left), "rightMeta": sideMeta(right), "includeStatus": includeStatus}
-	if results[0].err != nil {
-		answer["leftError"] = apierr.ShortError(b.TagCredentials(results[0].err, left.context))
-	}
-	if results[1].err != nil {
-		answer["rightError"] = apierr.ShortError(b.TagCredentials(results[1].err, right.context))
+	for side, err := range map[string]error{"left": leftErr, "right": rightErr} {
+		if err != nil {
+			answer[side+"Error"] = apierr.ShortError(err)
+			if code := credentialsCode(err); code != "" {
+				answer[side+"Code"] = code
+			}
+		}
 	}
 	return answer, 200, nil
+}
+
+// credentialsCode is "credentials" for a failed sign-in, else "".
+func credentialsCode(err error) string {
+	var p *apierr.Problem
+	if errors.As(err, &p) && p.Code == "credentials" {
+		return p.Code
+	}
+	return ""
 }
 
 func init() {

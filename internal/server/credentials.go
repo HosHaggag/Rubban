@@ -156,6 +156,9 @@ func (b *Backend) TagCredentials(err error, kubeContext string) error {
 		p.Code, p.Plugin = "credentials", failure.Plugin
 	}
 	if p.Code == "credentials" {
+		if p.Context == "" {
+			p.Context = kubeContext
+		}
 		b.noteAuthFailure(kubeContext, authFailure{Kind: "exec-plugin", Plugin: p.Plugin, Message: apierr.FirstLine(p.Msg)})
 	}
 	return err

@@ -539,7 +539,12 @@ function comparePage(tab) {
     const differing = countDiffering(rows);
     summary.textContent = answer.leftError || answer.rightError ? 'One side could not be read.' : differing ? `${differing} line${differing === 1 ? '' : 's'} differ · ${changedKeys(rows).join(', ')}` : 'The two sides match.';
     body.replaceChildren(
-      ...[answer.leftError && `${labelFor(compare.left.context)}: ${answer.leftError}`, answer.rightError && `${labelFor(compare.right.context)}: ${answer.rightError}`].filter(Boolean).map(text => info(text, 'error')),
+      // A side whose sign-in expired offers Sign in again for that side's cluster.
+      ...[['left', compare.left], ['right', compare.right]].filter(([side]) => answer[`${side}Error`]).map(([side, target]) => {
+        const note = info(`${labelFor(target.context)}: ${answer[`${side}Error`]}`, 'error');
+        if (answer[`${side}Code`] === 'credentials') note.append(' ', button('Sign in again', () => signIn(target.context).catch(error => toast(error.message, true)), 'compact'));
+        return note;
+      }),
       renderSideBySide(shown, { leftHead: head(compare.left), rightHead: head(compare.right) }));
   }
   let last = null;

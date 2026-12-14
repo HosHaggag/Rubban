@@ -53,8 +53,8 @@ export async function api(path, options = {}) {
   const response = await fetch(url, { method: options.method || 'GET', headers: { 'X-Rubban-Token': TOKEN, ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}), signal: options.signal || (pageRead ? state.pageAbort?.signal : undefined) });
   const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
   if (!response.ok) {
-    const error = Object.assign(new Error(result.error || `Request failed (${response.status})`), { status: response.status, code: result.code, plugin: result.plugin });
-    if (result.code === 'credentials') hooks.authProblem?.(options.context || options.query?.context || options.body?.context || state.context, error);
+    const error = Object.assign(new Error(result.error || `Request failed (${response.status})`), { status: response.status, code: result.code, plugin: result.plugin, context: result.context });
+    if (result.code === 'credentials') hooks.authProblem?.(result.context || options.context || options.query?.context || options.body?.context || state.context, error);
     throw error;
   }
   return result;
@@ -586,13 +586,15 @@ export function table(items, columns, onRow, options = {}) {
 export function page(title, description, controls) { const root = el('div'); root.append(el('div', { class: 'page-heading' }, el('div', {}, el('h1', { text: title }), el('p', { text: description })), controls)); return root; }
 export function panel(title, content, trailing) { return el('section', { class: 'panel' }, title ? el('div', { class: 'panel-heading' }, title, trailing) : null, el('div', { class: 'panel-body' }, content)); }
 export function empty(title, description, action, icon = '◈') { return el('div', { class: 'empty-state' }, el('div', { class: 'empty-icon', text: icon }), el('h2', { text: title }), el('p', { text: description }), action); }
-export function displayError(error, title = '', { context = hooks.labelFor?.(state.context) || state.context } = {}) {
+export function displayError(error, title = '', { context = hooks.labelFor?.(error?.context || state.context) || error?.context || state.context } = {}) {
   // Plain words first, the raw message under "Technical details"; the next step is a button.
   const explained = explainError(error, { context });
   const retry = button('Try again', () => hooks.render?.(), 'primary compact');
   const buttons = [retry];
   if (explained.kind === 'forbidden') buttons.push(button('Check my access', () => hooks.showAccess?.(), 'compact'));
-  if (explained.kind === 'auth' && state.context) buttons.push(button('Sign in again', () => hooks.signIn?.(state.context), 'compact'));
+  // The cluster whose sign-in failed, which the server names when one request reads two (Compare).
+  const signInContext = error?.context || state.context;
+  if (explained.kind === 'auth' && signInContext) buttons.push(button('Sign in again', () => hooks.signIn?.(signInContext), 'compact'));
   if (['unreachable', 'dns', 'timeout', 'tls', 'auth'].includes(explained.kind)) buttons.push(button('Switch cluster', () => hooks.openSwitcher?.(), 'compact'));
   const code = text => String(text).split(/(`[^`]+`)/).map(part => (part.startsWith('`') && part.endsWith('`') ? el('code', { text: part.slice(1, -1) }) : part));
   return el('div', { class: `empty-state error-state ${explained.kind}` }, el('div', { class: 'empty-icon', text: explained.kind === 'forbidden' ? '⊘' : '⚠' }),

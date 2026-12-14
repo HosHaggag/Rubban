@@ -160,8 +160,19 @@ func TestCompareReportsAFailureOnItsOwnSide(t *testing.T) {
 	}
 	both := compareFixture(t, nil, nil, "Unable to connect to the server: getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1", "forbidden")
 	res = both.Post("/api/compare", compareBody(nil))
-	if res.Status != 502 || res.Value["code"] != "credentials" {
+	if res.Status != 502 || res.Value["code"] != "credentials" || res.Value["context"] != "prod" {
 		t.Fatalf("both failing is an error: %d %v", res.Status, res.Value)
+	}
+	// S: the right side's expired sign-in is the error, with its own context, not the left's "forbidden".
+	expired := "Unable to connect to the server: getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1"
+	res = compareFixture(t, nil, nil, "forbidden", expired).Post("/api/compare", compareBody(nil))
+	if res.Status != 502 || res.Value["code"] != "credentials" || res.Value["context"] != "staging" {
+		t.Fatalf("the right side's sign-in: %d %v", res.Status, res.Value)
+	}
+	// One side expired: its error says so with a code, next to the other side's YAML.
+	res = compareFixture(t, deployment("api:1", 1, nil), nil, "", expired).Post("/api/compare", compareBody(nil))
+	if res.Status != 200 || res.Value["rightCode"] != "credentials" || res.Value["leftCode"] != nil {
+		t.Fatalf("one side expired: %d %v", res.Status, res.Value)
 	}
 }
 
