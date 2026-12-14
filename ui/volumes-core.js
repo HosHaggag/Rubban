@@ -13,9 +13,13 @@ export function indexVolumes(data) {
 
 // The fill of one claim: fractions of bytes and inodes used (NaN when not reported), the worse of the
 // two, and its level: 'critical' from 95 %, 'warning' from 85 %, '' below.
+// Bytes are counted as df counts them, used / (used + available): the capacity includes the blocks
+// the file system keeps for root (5 % on ext4), which the application cannot write, so a claim with
+// nothing left would otherwise read about 95 %. Without an available figure, used / capacity.
 export function volumeFill(usage) {
   if (!usage) return null;
-  const bytes = usage.capacityBytes > 0 ? usage.usedBytes / usage.capacityBytes : NaN;
+  const usable = usage.availableBytes > 0 ? usage.usedBytes + usage.availableBytes : usage.capacityBytes;
+  const bytes = usable > 0 ? Math.min(1, usage.usedBytes / usable) : NaN;
   const inodes = usage.inodes > 0 ? usage.inodesUsed / usage.inodes : NaN;
   const worst = Math.max(Number.isFinite(bytes) ? bytes : -1, Number.isFinite(inodes) ? inodes : -1);
   const fraction = worst < 0 ? NaN : worst;

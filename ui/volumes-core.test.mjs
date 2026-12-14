@@ -67,3 +67,14 @@ test('resize status from the claim\'s conditions', () => {
   assert.match(resizeStatus({ spec: { resources: { requests: { storage: '75Gi' } } }, status: { capacity: { storage: '50Gi' } } }), /Asked for 75Gi, has 50Gi/);
   assert.equal(resizeStatus({ spec: { resources: { requests: { storage: '50Gi' } } }, status: { capacity: { storage: '50Gi' } } }), '');
 });
+
+test('bytes are counted as df counts them: the blocks kept for root are not free space (D-007)', () => {
+  // A 100 GB ext4 claim: 5 GB kept for root, 91 GB used, 4 GB available. df says 96 %; used / capacity 91 %.
+  const reserved = { namespace: 'db', name: 'data', usedBytes: 91 * GB, capacityBytes: 100 * GB, availableBytes: 4 * GB };
+  assert.equal(volumeFill(reserved).level, 'critical');
+  assert.equal(Math.floor(volumeFill(reserved).bytes * 100), 95);
+  // Nothing left for the application: 100 %, not 95 %.
+  assert.equal(volumeFill({ ...reserved, usedBytes: 95 * GB, availableBytes: 0 }).bytes, 0.95, 'with no available figure, used / capacity');
+  assert.equal(volumeFill({ ...reserved, usedBytes: 94.9 * GB, availableBytes: 0.1 * GB }).level, 'critical');
+  assert.match(volumeProblem(reserved).detail, /^95% full/);
+});
