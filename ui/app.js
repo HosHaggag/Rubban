@@ -1383,7 +1383,12 @@ async function showResource(item, resource, options = {}) {
     state.drawerHistory = [...(state.drawerHistory || []), { item: state.selected.item, resource: state.selected.resource }].slice(-20);
   } else if (!options.keepHistory && $('#drawer').classList.contains('hidden')) state.drawerHistory = [];
   const selected = { context: state.context, namespace: item.metadata?.namespace || '', resource, name: item.metadata?.name, item, initialTab: options.tab };
+  const opening = $('#drawer').classList.contains('hidden');
+  // Remember where the details were opened from (a list row is re-created by live updates, so
+  // keep its key too) and move the keyboard into the drawer; closing it brings focus back.
+  if (opening) { const from = document.activeElement; drawerReturn = from && from !== document.body ? { node: from, key: from.closest?.('tr[data-key]')?.dataset.key || '' } : null; }
   state.selected = selected; $('#drawer').classList.remove('hidden');
+  if (opening) $('#drawer-name').focus({ preventScroll: true });
   $('#drawer-kind').textContent = `${item.kind || resource} · ${item.metadata?.namespace || 'cluster scoped'}`; $('#drawer-name').textContent = selected.name;
   $('#drawer-back').classList.toggle('hidden', !(state.drawerHistory || []).length);
   $('#drawer-content').replaceChildren(loading());
@@ -1396,9 +1401,16 @@ async function showResource(item, resource, options = {}) {
     resourceDetails(selected);
   } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Unable to load this resource')); }
 }
-function closeDrawer() {
+let drawerReturn = null;
+function closeDrawer({ restoreFocus = false } = {}) {
+  const wasOpen = !$('#drawer').classList.contains('hidden');
   state.selected = null; state.drawerHistory = [];
   $('#drawer').classList.add('hidden'); $('#drawer-back').classList.add('hidden');
+  const back = drawerReturn; drawerReturn = null;
+  if (!restoreFocus || !wasOpen) return;
+  const row = back?.key ? [...document.querySelectorAll('#main tr[data-key]')].find(tr => tr.dataset.key === back.key) : null;
+  const target = back?.node?.isConnected ? back.node : row || $('#main');
+  target.focus({ preventScroll: Boolean(row || back?.node?.isConnected) });
 }
 function drawerBack() {
   const previous = (state.drawerHistory || []).pop();
@@ -1762,7 +1774,7 @@ $('#command-open').addEventListener('click', commandPalette);
 $('#command-search').addEventListener('input', event => commandResults(event.target.value));
 $('#command-search').addEventListener('keydown', commandBar.keydown);
 $('#local-terminal').addEventListener('click', () => openTerminal(localShellTarget()));
-$('#drawer-close').addEventListener('click', closeDrawer);
+$('#drawer-close').addEventListener('click', () => closeDrawer({ restoreFocus: true }));
 $('#drawer-back').addEventListener('click', drawerBack);
 // Dismiss before the background control's click runs, so clicking another resource can open
 // its details immediately. Menus and input dialogs opened from the drawer stay usable.
@@ -1774,7 +1786,7 @@ document.addEventListener('pointerdown', event => {
 }, { capture: true });
 setupDock();
 if (MOD !== 'Ctrl') { const kbd = $('#command-open kbd'); if (kbd) kbd.textContent = `${MOD}K`; $('#dock-min')?.setAttribute('title', `Hide dock (${MOD}+\`)`); }
-document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === '`') { event.preventDefault(); toggleDock(); } if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); openSwitcher(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commandPalette(); } if ((event.ctrlKey || event.metaKey) && event.key === '1') { event.preventDefault(); openView('overview'); } if (event.key === 'Escape' && !document.querySelector('dialog[open]')) closeDrawer();
+document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === '`') { event.preventDefault(); toggleDock(); } if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); openSwitcher(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commandPalette(); } if ((event.ctrlKey || event.metaKey) && event.key === '1') { event.preventDefault(); openView('overview'); } if (event.key === 'Escape' && !document.querySelector('dialog[open]') && !event.defaultPrevented) closeDrawer({ restoreFocus: true });
   // "?" outside a text field shows the shortcuts.
   if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable && !document.activeElement?.closest?.('.xterm') && !document.querySelector('dialog[open]')) { event.preventDefault(); shortcutsDialog(); return; }
   // Browser-style tab keys: new cluster tab, close, cycle.

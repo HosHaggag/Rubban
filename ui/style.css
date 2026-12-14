@@ -320,6 +320,7 @@ tr.table-spacer:hover td{background:transparent}
 .drawer{position:fixed;right:0;top:0;bottom:26px;width:min(640px,72vw);z-index:20;border-left:1px solid var(--line-strong);background:var(--bg);box-shadow:-16px 0 40px var(--shadow-drawer);display:flex;flex-direction:column}
 .drawer-header{display:flex;justify-content:space-between;align-items:flex-start;padding:14px 18px;border-bottom:1px solid var(--line);gap:10px;background:var(--side)}
 .drawer-header h2{margin:4px 0 0;font:500 15px var(--mono);line-height:1.45;color:var(--strong);word-break:break-all}
+.drawer-header h2:focus{outline:none}
 .drawer-header .icon-button{font-size:20px;padding:2px 6px}
 #drawer-content{min-height:0;overflow:auto;padding:14px 18px;flex:1}
 .detail-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:-2px 0 14px}
@@ -917,3 +918,7 @@ tr.tone-bad.clickable:hover td{background:color-mix(in srgb,var(--bad) 12%,var(-
 /* Room for the "What changed?" action on problem rows. */
 .problem-row{grid-template-columns:12px minmax(170px,1.2fr) 100px minmax(200px,2fr) 44px 340px}
 @media (max-width:1300px){.problem-row{grid-template-columns:12px minmax(150px,1.2fr) 90px minmax(160px,2fr) 40px 230px}}
+/* The keyboard row: the hover tint and an accent edge, readable at a glance in a long list. */
+tr.clickable:focus-visible{outline:none}
+tr.clickable:focus-visible>td{background:var(--hover)}
+tr.clickable:focus-visible>td:first-child{box-shadow:inset 3px 0 0 var(--accent)}

@@ -95,7 +95,7 @@ export const liveKey = item => item.metadata?.uid || `${item.metadata?.namespace
 export const liveStamp = item => item.metadata?.resourceVersion || '';
 
 // ---- Popup menus (row actions, column chooser) -----------------------------------------------
-let openMenu = null;
+let openMenu = null; let menuAnchor = null;
 export function closeMenus() { openMenu?.remove(); openMenu = null; }
 export function popupMenu(anchor, items) {
   closeMenus();
@@ -114,7 +114,7 @@ export function popup(anchor, menu) {
   closeMenus();
   menu.classList.add('popup-menu');
   menu.addEventListener('mousedown', event => event.stopPropagation());
-  document.body.append(menu); openMenu = menu;
+  document.body.append(menu); openMenu = menu; menuAnchor = anchor;
   const rect = anchor.getBoundingClientRect(); const size = menu.getBoundingClientRect();
   const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, rect.right - size.width));
   const below = rect.bottom + 4 + size.height < window.innerHeight;
@@ -123,7 +123,13 @@ export function popup(anchor, menu) {
   return menu;
 }
 document.addEventListener('mousedown', closeMenus);
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+// Escape closes only the menu (not the drawer behind it) and puts focus back on what opened it.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !openMenu) return;
+  const anchor = menuAnchor; const inside = openMenu.contains(document.activeElement);
+  closeMenus(); event.preventDefault();
+  if (inside && anchor?.isConnected) anchor.focus();
+});
 window.addEventListener('blur', closeMenus);
 
 // ---- Tables: filter, sort, column chooser, multi-select, row menus, live row updates ---------
@@ -296,8 +302,16 @@ export function table(items, columns, onRow, options = {}) {
       trs.push(tr);
     }
     if (keyed) rowCache = nextCache;
+    // Re-inserting rows blurs whatever had focus in them; keep the keyboard on the same row (by key
+    // when live data replaced the row) so a focused list survives live updates and scrolling.
+    const focused = body.contains(document.activeElement) ? document.activeElement : null;
+    const focusedKey = focused?.closest('tr')?.dataset.key;
     if (virtual) body.replaceChildren(spacer(start * rowHeight, colspan), ...trs, spacer((filtered.length - end) * rowHeight, colspan));
     else body.replaceChildren(...trs);
+    if (focused && document.activeElement !== focused) {
+      const again = focused.isConnected ? focused : focusedKey ? trs.find(tr => tr.dataset.key === focusedKey) : null;
+      again?.focus({ preventScroll: true });
+    }
     if (!filtered.length) {
       const needle = search.value.trim();
       body.append(el('tr', {}, el('td', { colspan }, el('div', { class: 'list-note', text: pending ? 'Loading from your cluster…' : needle ? 'No results match this search.' : facet && current.length ? 'Nothing here matches this filter.' : options.empty || 'No resources found in this scope.' }))));
