@@ -193,9 +193,9 @@ const cronJobColumns = () => [nameColumn, namespaceColumn,
   { id: 'timezone', title: 'Time zone', hidden: true, render: item => item.spec?.timeZone || 'Controller local', sort: item => item.spec?.timeZone },
   { id: 'lastRun', title: 'Last run', render: item => { const run = lastRun(item); const text = lastRunText(item); return run.state === 'failed' ? el('span', { class: 'bad-text', text }) : run.state === 'never' ? muted(text) : text; }, sort: item => -(lastRun(item).at || 0), tooltip: item => (item.status?.lastScheduleTime ? `Last scheduled ${new Date(item.status.lastScheduleTime).toLocaleString()}` : '') },
   { id: 'next', title: 'Next run', render: item => { if (item.spec?.suspend) return badge('Suspended', 'warn'); const next = cronNext(item); return next ? `in ${formatDuration(next.getTime() - Date.now())}` : muted('—'); }, sort: item => cronNext(item)?.getTime() ?? NaN, tooltip: item => { const next = cronNext(item); return next ? `${next.toLocaleString()}${item.spec?.timeZone ? '' : ' (no time zone set: the controller\'s, usually UTC)'}` : item.spec?.suspend ? '' : 'The schedule or time zone is not valid'; } },
-  { id: 'suspend', title: 'Suspend', render: item => item.spec?.suspend ? badge('True', 'warn') : 'False', sort: item => (item.spec?.suspend ? 1 : 0) },
+  { id: 'suspend', title: 'Suspend', hidden: true, render: item => item.spec?.suspend ? badge('True', 'warn') : 'False', sort: item => (item.spec?.suspend ? 1 : 0) },
   { id: 'active', title: 'Active', class: 'num', render: item => String((item.status?.active || []).length), sort: item => (item.status?.active || []).length },
-  { id: 'lastSchedule', title: 'Last schedule', render: item => item.status?.lastScheduleTime ? `${age(item.status.lastScheduleTime)} ago` : '—', sort: item => -(new Date(item.status?.lastScheduleTime).getTime() || 0) },
+  { id: 'lastSchedule', title: 'Last schedule', hidden: true, render: item => item.status?.lastScheduleTime ? `${age(item.status.lastScheduleTime)} ago` : '—', sort: item => -(new Date(item.status?.lastScheduleTime).getTime() || 0) },
   { id: 'lastSuccess', title: 'Last success', hidden: true, render: item => item.status?.lastSuccessfulTime ? `${age(item.status.lastSuccessfulTime)} ago` : '—', sort: item => -(new Date(item.status?.lastSuccessfulTime).getTime() || 0) },
   imagesColumn, ageColumn];
 
