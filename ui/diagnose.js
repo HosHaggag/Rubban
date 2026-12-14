@@ -56,6 +56,30 @@ function schedulingFinding(pod, condition, nodes) {
   return { tone: 'bad', code: 'unschedulable', title: 'Cannot be scheduled', text: message || 'No node can run this pod.', hints, actions: ['events'] };
 }
 
+// Why a scheduled pod has not started, from its newest events: a volume that cannot be attached or
+// mounted, or a pod network (sandbox) that cannot be set up. An event that was followed by progress
+// (an image pull, a started container) no longer counts.
+const STARTUP_FAILURES = new Set(['FailedMount', 'FailedAttachVolume', 'FailedCreatePodSandBox']);
+const STARTUP_PROGRESS = new Set(['Pulling', 'Pulled', 'Created', 'Started']);
+function startupFinding(recent) {
+  const event = recent.find(e => STARTUP_FAILURES.has(e.reason) || STARTUP_PROGRESS.has(e.reason));
+  if (!event || !STARTUP_FAILURES.has(event.reason)) return null;
+  const message = event.message || '';
+  if (event.reason === 'FailedCreatePodSandBox') {
+    const hint = /no IP addresses available|failed to assign an IP address|IP address(es)? (are )?exhausted/i.test(message)
+      ? 'The node has no free pod IP addresses left. Remove finished pods from it, or ask the cluster administrator to give the node or its subnet more addresses.'
+      : 'The node\'s network plugin (CNI) failed to set up the pod. That is a node or cluster problem, not the app: other new pods on the same node usually fail the same way. Tell the cluster administrator; the message names the plugin.';
+    return { tone: 'bad', code: 'sandbox', title: 'The pod network cannot be set up', text: message, hints: [hint], actions: ['events'] };
+  }
+  const missing = message.match(/(secret|configmap) "([^"]+)" not found/i);
+  const claim = message.match(/persistentvolumeclaim "([^"]+)" not found/i);
+  const hint = missing ? `Create the ${missing[1].toLowerCase()} \`${missing[2]}\` in this namespace, or fix the volume that refers to it.`
+    : claim ? `Create the PersistentVolumeClaim \`${claim[1]}\`, or fix the claim name in the pod spec.`
+    : /Multi-Attach/i.test(message) ? 'The disk is still attached to another node, and a ReadWriteOnce volume can be attached to only one node at a time. This clears once the old pod on that node is gone; if that pod is stuck terminating, delete it.'
+    : 'The storage driver did not attach or mount the volume in time. The events of the PersistentVolumeClaim and of the node usually say why: a volume in another zone, a storage quota, or a CSI driver that is not running.';
+  return { tone: 'bad', code: 'volume', title: 'A volume cannot be mounted', text: message, hints: [hint], actions: missing || claim ? ['events', 'yaml'] : ['events'] };
+}
+
 // Findings for one pod, worst first. `events` are the pod's own events (any order).
 export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } = {}) {
   if (!pod?.status) return [];
@@ -108,6 +132,7 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   if (status.phase === 'Pending') {
     const scheduled = (status.conditions || []).find(c => c.type === 'PodScheduled');
     if (scheduled?.status === 'False') findings.push(schedulingFinding(pod, scheduled, nodes));
+    else if (!findings.length && startupFinding(recent)) findings.push(startupFinding(recent));
     else if (!findings.length) {
       const pulling = recent.find(e => e.reason === 'Pulling');
       findings.push({ tone: 'warn', code: 'starting', title: 'Starting', text: pulling ? pulling.message : 'Containers are being created.', hints: ['If this takes long, look at the events: a large image, a slow registry or a volume that cannot attach are common causes.'], actions: ['events'] });
