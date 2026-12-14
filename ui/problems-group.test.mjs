@@ -93,3 +93,13 @@ test('a StatefulSet in another namespace or cluster does not take pods that are 
   assert.deepEqual(groups.map(g => `${g.resource}:${g.namespace}`).sort(), ['pods:other', 'statefulsets:shop']);
   assert.equal(groups.find(g => g.resource === 'statefulsets').pods[0].name, 'db-1');
 });
+
+test('the words of a folded row do not count pods: one sentence reads right for one or many (U-003)', async () => {
+  const { evaluate } = await import('./problems-rules.js');
+  const { diagnosePod } = await import('./diagnose.js');
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const pod = { metadata: { name: 'stranded-7c66c444db-00000', namespace: 'incidents', creationTimestamp: '2026-12-14T00:00:00Z' }, spec: { nodeName: 'node-down' }, status: { phase: 'Running', conditions: [{ type: 'Ready', status: 'False', reason: 'NodeNotReady', lastTransitionTime: '2026-12-14T23:00:00Z' }] } };
+  const [row] = evaluate('pods', [pod], { context: 'c', now });
+  const [card] = diagnosePod(pod, { now, nodes: [] });
+  for (const text of [row.detail, ...card.hints]) assert.doesNotMatch(text, /\bthis pod\b|\bthe pod is\b|\ba replacement\b/i, text);
+});

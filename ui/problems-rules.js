@@ -77,7 +77,7 @@ function podProblems(pod, ctx) {
   }
   const ready = condition(pod, 'Ready');
   if (phase === 'Running' && ready?.status === 'False' && ctx.now - time(ready.lastTransitionTime) > GRACE && !seen.size) {
-    if (ready.reason === 'NodeNotReady') out.push(make(ctx, 'pods', pod, 'not-ready', 'warning', 'Its node is not ready', `${pod.spec?.nodeName || 'Its node'} is not ready, so this pod is marked not ready; it is evicted if the node does not come back`, ready.lastTransitionTime));
+    if (ready.reason === 'NodeNotReady') out.push(make(ctx, 'pods', pod, 'not-ready', 'warning', 'Its node is not ready', `${pod.spec?.nodeName || 'Its node'} is not ready, so its pods are marked not ready and are evicted if it does not come back`, ready.lastTransitionTime));
     else out.push(make(ctx, 'pods', pod, 'not-ready', 'warning', 'Not ready', ready.message || ready.reason || 'The pod is running but not ready', ready.lastTransitionTime));
   }
   if (status.reason === 'Evicted') out.push(make(ctx, 'pods', pod, 'evicted', 'info', 'Evicted', (status.message || '').slice(0, 300), meta(pod).creationTimestamp));

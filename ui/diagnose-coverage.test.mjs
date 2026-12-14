@@ -159,7 +159,7 @@ test('a pod on a node that stopped reporting leads with the node, not with readi
   const [f] = findings;
   assert.equal(f.title, 'Its node node-down stopped reporting');
   assert.match(f.text, /Kubelet stopped posting node status\. \(24 min ago\)/);
-  assert.match(f.hints[0], /evicted 300 s after the node became unreachable/);
+  assert.match(f.hints[0], /evicted 300 s after their node became unreachable/);
   assert.equal(f.open.resource, 'nodes'); assert.equal(f.open.item, node);
   // Without the node object the pod's own condition still says it.
   assert.equal(diagnosePod(stranded, { now: NOW })[0].code, 'pod-node-down');

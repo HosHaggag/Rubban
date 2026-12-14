@@ -126,7 +126,7 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
     const seconds = toleration?.tolerationSeconds ?? 300;
     return [{ tone: 'bad', code: 'pod-node-down', title: `Its node ${nodeName} ${node && !gone ? 'is not ready' : node ? 'stopped reporting' : 'is not ready'}`,
       text: nodeReady ? `${nodeReady.message || nodeReady.reason}${nodeReady.lastTransitionTime ? ` (${ago(nodeReady.lastTransitionTime, now)})` : ''}` : `The node controller marked this pod not ready because ${nodeName} is not ready.`,
-      hints: [`The app may still be running there, but nothing reaches it. The pod is evicted ${seconds} s after the node became unreachable, and its controller creates a replacement on another node.`],
+      hints: [`The app may still be running there, but nothing reaches it. Pods are evicted ${seconds} s after their node became unreachable, and their controller creates replacements on other nodes.`],
       actions: ['events'], ...(node ? { open: { resource: 'nodes', item: node, label: `Open node ${nodeName}` } } : {}) }];
   }
   if (status.reason === 'Evicted') findings.push({ tone: 'bad', code: 'evicted', title: 'Evicted from its node', text: status.message || 'The kubelet evicted this pod.', hints: ['Evictions usually mean the node ran short of memory or disk. The pod is not restarted; its controller creates a replacement elsewhere.'], actions: ['events'] });
