@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -125,8 +126,16 @@ func inlineFailure(err error) (string, bool) {
 			kept = append(kept, line)
 		}
 	}
-	return strings.TrimSpace(strings.Join(kept, "\n")), true
+	text = strings.TrimSpace(strings.Join(kept, "\n"))
+	if m := namespaceMismatchRE.FindStringSubmatch(text); m != nil {
+		text = fmt.Sprintf("The manifest is for namespace %s, but this applies to namespace %s. Change metadata.namespace to %s or remove it, or pick %s in the namespace menu and create it from there.", m[1], m[2], m[2], m[1])
+	}
+	return text, true
 }
+
+// namespaceMismatchRE is kubectl's refusal of a manifest for another namespace; its advice is a
+// --namespace flag, which cannot be passed in Rubban.
+var namespaceMismatchRE = regexp.MustCompile(`the namespace from the provided object "([^"]+)" does not match the namespace "([^"]+)"`)
 
 func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 	input, err := validate.YAML(q.Body["yaml"])

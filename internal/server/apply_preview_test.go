@@ -190,3 +190,24 @@ func TestApplyPreviewHashIsBoundToTheClusterAndNamespace(t *testing.T) {
 		t.Fatal("a review of one target must not unlock another")
 	}
 }
+
+func TestApplyPreviewExplainsANamespaceMismatchInRubbanTerms(t *testing.T) {
+	// kubectl's advice is a flag the user cannot pass here; the review says what to change instead.
+	stderr := "error: the namespace from the provided object \"ns-07\" does not match the namespace \"ns-00\". You must pass '--namespace=ns-07' to perform this operation.\n"
+	for _, handler := range []func([]string, RunOptions) Result{
+		previewHandler("", 2, stderr, Result{}),                    // kubectl diff refuses it
+		previewHandler("", 0, "", Result{Stderr: stderr, Code: 1}), // or the server-side dry run
+	} {
+		f := newFixture(t, handler)
+		res := f.post("/api/apply/preview", map[string]any{"context": "dev", "namespace": "ns-00", "yaml": manifest})
+		text, _ := res.Value["error"].(string)
+		if res.Status != 200 || strings.Contains(text, "--namespace") {
+			t.Fatalf("%d %q", res.Status, text)
+		}
+		for _, want := range []string{"ns-07", "ns-00", "metadata.namespace"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%q lacks %q", text, want)
+			}
+		}
+	}
+}
