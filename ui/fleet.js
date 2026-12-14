@@ -196,8 +196,9 @@ export function fleetPage() {
       retained = { tab: state.active, contexts: fleetColumnsNow() };
       await hooks.selectContext(context, { namespace: '*' });
     }
-    if (section === 'helm') showRelease({ ...cell.release, name: cell.name, namespace: cell.namespace });
-    else hooks.showResource({ metadata: { name: cell.name, namespace: cell.namespace } }, RESOURCE_OF[cell.kind]);
+    if (state.context !== context) return;
+    if (section === 'helm') showRelease({ ...cell.release, name: cell.name, namespace: cell.namespace, context });
+    else hooks.showResource({ metadata: { name: cell.name, namespace: cell.namespace } }, RESOURCE_OF[cell.kind], { context });
   }
   function compareRow(row, columns) {
     const pair = comparePair(row);

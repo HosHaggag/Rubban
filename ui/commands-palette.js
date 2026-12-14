@@ -187,7 +187,7 @@ export function createCommandBar(host) {
       }
       case 'describe': case 'yaml':
         await toCluster(target.context);
-        return hooks.showResource({ kind: target.kind, metadata: { name: target.name, namespace: target.namespace || '' } }, target.resource, intent.verb === 'yaml' ? { tab: 'yaml' } : {});
+        return hooks.showResource({ kind: target.kind, metadata: { name: target.name, namespace: target.namespace || '' } }, target.resource, { context: target.context, ...(intent.verb === 'yaml' ? { tab: 'yaml' } : {}) });
       case 'rollback': return rollbackTo(selected, kind, intent.args.revision, item);
       case 'delete': await toCluster(target.context); return deleteResource(selected);
       case 'cordon': case 'uncordon': return cordon(selected, intent.verb === 'cordon');

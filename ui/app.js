@@ -31,7 +31,7 @@ import { volumeFill } from './volumes-core.js';
 import { diagnosisCard } from './diagnosis-view.js';
 import { explainError, clusterDown } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
-import { tabForCluster } from './tab-target.js';
+import { tabForCluster, tabKey, opensIn } from './tab-target.js';
 import { advisorPage } from './advisor.js';
 import { topologyPage, topologyMap, mapSupported } from './topology.js';
 import { timelinePage, focusTimeline } from './timeline.js';
@@ -359,7 +359,7 @@ function problemsChanged() {
 
 async function openProblem(problem) {
   if (problem.context !== state.context) await selectContext(problem.context, { namespace: '*' });
-  if (problem.resource !== 'cluster') showResource({ metadata: { name: problem.name, namespace: problem.namespace } }, problem.resource);
+  if (problem.resource !== 'cluster') showResource({ metadata: { name: problem.name, namespace: problem.namespace } }, problem.resource, { context: problem.context });
 }
 // The timeline of the problem's cluster and namespace, focused on the 30 minutes before it started.
 async function whatChanged(problem) {
@@ -488,6 +488,8 @@ function openCompare(left, right) {
   const title = `Compare · ${left.name}${right.name === left.name ? '' : ` ↔ ${right.name}`}`;
   const tab = { id: newTabId(), context: left.context, namespace: state.namespace, section: 'compare', title, icon: 'cluster', trail: ['Compare'], compare: { left, right } };
   state.tabs.push(tab); state.active = tab.id;
+  // The tab belongs to the left side's cluster; the header, Ctrl+K and Create follow state.context.
+  if (tab.context !== state.context) { selectContext(tab.context, { namespace: tab.namespace, fromTab: true }); return; }
   state.selected = null; $('#drawer').classList.add('hidden');
   navigation(); renderTabs(); render(); saveTabs();
 }
@@ -697,6 +699,8 @@ function afterMutation() { if (!state.pageLive) render(); }
 // From the switcher, hotbar or welcome page the current tab moves to the cluster; from a tab
 // (fromTab) the tab already names it. Cached discovery, CRDs and namespaces show at once.
 async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
+  // A dialog acts on the cluster it was opened for: it does not stay open in front of another one.
+  if (state.context && name !== state.context) for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   state.contextAbort?.abort();
   const contextAbort = new AbortController(); state.contextAbort = contextAbort;
   if (!fromTab) {
@@ -1431,6 +1435,8 @@ function createManifest(kind) {
 }
 const EDITABLE_DETAILS = new Set(['configmaps', 'secrets', 'rolebindings', 'clusterrolebindings']);
 async function showResource(item, resource, options = {}) {
+  // Asked for in another cluster's view, which switched cluster first: another switch may have won since.
+  if (!opensIn(options.context, state.context)) return;
   if (state.selected?.item?.metadata && state.selected.resource && !$('#drawer').classList.contains('hidden') && !(state.selected.name === item.metadata?.name && state.selected.resource === resource && state.selected.namespace === (item.metadata?.namespace || ''))) {
     state.drawerHistory = [...(state.drawerHistory || []), { item: state.selected.item, resource: state.selected.resource }].slice(-20);
   } else if (!options.keepHistory && $('#drawer').classList.contains('hidden')) state.drawerHistory = [];
@@ -1701,7 +1707,7 @@ async function openSearchResult(context, hit, newTab) {
     if (target) await activateTab(target);
     else await newClusterTab(context);
   }
-  showResource({ kind: hit.kind, metadata: { name: hit.name, namespace: hit.namespace || '' } }, hit.resource);
+  showResource({ kind: hit.kind, metadata: { name: hit.name, namespace: hit.namespace || '' } }, hit.resource, { context });
 }
 function scheduleResourceSearch(query) {
   clearTimeout(searchTimer); searchAbort?.abort(); searchAbort = null;
@@ -1853,10 +1859,11 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   // "?" outside a text field shows the shortcuts.
   if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable && !document.activeElement?.closest?.('.xterm') && !document.querySelector('dialog[open]')) { event.preventDefault(); shortcutsDialog(); return; }
   // Browser-style tab keys: new cluster tab, close, cycle.
-  const mod = event.ctrlKey || event.metaKey;
-  if (mod && !event.shiftKey && event.key.toLowerCase() === 't') { event.preventDefault(); openSwitcher({ newTab: true }); }
-  else if (mod && !event.shiftKey && event.key.toLowerCase() === 'w' && !document.querySelector('dialog[open]')) { event.preventDefault(); closeTab(state.active); }
-  else if (event.ctrlKey && (event.key === 'Tab' || event.key === 'PageDown' || event.key === 'PageUp')) { event.preventDefault(); cycleTab(event.shiftKey || event.key === 'PageUp' ? -1 : 1); }
+  const tabAction = tabKey(event, Boolean(document.querySelector('dialog[open]')));
+  if (tabAction) event.preventDefault();
+  if (tabAction === 'new') openSwitcher({ newTab: true });
+  else if (tabAction === 'close') closeTab(state.active);
+  else if (tabAction === 'next' || tabAction === 'previous') cycleTab(tabAction === 'previous' ? -1 : 1);
 });
 setupRollouts({ liveList });
 Object.assign(hooks, { signIn: context => signIn(context).catch(error => toast(error.message, true)), openSwitcher: () => openSwitcher(), takeTour, selectContext, newClusterTab, activateTab, reloadContexts, labelFor, clusterEnv: context => envFor(context || state.context), showResource, openView, render, afterMutation, openLogs, openTerminal, argoMenu, openExternal: openExternalLink });

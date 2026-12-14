@@ -222,5 +222,5 @@ async function openWorkload(card) {
     if (tab) await hooks.activateTab?.(tab.id); else await hooks.newClusterTab?.(context);
   }
   const item = card.workload || { kind: KIND[resource], metadata: { name: card.target.name, namespace: card.target.namespace } };
-  hooks.showResource?.(item, resource);
+  hooks.showResource?.(item, resource, { context });
 }
