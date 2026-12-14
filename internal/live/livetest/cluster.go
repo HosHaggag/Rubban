@@ -254,7 +254,7 @@ func SeedCluster(s *Server, now time.Time) {
 				"conditions": []any{Object{"type": "Available", "status": condStatus(a.ready >= replicas), "reason": "MinimumReplicasAvailable", "lastTransitionTime": ts(26 * time.Hour)},
 					Object{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable", "lastTransitionTime": ts(26 * time.Hour)}}}})
 		put(Object{"apiVersion": "apps/v1", "kind": "ReplicaSet",
-			"metadata": meta(k.app+"-7c66c444db", k.ns, Object{"uid": fmt.Sprintf("rs-%s-%s", k.ns, k.app), "labels": labels,
+			"metadata": meta(k.app+"-"+ReplicaSetHash, k.ns, Object{"uid": fmt.Sprintf("rs-%s-%s", k.ns, k.app), "labels": labels,
 				"annotations":     Object{"deployment.kubernetes.io/revision": "3"},
 				"ownerReferences": []any{Object{"apiVersion": "apps/v1", "kind": "Deployment", "name": k.app, "uid": deployUID, "controller": true, "blockOwnerDeletion": true}}}),
 			"spec":   Object{"replicas": replicas, "selector": Object{"matchLabels": Object{"app": k.app}}, "template": template},

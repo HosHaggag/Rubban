@@ -11,6 +11,10 @@ import (
 // Pod builds a realistic pod for load tests: labels, an owner, two containers with requests and
 // limits, container statuses, conditions, a node and an IP. i selects deterministic variety: one in
 // twelve pods has restarts, one in forty is in CrashLoopBackOff, one in sixty is Pending.
+// ReplicaSetHash is the pod-template-hash of every generated Deployment's ReplicaSet: it ends the
+// ReplicaSet's name and labels its pods, as in a real cluster.
+const ReplicaSetHash = "7c66c444db"
+
 func Pod(namespace, name string, i int) Object {
 	app := fmt.Sprintf("app-%d", i%37)
 	restarts := 0
@@ -44,9 +48,9 @@ func Pod(namespace, name string, i int) Object {
 		"kind": "Pod",
 		"metadata": Object{
 			"name": name, "namespace": namespace,
-			"labels":            Object{"app": app, "app.kubernetes.io/name": app, "app.kubernetes.io/instance": app + "-" + namespace, "pod-template-hash": fmt.Sprintf("%x", 0x5f3a1+i%5), "tier": tiers[i%3]},
+			"labels":            Object{"app": app, "app.kubernetes.io/name": app, "app.kubernetes.io/instance": app + "-" + namespace, "pod-template-hash": ReplicaSetHash, "tier": tiers[i%3]},
 			"annotations":       Object{"kubectl.kubernetes.io/restartedAt": "2026-10-26T09:44:40+03:00", "prometheus.io/scrape": "true"},
-			"ownerReferences":   []any{Object{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": app + "-7c66c444db", "uid": fmt.Sprintf("rs-%s-%s", namespace, app), "controller": true, "blockOwnerDeletion": true}},
+			"ownerReferences":   []any{Object{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": app + "-" + ReplicaSetHash, "uid": fmt.Sprintf("rs-%s-%s", namespace, app), "controller": true, "blockOwnerDeletion": true}},
 			"creationTimestamp": "2026-11-01T08:00:00Z",
 		},
 		"spec": Object{
@@ -78,7 +82,7 @@ func SeedPods(s *Server, n, namespaces int) {
 	defer s.mu.Unlock()
 	for i := 0; i < n; i++ {
 		ns := fmt.Sprintf("ns-%02d", i%namespaces)
-		pod := Pod(ns, fmt.Sprintf("app-%d-7c66c444db-%05d", i%37, i), i)
+		pod := Pod(ns, fmt.Sprintf("app-%d-%s-%05d", i%37, ReplicaSetHash, i), i)
 		s.rv++
 		meta := pod["metadata"].(Object)
 		meta["uid"] = fmt.Sprintf("uid-pod-%s-%05d", ns, i)

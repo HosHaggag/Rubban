@@ -119,6 +119,11 @@ test('a ReplicaSet pod belongs to its Deployment even without the pod-template-h
   assert.deepEqual(workloadOf(bare), { kind: 'ReplicaSet', name: 'standalone', namespace: 'ns-00' }, 'a ReplicaSet name without a hash stays a ReplicaSet');
 });
 
+test('a pod-template-hash label that does not match its ReplicaSet does not hide the Deployment (U-002)', () => {
+  const p = { metadata: { name: 'app-0-7c66c444db-x2k9p', namespace: 'ns-00', labels: { 'pod-template-hash': '5f3a1' }, ownerReferences: [{ kind: 'ReplicaSet', name: 'app-0-7c66c444db', controller: true }] } };
+  assert.deepEqual(workloadOf(p), { kind: 'Deployment', name: 'app-0', namespace: 'ns-00' });
+});
+
 test('claimsInUse indexes the same claims claimInUse finds', async () => {
   const { claimsInUse, claimInUse } = await import('./diagnose-objects.js');
   const pod = (ns, claim, phase = 'Running') => ({ metadata: { namespace: ns }, status: { phase }, spec: { volumes: [{ name: 'v', persistentVolumeClaim: { claimName: claim } }, { name: 'c', configMap: { name: 'x' } }] } });

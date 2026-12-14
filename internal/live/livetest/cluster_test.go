@@ -269,3 +269,17 @@ func TestSeedClusterAnswersSelfReviews(t *testing.T) {
 		t.Errorf("plain server review = %d, want 404", res.StatusCode)
 	}
 }
+
+// A pod's pod-template-hash ends its ReplicaSet's name, as in a real cluster, so the UI's owner
+// resolution (and the Problems fold that relies on it) sees the fake cluster's pods as a Deployment's.
+func TestGeneratedPodsCarryTheirReplicaSetsHash(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		pod := Pod("ns-00", "app-1-"+ReplicaSetHash+"-00001", i)
+		meta := pod["metadata"].(Object)
+		hash := meta["labels"].(Object)["pod-template-hash"].(string)
+		owner := meta["ownerReferences"].([]any)[0].(Object)["name"].(string)
+		if !strings.HasSuffix(owner, "-"+hash) {
+			t.Fatalf("pod %d: ReplicaSet %s, pod-template-hash %s", i, owner, hash)
+		}
+	}
+}
