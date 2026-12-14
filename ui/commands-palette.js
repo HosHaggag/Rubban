@@ -132,7 +132,7 @@ export function createCommandBar(host) {
   }
 
   async function scaleTo(selected, kind, replicas) {
-    if (!await confirmAction(`Scale ${kind} ${selected.name} to ${replicas} ${replicas === 1 ? 'replica' : 'replicas'}.`, selected.name, { destructive: replicas === 0 })) return;
+    if (!await confirmAction(`Scale ${kind} ${selected.name} to ${replicas} ${replicas === 1 ? 'replica' : 'replicas'}.`, selected.name, { destructive: replicas === 0, context: selected.context })) return;
     const result = await post('/api/scale', { ...targetOf(selected), replicas });
     toast((result?.output || '').split('\n').filter(Boolean).at(-1) || `Scaled ${selected.name} to ${replicas}.`);
     hooks.afterMutation?.();

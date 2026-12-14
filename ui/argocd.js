@@ -38,16 +38,22 @@ export function appErrors(app) {
 }
 
 // ---- Actions -----------------------------------------------------------------------------------
-const target = app => ({ context: state.context, namespace: app.metadata.namespace, name: app.metadata.name });
+// An application keeps the cluster it was first acted on in (the page or details it was listed in), so
+// a dialog left open or a bulk action still running goes there when the tab in front changes.
+const clusters = new WeakMap();
+const bind = app => { if (!clusters.has(app)) clusters.set(app, state.context); return app; };
+const clusterOf = app => bind(app) && clusters.get(app);
+const target = app => ({ context: clusterOf(app), namespace: app.metadata.namespace, name: app.metadata.name });
 async function call(app, body, message) {
   const result = await post('/api/argocd', { ...target(app), ...body });
   toast(result.output || message);
   hooks.afterMutation?.();
   return result;
 }
-export const refresh = (app, hard = false) => call(app, { action: hard ? 'hard-refresh' : 'refresh' }, hard ? 'Hard refresh requested.' : 'Refresh requested.');
+export const refresh = (app, hard = false) => call(bind(app), { action: hard ? 'hard-refresh' : 'refresh' }, hard ? 'Hard refresh requested.' : 'Refresh requested.');
 export async function terminate(app) {
-  if (!await confirmAction('Terminate the running sync operation. Resources already applied stay as they are.', app.metadata.name)) return;
+  bind(app);
+  if (!await confirmAction('Terminate the running sync operation. Resources already applied stay as they are.', app.metadata.name, { context: clusterOf(app) })) return;
   await call(app, { action: 'terminate' }, 'Termination requested.');
 }
 
@@ -65,7 +71,7 @@ const SYNC_OPTION_LABELS = [
 const checkbox = (name, label, checked = false, title = '') => el('label', { class: 'check-option', title }, el('input', { type: 'checkbox', name, checked }), el('span', { text: label }));
 // Sync dialog for one application (with revision and resource selection) or several (shared options).
 export function syncDialog(apps, { preset = {} } = {}) {
-  const list = Array.isArray(apps) ? apps : [apps];
+  const list = (Array.isArray(apps) ? apps : [apps]).map(bind);
   const single = list.length === 1 ? list[0] : null;
   const form = el('form', { class: 'argo-sync-form' });
   const revision = el('input', { name: 'revision', placeholder: single ? `Target revision (${sourcesOf(single)[0]?.targetRevision || 'HEAD'})` : 'Each application’s target revision', disabled: !single, value: preset.revision || '' });
@@ -99,7 +105,7 @@ export function syncDialog(apps, { preset = {} } = {}) {
     }
     const names = list.map(a => a.metadata.name);
     const confirmTarget = single ? single.metadata.name : `${list.length} applications`;
-    if (!opts.dryRun && !await confirmAction(`${opts.prune ? 'Sync with prune: resources removed from Git will be deleted. ' : ''}Sync ${single ? 'this application' : `${list.length} applications (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''})`} to the desired state in Git.`, confirmTarget)) return;
+    if (!opts.dryRun && !await confirmAction(`${opts.prune ? 'Sync with prune: resources removed from Git will be deleted. ' : ''}Sync ${single ? 'this application' : `${list.length} applications (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''})`} to the desired state in Git.`, confirmTarget, { context: clusterOf(list[0]) })) return;
     submit.disabled = true; status.textContent = 'Requesting…';
     let failed = 0;
     for (const app of list) {
@@ -114,8 +120,8 @@ export function syncDialog(apps, { preset = {} } = {}) {
   modal(list.length > 1 ? 'Sync applications' : `Sync ${single.metadata.name}`, single ? `${shortRepo(sourcesOf(single)[0]?.repoURL)} → ${destinationText(single)}` : 'Argo CD applies each application’s desired state from Git.', form);
 }
 export async function deleteApplications(apps, cascade = 'foreground') {
-  const list = Array.isArray(apps) ? apps : [apps];
-  if (!await confirmAction(`Delete ${list.length === 1 ? list[0].metadata.name : `${list.length} applications`} from Argo CD${cascade === 'none' ? '' : ' and its managed resources'}.`, list.length === 1 ? list[0].metadata.name : `${list.length} applications`, { destructive: true })) return;
+  const list = (Array.isArray(apps) ? apps : [apps]).map(bind);
+  if (!await confirmAction(`Delete ${list.length === 1 ? list[0].metadata.name : `${list.length} applications`} from Argo CD${cascade === 'none' ? '' : ' and its managed resources'}.`, list.length === 1 ? list[0].metadata.name : `${list.length} applications`, { destructive: true, context: clusterOf(list[0]) })) return;
   let failed = 0;
   for (const app of list) {
     try { await post('/api/argocd', { ...target(app), action: 'delete', cascade }); }
@@ -132,6 +138,7 @@ const deleteOptions = apps => [
 ];
 const deleteOptionsButton = apps => button('Delete options', event => popupMenu(event.currentTarget, deleteOptions(apps)), 'quiet compact');
 export function autoSyncDialog(app) {
+  bind(app);
   const current = app.spec?.syncPolicy?.automated;
   const form = el('form');
   const enabled = checkbox('enabled', 'Automated sync', Boolean(current), 'Sync automatically when Git changes');
@@ -141,19 +148,21 @@ export function autoSyncDialog(app) {
     event.preventDefault();
     const data = new FormData(form);
     const body = { action: 'auto-sync', enabled: data.get('enabled') === 'on', prune: data.get('prune') === 'on', selfHeal: data.get('selfHeal') === 'on', allowEmpty: data.get('allowEmpty') === 'on' };
-    if (!await confirmAction(body.enabled ? 'Turn on automated sync: Argo CD will apply Git changes to the cluster without asking.' : 'Turn off automated sync: changes in Git will wait for a manual sync.', app.metadata.name)) return;
+    if (!await confirmAction(body.enabled ? 'Turn on automated sync: Argo CD will apply Git changes to the cluster without asking.' : 'Turn off automated sync: changes in Git will wait for a manual sync.', app.metadata.name, { context: clusterOf(app) })) return;
     await call(app, body, 'Sync policy updated.');
     document.querySelector('#action-dialog')?.close();
   }));
   modal(`Sync policy · ${app.metadata.name}`, `Currently ${autoSyncText(app)}.`, form);
 }
 async function rollback(app, entry) {
+  bind(app);
   if (app.spec?.syncPolicy?.automated) { toast('Turn off auto-sync before rolling back, or Argo CD will sync forward again.', true); autoSyncDialog(app); return; }
-  if (!await confirmAction(`Roll back ${app.metadata.name} to history ${entry.id} (revision ${short(entry.revision || entry.revisions?.[0])}, deployed ${age(entry.deployedAt)} ago).`, app.metadata.name)) return;
+  if (!await confirmAction(`Roll back ${app.metadata.name} to history ${entry.id} (revision ${short(entry.revision || entry.revisions?.[0])}, deployed ${age(entry.deployedAt)} ago).`, app.metadata.name, { context: clusterOf(app) })) return;
   await call(app, { action: 'rollback', id: entry.id }, 'Rollback requested.');
 }
 
 export function appMenu(app) {
+  bind(app);
   const running = operationRunning(app);
   return [
     { icon: '↻', label: 'Refresh', action: task(() => refresh(app)) },
@@ -225,7 +234,7 @@ function historySection(app) {
   ]);
 }
 export function argoDetails(selected) {
-  const app = selected.item; const spec = app.spec || {}; const status = app.status || {};
+  const app = selected.item; clusters.set(app, selected.context); const spec = app.spec || {}; const status = app.status || {};
   const errors = appErrors(app);
   const running = operationRunning(app);
   const sources = sourcesOf(app);

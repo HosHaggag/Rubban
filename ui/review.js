@@ -48,7 +48,7 @@ export function reviewBar({ editor, target, confirmText, confirmName, onApplied,
 
   applyButton.addEventListener('click', task(async () => {
     if (!reviewed || editor.value !== reviewed.yaml) { stale(); throw new Error('Review the manifest again before applying.'); }
-    if (!await confirmAction(confirmText, confirmName, { destructive })) return;
+    if (!await confirmAction(confirmText, confirmName, { destructive, context: target.context })) return;
     applyButton.disabled = true;
     const { yaml, hash, objects } = reviewed;
     try {

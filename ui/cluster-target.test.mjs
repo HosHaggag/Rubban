@@ -1,0 +1,122 @@
+// Wrong-cluster checks: an action sends its request to the cluster of the thing it acts on, and the
+// production guard asks about that cluster, whatever tab is in front when the user confirms.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { installFakeBrowser } from './fake-dom.mjs';
+
+const browser = installFakeBrowser();
+const { state, hooks } = await import('./kit.js');
+const ops = await import('./ops.js');
+const helm = await import('./helm.js');
+const argo = await import('./argocd.js');
+
+const ENV = { prod: 'production', staging: 'staging' };
+hooks.clusterEnv = context => ENV[context || state.context] || '';
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+function reset(front) { state.context = front; browser.requests.length = 0; for (const dialog of browser.openDialogs()) dialog.close(); }
+
+test('deleting a production object asks the guard while a staging tab is in front', async () => {
+  reset('staging');
+  const done = ops.deleteResource({ context: 'prod', namespace: 'shop', resource: 'deployments', name: 'payments' });
+  await tick();
+  assert.equal(browser.openDialogs().length, 1, 'the production guard is shown');
+  assert.equal(browser.writes().length, 0, 'nothing is deleted before the guard is answered');
+  browser.openDialogs()[0].close();
+  await done;
+  assert.equal(browser.writes().length, 0, 'closing the guard deletes nothing');
+});
+
+test('deleting a staging object does not ask while a production tab is in front, and goes to staging', { timeout: 2000 }, async () => {
+  reset('prod');
+  await ops.deleteResource({ context: 'staging', namespace: 'shop', resource: 'deployments', name: 'payments' });
+  assert.equal(browser.openDialogs().length, 0);
+  assert.deepEqual(browser.writes().map(request => [request.path, request.body.context]), [['/api/delete', 'staging']]);
+});
+
+test('evicting a production pod asks the guard while a staging tab is in front', async () => {
+  reset('staging');
+  const done = ops.evict({ context: 'prod', namespace: 'shop', resource: 'pods', name: 'payments-1' });
+  await tick();
+  assert.equal(browser.openDialogs().length, 1);
+  browser.openDialogs()[0].close();
+  await done;
+  assert.equal(browser.writes().length, 0);
+});
+
+test('a bulk delete keeps its cluster when the tab in front changes half way', async () => {
+  reset('staging');
+  const items = ['a', 'b', 'c'].map(name => ({ metadata: { name, namespace: 'shop' } }));
+  browser.respondWith(request => { if (request.path === '/api/delete') state.context = 'prod'; return {}; });
+  await ops.deleteMany('configmaps', items, () => {});
+  browser.respondWith(() => ({}));
+  assert.deepEqual(browser.writes().map(request => request.body.context), ['staging', 'staging', 'staging']);
+});
+
+const menuAction = (menu, label) => menu.find(entry => entry && entry.label === label).action;
+
+test('a Helm release menu opened on staging uninstalls on staging after the tab in front moved to production', { timeout: 2000 }, async () => {
+  reset('staging');
+  const menu = helm.releaseMenu({ name: 'shop', namespace: 'shop', revision: 3 });
+  state.context = 'prod';
+  await menuAction(menu, 'Uninstall')();
+  assert.equal(browser.openDialogs().length, 0, 'no production guard for a staging release');
+  assert.deepEqual(browser.writes().map(request => [request.body.action, request.body.context]), [['uninstall', 'staging']]);
+});
+
+test('a production Helm release asks the guard before uninstalling while a staging tab is in front', { timeout: 2000 }, async () => {
+  reset('staging');
+  const done = helm.uninstall({ name: 'shop', namespace: 'shop', context: 'prod' });
+  await tick();
+  assert.equal(browser.openDialogs().length, 1);
+  browser.openDialogs()[0].close();
+  await done;
+  assert.equal(browser.writes().length, 0);
+});
+
+test('an Argo CD application menu opened on staging refreshes on staging after the tab in front moved', async () => {
+  reset('staging');
+  const app = { metadata: { name: 'shop', namespace: 'argocd' }, spec: {}, status: {} };
+  const menu = argo.appMenu(app);
+  state.context = 'prod';
+  await menuAction(menu, 'Refresh')();
+  assert.deepEqual(browser.writes().map(request => [request.body.action, request.body.context]), [['refresh', 'staging']]);
+});
+
+// Source contract: every guarded action names the cluster it acts on. confirmAction falls back to the
+// tab in front, which is the wrong cluster for anything opened from Problems, Fleet or Ctrl+K.
+function calls(source, name) {
+  const found = [];
+  for (let start = source.indexOf(`${name}(`); start >= 0; start = source.indexOf(`${name}(`, start + 1)) {
+    if (/[\w.]/.test(source[start - 1] || '') || /function\s+$/.test(source.slice(Math.max(0, start - 16), start))) continue;
+    let depth = 0; let quote = ''; let end = start + name.length;
+    for (; end < source.length; end++) {
+      const char = source[end];
+      if (quote) { if (char === '\\') end++; else if (char === quote) quote = ''; continue; }
+      if (char === '\'' || char === '"' || char === '`') quote = char;
+      else if (char === '(') depth++;
+      else if (char === ')' && --depth === 0) break;
+    }
+    found.push({ text: source.slice(start, end + 1), line: source.slice(0, start).split('\n').length });
+  }
+  return found;
+}
+const sources = readdirSync(new URL('.', import.meta.url)).filter(file => file.endsWith('.js'))
+  .map(file => ({ file, source: readFileSync(new URL(file, import.meta.url), 'utf8') }));
+
+test('every confirmAction call names the cluster of what it acts on', () => {
+  const missing = [];
+  for (const { file, source } of sources) {
+    if (file === 'kit.js') continue;
+    for (const call of calls(source, 'confirmAction')) if (!/\bcontext\b/.test(call.text)) missing.push(`${file}:${call.line}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('every confirming form names the cluster of what it acts on', () => {
+  const missing = [];
+  for (const { file, source } of sources) {
+    for (const call of calls(source, 'makeForm')) if (/\bconfirm:/.test(call.text) && !/\bcontext(:|\s*[,}])/.test(call.text)) missing.push(`${file}:${call.line}`);
+  }
+  assert.deepEqual(missing, []);
+});

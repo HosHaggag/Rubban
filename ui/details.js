@@ -526,7 +526,7 @@ function configMapOverview(selected) {
     for (const { key, area, original } of editors.values()) { const k = key(); if (!k) continue; if (!/^[-._a-zA-Z0-9]+$/.test(k)) throw new Error(`Invalid key “${k}”: use letters, digits, '-', '_' or '.'`); if (area.value !== original) data[k] = area.value; }
     for (const key of removed) data[key] = null;
     if (!Object.keys(data).length) { toast('No changes to save.'); return; }
-    if (!await confirmAction(`Update ${Object.keys(data).length} key(s) in ConfigMap ${cm.metadata.name}. Pods read new values only after a restart unless they watch the mounted files.`, cm.metadata.name)) return;
+    if (!await confirmAction(`Update ${Object.keys(data).length} key(s) in ConfigMap ${cm.metadata.name}. Pods read new values only after a restart unless they watch the mounted files.`, cm.metadata.name, { context: selected.context })) return;
     const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data } });
     toast(result.output || 'ConfigMap updated.'); hooks.afterMutation?.();
   }), 'primary compact');
@@ -570,7 +570,7 @@ function secretOverview(selected) {
       const patch = {};
       for (const [key, { area, original }] of editors) if (area.value !== original) patch[key] = encode(area.value);
       if (!Object.keys(patch).length) { toast('No changes to save.'); return; }
-      if (!await confirmAction(`Update ${Object.keys(patch).length} value(s) in Secret ${secret.metadata.name}.`, secret.metadata.name)) return;
+      if (!await confirmAction(`Update ${Object.keys(patch).length} value(s) in Secret ${secret.metadata.name}.`, secret.metadata.name, { context: selected.context })) return;
       const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data: patch } });
       forgetSecret(selected.context, selected.namespace, secret.metadata.name);
       toast(result.output || 'Secret updated.'); hooks.afterMutation?.();
@@ -713,7 +713,7 @@ function bindingOverview(selected) {
   const binding = selected.item; const subjects = binding.subjects || [];
   const checks = new Map();
   const patchSubjects = async (next, message) => {
-    if (!await confirmAction(message, binding.metadata.name)) return;
+    if (!await confirmAction(message, binding.metadata.name, { context: selected.context })) return;
     const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { subjects: next } });
     toast(result.output || 'Bindings updated.'); hooks.afterMutation?.();
   };

@@ -8,17 +8,17 @@ const done = message => result => { toast((result?.output || '').split('\n').fil
 const closeDrawerFor = selected => { if (state.selected?.name === selected.name && state.selected?.resource === selected.resource) { state.selected = null; $('#drawer').classList.add('hidden'); } };
 
 export async function deleteResource(selected) {
-  if (!await confirmAction(`Delete ${kindOf(selected.resource) || selected.resource} “${selected.name}” from the cluster. This may interrupt running workloads or remove data.`, selected.name, { destructive: true })) return;
+  if (!await confirmAction(`Delete ${kindOf(selected.resource) || selected.resource} “${selected.name}” from the cluster. This may interrupt running workloads or remove data.`, selected.name, { destructive: true, context: selected.context })) return;
   const result = await post('/api/delete', targetOf(selected));
   toast(result.output || 'Resource deleted.');
   closeDrawerFor(selected); hooks.afterMutation?.();
 }
-export async function deleteMany(resource, items, clear) {
+export async function deleteMany(resource, items, clear, context = state.context) {
   const target = `${items.length} ${items.length === 1 ? 'resource' : 'resources'}`;
-  if (!await confirmAction(`Delete ${target} (${items.slice(0, 5).map(i => i.metadata?.name).join(', ')}${items.length > 5 ? ', …' : ''}). This cannot be undone.`, target, { destructive: true })) return;
+  if (!await confirmAction(`Delete ${target} (${items.slice(0, 5).map(i => i.metadata?.name).join(', ')}${items.length > 5 ? ', …' : ''}). This cannot be undone.`, target, { destructive: true, context })) return;
   let failed = 0;
   for (const item of items) {
-    try { await post('/api/delete', targetOf(selectionFor(item, resource))); } catch (error) { failed++; toast(`${item.metadata?.name}: ${error.message}`, true); }
+    try { await post('/api/delete', targetOf({ ...selectionFor(item, resource), context })); } catch (error) { failed++; toast(`${item.metadata?.name}: ${error.message}`, true); }
   }
   toast(failed ? `Deleted ${items.length - failed} of ${items.length}.` : `Deleted ${items.length} ${items.length === 1 ? 'resource' : 'resources'}.`, Boolean(failed));
   clear?.(); hooks.afterMutation?.();
@@ -26,7 +26,7 @@ export async function deleteMany(resource, items, clear) {
 export function scaleDialog(selected) {
   const current = selected.item.spec?.replicas ?? 1;
   const slider = el('input', { type: 'range', min: 0, max: Math.max(10, current * 2), value: current, 'aria-label': 'Replicas' });
-  const form = makeForm([{ name: 'replicas', label: 'Desired replicas', type: 'number', value: current, min: 0, max: 100000, required: true, help: `Currently ${selected.item.status?.readyReplicas ?? selected.item.status?.replicas ?? 0} ready of ${current} desired.` }], 'Scale', values => post('/api/scale', { ...targetOf(selected), replicas: Number(values.replicas) }), { destructive: values => Number(values.replicas) === 0, confirm: 'Change the desired number of replicas for this workload.', target: selected.name, after: result => { done('Scaled.')(result); hooks.trackRollout?.(selected, { action: 'scale' }); } });
+  const form = makeForm([{ name: 'replicas', label: 'Desired replicas', type: 'number', value: current, min: 0, max: 100000, required: true, help: `Currently ${selected.item.status?.readyReplicas ?? selected.item.status?.replicas ?? 0} ready of ${current} desired.` }], 'Scale', values => post('/api/scale', { ...targetOf(selected), replicas: Number(values.replicas) }), { destructive: values => Number(values.replicas) === 0, confirm: 'Change the desired number of replicas for this workload.', target: selected.name, context: selected.context, after: result => { done('Scaled.')(result); hooks.trackRollout?.(selected, { action: 'scale' }); } });
   const input = form.querySelector('input[name="replicas"]');
   slider.addEventListener('input', () => { input.value = slider.value; });
   input.addEventListener('input', () => { slider.value = input.value; });
@@ -69,16 +69,16 @@ async function waitAndOpen(id, scheme = 'http') {
   }
 }
 export async function restart(selected) {
-  if (!await confirmAction('Restart this workload. New pods will roll out according to its update strategy.', selected.name)) return;
+  if (!await confirmAction('Restart this workload. New pods will roll out according to its update strategy.', selected.name, { context: selected.context })) return;
   done('Restart requested.')(await post('/api/restart', targetOf(selected)));
   hooks.trackRollout?.(selected, { action: 'restart' });
 }
 export async function evict(selected) {
-  if (!await confirmAction('Evict this pod through the Eviction API. Pod disruption budgets are respected; its controller will usually recreate it elsewhere.', selected.name, { destructive: true })) return;
+  if (!await confirmAction('Evict this pod through the Eviction API. Pod disruption budgets are respected; its controller will usually recreate it elsewhere.', selected.name, { destructive: true, context: selected.context })) return;
   done('Pod evicted.')(await post('/api/evict', targetOf(selected)));
 }
 export async function cordon(selected, on) {
-  if (!await confirmAction(on ? 'Cordon this node. New pods will not be scheduled on it; running pods stay.' : 'Uncordon this node so new pods can be scheduled on it again.', selected.name)) return;
+  if (!await confirmAction(on ? 'Cordon this node. New pods will not be scheduled on it; running pods stay.' : 'Uncordon this node so new pods can be scheduled on it again.', selected.name, { context: selected.context })) return;
   done(on ? 'Node cordoned.' : 'Node uncordoned.')(await post('/api/node', { context: selected.context, name: selected.name, action: on ? 'cordon' : 'uncordon' }));
 }
 export function drainDialog(selected) {
@@ -88,24 +88,24 @@ export function drainDialog(selected) {
     { name: 'force', label: 'Unmanaged pods', options: [{ value: 'false', label: 'Fail if present' }, { value: 'true', label: 'Force delete them' }] },
     { name: 'gracePeriodSeconds', label: 'Grace period (seconds)', type: 'number', min: -1, max: 3600, placeholder: 'Pod default' },
     { name: 'timeoutSeconds', label: 'Timeout (seconds)', type: 'number', min: 10, max: 3600, value: 300, required: true },
-  ], 'Drain node', values => post('/api/node', { context: selected.context, name: selected.name, action: 'drain', ignoreDaemonsets: values.ignoreDaemonsets === 'true', deleteEmptyDirData: values.deleteEmptyDirData === 'true', force: values.force === 'true', gracePeriodSeconds: values.gracePeriodSeconds, timeoutSeconds: Number(values.timeoutSeconds) }), { danger: true, destructive: true, confirm: 'Drain this node and evict its pods.', target: selected.name, after: done('Node drained.') })));
+  ], 'Drain node', values => post('/api/node', { context: selected.context, name: selected.name, action: 'drain', ignoreDaemonsets: values.ignoreDaemonsets === 'true', deleteEmptyDirData: values.deleteEmptyDirData === 'true', force: values.force === 'true', gracePeriodSeconds: values.gracePeriodSeconds, timeoutSeconds: Number(values.timeoutSeconds) }), { danger: true, destructive: true, confirm: 'Drain this node and evict its pods.', target: selected.name, context: selected.context, after: done('Node drained.') })));
 }
 export async function cronJobAction(selected, action) {
   const text = { trigger: 'Create a Job from this CronJob now, outside its schedule.', suspend: 'Suspend this CronJob. No new Jobs will be scheduled until it is resumed.', resume: 'Resume this CronJob so it schedules Jobs again.' }[action];
-  if (!await confirmAction(text, selected.name)) return;
+  if (!await confirmAction(text, selected.name, { context: selected.context })) return;
   done(action === 'trigger' ? 'Job created.' : action === 'suspend' ? 'CronJob suspended.' : 'CronJob resumed.')(await post('/api/cronjob', { ...targetOf(selected), action }));
 }
 export async function setDefaultClass(selected) {
-  if (!await confirmAction(`Make ${selected.name} the cluster default ${selected.resource === 'ingressclasses' ? 'IngressClass' : 'StorageClass'}. Any other default is cleared.`, selected.name)) return;
+  if (!await confirmAction(`Make ${selected.name} the cluster default ${selected.resource === 'ingressclasses' ? 'IngressClass' : 'StorageClass'}. Any other default is cleared.`, selected.name, { context: selected.context })) return;
   done('Default updated.')(await post('/api/default-class', { context: selected.context, kind: selected.resource, name: selected.name }));
 }
 export async function pauseRollout(selected, paused) {
-  if (!await confirmAction(paused ? 'Pause rollouts of this Deployment. Template changes will not roll out until resumed.' : 'Resume rollouts of this Deployment.', selected.name)) return;
+  if (!await confirmAction(paused ? 'Pause rollouts of this Deployment. Template changes will not roll out until resumed.' : 'Resume rollouts of this Deployment.', selected.name, { context: selected.context })) return;
   done(paused ? 'Rollout paused.' : 'Rollout resumed.')(await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { spec: { paused } } }));
   hooks.trackRollout?.(selected, { action: paused ? 'pause' : 'resume' });
 }
 export async function rollback(selected, revision) {
-  if (!await confirmAction(`Roll back ${selected.name} to revision ${revision}. Pods will be replaced with that revision's template.`, selected.name)) return;
+  if (!await confirmAction(`Roll back ${selected.name} to revision ${revision}. Pods will be replaced with that revision's template.`, selected.name, { context: selected.context })) return;
   done(`Rolled back to revision ${revision}.`)(await post('/api/rollout-undo', { ...targetOf(selected), revision }));
   hooks.trackRollout?.(selected, { action: 'rollback', toRevision: revision });
 }

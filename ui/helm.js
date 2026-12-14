@@ -46,18 +46,22 @@ export function showChart(chart) {
   load(chart.version || '');
 }
 export function installDialog(chartRef, version = '', values = '') {
-  if (!state.context) { toast('Pick a cluster first: installing a chart needs one.'); return; }
-  modal('Install chart', `${chartRef}${version ? ` ${version}` : ''} → ${state.context}`, makeForm([
+  const context = state.context;
+  if (!context) { toast('Pick a cluster first: installing a chart needs one.'); return; }
+  modal('Install chart', `${chartRef}${version ? ` ${version}` : ''} → ${context}`, makeForm([
     { name: 'name', label: 'Release name', value: chartRef.split('/').pop().slice(0, 40), required: true },
     { name: 'namespace', label: 'Namespace', value: state.namespace === '*' ? 'default' : state.namespace, required: true },
     { name: 'chart', label: 'Chart', value: chartRef, required: true },
     { name: 'version', label: 'Version', value: version, placeholder: 'Latest' },
     { name: 'values', label: 'Values (YAML)', type: 'textarea', full: true, rows: 16, editor: true, value: values || '', placeholder: '# Override chart values here' },
-  ], 'Install', async form => { const result = await post('/api/helm', { ...clusterQuery(), ...form, action: 'install' }); toast('Chart installed.'); hooks.afterMutation?.(); return result; }, { confirm: 'Install this chart into the cluster. It will create the resources defined by its templates.' }));
+  ], 'Install', async form => { const result = await post('/api/helm', { context, ...form, action: 'install' }); toast('Chart installed.'); hooks.afterMutation?.(); return result; }, { confirm: 'Install this chart into the cluster. It will create the resources defined by its templates.', context }));
 }
 
 // ---- Releases ------------------------------------------------------------------------------------
+// A release keeps the cluster it was opened in: the tab in front can change before a dialog is sent.
+const inCluster = release => (release.context ? release : { ...release, context: state.context });
 export function showRelease(release) {
+  release = inCluster(release);
   openDrawer(`Helm release · ${release.namespace}`, release.name);
   const content = $('#drawer-content');
   const tabs = el('div', { class: 'detail-tabs' });
@@ -105,11 +109,12 @@ export function showRelease(release) {
     if (id === 'notes') body.replaceChildren(data.notes ? el('pre', { class: 'output', text: data.notes }) : el('p', { class: 'muted', text: 'This release has no notes.' }));
   };
   for (const [id, title] of tabDefs) { const node = button(title, () => showTab(id), `quiet compact${id === 'overview' ? ' active' : ''}`); node.dataset.tab = id; tabs.append(node); }
-  get('/api/helm/release', { context: state.context, namespace: release.namespace, name: release.name }).then(result => { data = result; if (state.selected?.name === release.name) showTab(active); }).catch(error => body.replaceChildren(info(error.message, 'error')));
+  get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(result => { data = result; if (state.selected?.name === release.name) showTab(active); }).catch(error => body.replaceChildren(info(error.message, 'error')));
 }
 const CLUSTER_KINDS = new Set(['Namespace', 'ClusterRole', 'ClusterRoleBinding', 'CustomResourceDefinition', 'StorageClass', 'PersistentVolume', 'IngressClass', 'PriorityClass', 'MutatingWebhookConfiguration', 'ValidatingWebhookConfiguration', 'APIService', 'Node', 'RuntimeClass', 'ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding']);
 const isClusterScoped = kind => CLUSTER_KINDS.has(kind);
 export function upgradeDialog(release, values = '') {
+  release = inCluster(release);
   const chartName = String(release.chart || '').replace(/-v?\d+\.\d+.*$/, '');
   modal('Upgrade release', `${release.name} · ${release.namespace} · currently ${release.chart}`, makeForm([
     { name: 'name', label: 'Release', value: release.name, required: true },
@@ -117,39 +122,44 @@ export function upgradeDialog(release, values = '') {
     { name: 'chart', label: 'Chart reference', value: release.chartRef || '', placeholder: `repository/${chartName}`, required: true, help: 'Helm needs the repository-qualified chart (for example bitnami/nginx) or an OCI reference.' },
     { name: 'version', label: 'Version', value: '', placeholder: 'Latest' },
     { name: 'values', label: 'Values (YAML)', type: 'textarea', full: true, rows: 16, editor: true, value: values || '', help: 'These values replace the release’s user-supplied values.' },
-  ], 'Upgrade', async form => { const result = await post('/api/helm', { ...clusterQuery(), ...form, action: 'upgrade' }); toast('Release upgraded.'); hooks.render?.(); return result; }, { confirm: 'Upgrade this release. Its resources will be updated to the new chart version and values.', target: release.name }));
+  ], 'Upgrade', async form => { const result = await post('/api/helm', { context: release.context, ...form, action: 'upgrade' }); toast('Release upgraded.'); hooks.render?.(); return result; }, { confirm: 'Upgrade this release. Its resources will be updated to the new chart version and values.', target: release.name, context: release.context }));
   // Suggest the repository chart with the same name from the local Helm repositories.
   const input = document.querySelector('#action-dialog input[name="chart"]');
   if (input && !input.value) get('/api/helm/charts').then(data => { const match = (data.charts || []).find(chart => chart.name.split('/').pop() === chartName); if (match && !input.value) { input.value = match.name; const version = document.querySelector('#action-dialog input[name="version"]'); if (version) version.placeholder = `Latest (${match.version})`; } }).catch(() => {});
-  if (!values) get('/api/helm/release', { context: state.context, namespace: release.namespace, name: release.name }).then(data => { const area = document.querySelector('#action-dialog textarea[name="values"]'); if (area && !area.value) area.value = data.values || ''; }).catch(() => {});
+  if (!values) get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(data => { const area = document.querySelector('#action-dialog textarea[name="values"]'); if (area && !area.value) area.value = data.values || ''; }).catch(() => {});
 }
 export function rollbackDialog(release, history = []) {
+  release = inCluster(release);
   const options = [...(history || [])].reverse().filter(h => Number(h.revision) !== Number(release.revision)).map(h => ({ value: String(h.revision), label: `${h.revision} · ${h.chart} · ${h.status} · ${ago(h.updated)}` }));
   modal('Roll back release', `${release.name} · ${release.namespace}`, makeForm([
     options.length ? { name: 'revision', label: 'Revision', options } : { name: 'revision', label: 'Revision', type: 'number', min: 1, required: true },
-  ], 'Roll back', async form => { const result = await post('/api/helm', { ...clusterQuery(), namespace: release.namespace, name: release.name, revision: Number(form.revision), action: 'rollback' }); toast('Release rolled back.'); hooks.render?.(); return result; }, { confirm: 'Roll back this release to the chosen revision.', target: release.name }));
+  ], 'Roll back', async form => { const result = await post('/api/helm', { context: release.context, namespace: release.namespace, name: release.name, revision: Number(form.revision), action: 'rollback' }); toast('Release rolled back.'); hooks.render?.(); return result; }, { confirm: 'Roll back this release to the chosen revision.', target: release.name, context: release.context }));
 }
 async function rollback(release, revision) {
-  if (!await confirmAction(`Roll back ${release.name} to revision ${revision}.`, release.name)) return;
-  const result = await post('/api/helm', { ...clusterQuery(), namespace: release.namespace, name: release.name, revision, action: 'rollback' });
+  if (!await confirmAction(`Roll back ${release.name} to revision ${revision}.`, release.name, { context: release.context })) return;
+  const result = await post('/api/helm', { context: release.context, namespace: release.namespace, name: release.name, revision, action: 'rollback' });
   toast(result.output || 'Release rolled back.'); hooks.render?.();
 }
 export async function uninstall(release) {
-  if (!await confirmAction('Uninstall this Helm release and delete its managed Kubernetes resources.', release.name, { destructive: true })) return;
-  const result = await post('/api/helm', { ...clusterQuery(), action: 'uninstall', namespace: release.namespace, name: release.name });
+  release = inCluster(release);
+  if (!await confirmAction('Uninstall this Helm release and delete its managed Kubernetes resources.', release.name, { destructive: true, context: release.context })) return;
+  const result = await post('/api/helm', { context: release.context, action: 'uninstall', namespace: release.namespace, name: release.name });
   toast(result.output || 'Release uninstalled.'); $('#drawer').classList.add('hidden'); state.selected = null; hooks.render?.();
 }
-export const releaseMenu = release => [
-  { icon: '⇪', label: 'Upgrade', action: () => upgradeDialog(release) },
-  { icon: '↶', label: 'Rollback', action: () => rollbackDialog(release) },
-  '-', { icon: '✕', label: 'Uninstall', danger: true, action: task(() => uninstall(release)) },
-];
+export function releaseMenu(release) {
+  release = inCluster(release);
+  return [
+    { icon: '⇪', label: 'Upgrade', action: () => upgradeDialog(release) },
+    { icon: '↶', label: 'Rollback', action: () => rollbackDialog(release) },
+    '-', { icon: '✕', label: 'Uninstall', danger: true, action: task(() => uninstall(release)) },
+  ];
+}
 export function repositoriesPanel(repositories, refresh) {
   return table(repositories || [], [
     { id: 'name', title: 'Name', class: 'name', render: r => r.name, sort: r => r.name }, { id: 'url', title: 'URL', class: 'wrap', render: r => r.url, sort: r => r.url },
   ], null, { searchText: r => `${r.name} ${r.url}`, empty: 'No Helm repositories configured.', menu: r => [
     { icon: '↻', label: 'Update index', action: task(async () => { const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-update', repo: r.name }); toast(result.output || 'Repository updated.'); refresh(); }) },
-    { icon: '✕', label: 'Remove', danger: true, action: task(async () => { if (!await confirmAction(`Remove the Helm repository ${r.name} from your local Helm configuration.`, r.name)) return; const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-remove', repo: r.name }); toast(result.output || 'Repository removed.'); refresh(); }) },
+    { icon: '✕', label: 'Remove', danger: true, action: task(async () => { if (!await confirmAction(`Remove the Helm repository ${r.name} from your local Helm configuration.`, r.name, { context: '' })) return; const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-remove', repo: r.name }); toast(result.output || 'Repository removed.'); refresh(); }) },
   ] });
 }
 export { empty };
