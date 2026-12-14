@@ -1367,6 +1367,8 @@ async function metricsPage() {
       { title: 'Pods', format: 'count', series: [{ key: 'pods', name: 'Pods' }, { key: 'podsAllocatable', name: 'Allocatable', dashed: true }] },
     ],
     session: () => { const h = usage.clusterHistory(); return [{ title: 'CPU', format: 'cpu', series: [{ name: 'Usage', values: h.cpu }] }, { title: 'Memory', format: 'bytes', series: [{ name: 'Usage', values: h.memory }] }]; },
+    // The Prometheus panel above already says why there is no Prometheus.
+    reasonShownAbove: true,
   })));
   // PromQL explorer through the in-cluster Prometheus.
   const query = el('input', { class: 'promql-input', value: readStore('rubban.promql', 'sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=""}[5m]))'), spellcheck: 'false', 'aria-label': 'PromQL query' });
