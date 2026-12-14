@@ -283,7 +283,7 @@ function subscribe({ liveList, context, namespace, signal, resync, status, resou
   const schedule = () => {
     if (signal.aborted) return;
     if (first && ready()) { first = false; clearTimeout(timer); timer = null; onChange(data, errors, true); return; }
-    if (!timer) timer = setTimeout(() => { timer = null; if (!signal.aborted && (ready() || !first)) { first = false; onChange(data, errors, true); } }, first ? 4000 : 250);
+    if (!timer) timer = setTimeout(() => { timer = null; if (!signal.aborted && (ready() || !first)) { first = false; onChange(data, errors, true); } }, first ? 4000 : 1000); // a map of the namespace: at most one rebuild a second
   };
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   for (const resource of resources) {

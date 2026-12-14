@@ -185,4 +185,9 @@ a usage lookup inside each comparison (1,050 ms per 5 s); they now keep the top 
 2,113 / 2,200 / 2,208 ms per 5 s before, 482 / 719 / 645 after. What is left is the per-redraw
 walk over every pod for the status counts, the namespace table and the issues list (about 120 ms
 a second), measured in the same profile; the Topology and Workloads overview views cost
-400–800 ms per 5 s at this size and are the next candidates.
+400–800 ms per 5 s at this size. Both rebuilt from every pod four times a second, and the
+Workloads overview also worked out the health of all 10,000 pods on every batch: they now rebuild
+at most once a second and remember each object's health. After: Topology 258 / 154 / 105 ms per
+5 s, Workloads overview 109 / 170 / 114. The Pods list, Problems, Deployments and Nodes stay
+under 200 ms per 5 s. The next item on any of these views is under 10 % of the time, which is
+where this round stopped.

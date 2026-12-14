@@ -1293,7 +1293,11 @@ async function workloadsPage() {
   const byKind = {};
   let pending = null;
   const runConsumption = () => { pending = null; if (!byKind.pods) return; const rows = workloadRows(byKind.pods, byKind.replicasets, byKind.jobs, byKind.deployments && byKind.cronjobs ? [...byKind.deployments, ...byKind.cronjobs] : null); consumptionView.update(rows); const total = usage.summarize(byKind.pods); strip.replaceChildren(el('span', { class: 'strip-item muted', text: `${rows.length} workloads · ${byKind.pods.length} pods` }), el('span', { class: 'strip-item' }, el('strong', { text: 'CPU' }), total.measured ? ` ${formatCPU(total.cpu)} used` : ' usage not reported', ` · ${formatCPU(total.cpuRequest)} requested · ${formatCPU(total.cpuLimit)} limits`), el('span', { class: 'strip-item' }, el('strong', { text: 'Memory' }), total.measured ? ` ${formatBytes(total.memory)} used` : ' usage not reported', ` · ${formatBytes(total.memoryRequest)} requested · ${formatBytes(total.memoryLimit)} limits`)); };
-  const refreshConsumption = () => { if (!pending) pending = setTimeout(runConsumption, 300); };
+  // The consumption table and strip sum every pod: at most once a second on a busy cluster.
+  const refreshConsumption = () => { if (!pending) pending = setTimeout(runConsumption, 1000); };
+  // A feed hands unchanged objects back on every batch: each one's health is worked out once.
+  const healthMemo = new WeakMap();
+  const healthOf = (resource, item) => { let health = healthMemo.get(item); if (health === undefined) { health = workloadHealth(resource, item); healthMemo.set(item, health); } return health; };
   signal.addEventListener('abort', () => clearTimeout(pending), { once: true });
   for (const [resource] of WORKLOAD_KINDS) {
     liveList({ resource, signal, resync, onStatus: value => status.track(resource, value),
@@ -1301,7 +1305,7 @@ async function workloadsPage() {
         byKind[resource] = items;
         if (['pods', 'replicasets', 'jobs', 'deployments', 'cronjobs'].includes(resource)) refreshConsumption();
         const totals = { good: 0, warn: 0, bad: 0 };
-        for (const item of items) totals[workloadHealth(resource, item)]++;
+        for (const item of items) totals[healthOf(resource, item)]++;
         const card = cards[resource];
         card.count.textContent = items.length.toLocaleString();
         card.bar.replaceChildren(...['good', 'warn', 'bad'].filter(key => totals[key]).map(key => el('span', { class: `segment ${key}`, style: `flex:${totals[key]}` })));
