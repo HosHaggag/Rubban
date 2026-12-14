@@ -61,3 +61,14 @@ export function planColumns(cells, available) {
   shrink(cell => (cell.id === 'name' ? Math.min(cell.width, 140) : cell.width));
   return { hide, widths: kept.map(cell => cell.width) };
 }
+
+// The row a navigation key moves to from row `index` of `count`, `page` rows to a screen; null for
+// any other key. ↑ ↓ move one row, PageUp PageDown a screen, Home End to the ends.
+export function rowTarget(key, index, count, page = 10) {
+  if (!(count > 0)) return null;
+  const step = { ArrowDown: 1, ArrowUp: -1, PageDown: Math.max(1, page), PageUp: -Math.max(1, page) }[key];
+  if (step !== undefined) return Math.max(0, Math.min(count - 1, index + step));
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}

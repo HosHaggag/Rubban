@@ -1,6 +1,6 @@
 // Shared UI kit: application state, DOM helpers, the local API client, tables, menus and
 // small layout primitives. Feature modules import from here; app.js wires the hooks.
-import { windowRange, covers, planColumns } from './virtual.js';
+import { windowRange, covers, planColumns, rowTarget } from './virtual.js';
 import { explainError } from './errors.js';
 export const $ = (selector, root = document) => root.querySelector(selector);
 const TOKEN = document.querySelector('meta[name="rubban-token"]')?.content || '';
@@ -314,11 +314,16 @@ export function table(items, columns, onRow, options = {}) {
     // Re-inserting rows blurs whatever had focus in them; keep the keyboard on the same row (by key
     // when live data replaced the row) so a focused list survives live updates and scrolling.
     const focused = body.contains(document.activeElement) ? document.activeElement : null;
-    const focusedKey = focused?.closest('tr')?.dataset.key;
-    if (virtual) body.replaceChildren(spacer(start * rowHeight, colspan), ...trs, spacer((filtered.length - end) * rowHeight, colspan));
-    else body.replaceChildren(...trs);
-    if (focused && document.activeElement !== focused) {
-      const again = focused.isConnected ? focused : focusedKey ? trs.find(tr => tr.dataset.key === focusedKey) : null;
+    // A row the arrow keys moved to may lose focus while the list repaints after its scroll.
+    const focusedKey = focused?.closest('tr')?.dataset.key || (document.activeElement === document.body ? keyboardRow : '');
+    // Put the rows in place without taking out the ones that stay: a focused row that is moved out
+    // of the DOM and back loses focus, and the browser then scrolled the list by about a screen.
+    const nodes = virtual ? [spacer(start * rowHeight, colspan), ...trs, spacer((filtered.length - end) * rowHeight, colspan)] : trs;
+    const keep = new Set(nodes);
+    for (const child of [...body.children]) if (!keep.has(child)) child.remove();
+    nodes.forEach((node, index) => { if (body.children[index] !== node) body.insertBefore(node, body.children[index] || null); });
+    if (focusedKey && document.activeElement !== focused) {
+      const again = focused?.isConnected ? focused : trs.find(tr => tr.dataset.key === focusedKey);
       again?.focus({ preventScroll: true });
     }
     if (!filtered.length) {
@@ -382,7 +387,7 @@ export function table(items, columns, onRow, options = {}) {
   }
   // Columns hidden for this panel width only (never saved): the least important give way so the
   // name and the status stay whole. The Columns menu says which, and can bring one back.
-  const fitHidden = new Set(); const pinned = new Set(); let chooser = null;
+  const fitHidden = new Set(); const pinned = new Set(); let chooser = null; let keyboardRow = '';
   const isProtected = column => column.keep || String(column.class || '').split(' ').includes('name') || ['name', 'status', 'state'].includes(columnId(column));
   const giveOf = column => (typeof column.give === 'function' ? column.give() : column.give);
   function refitRender(key) { header(); fitted = key; paint(); }
@@ -516,6 +521,47 @@ export function table(items, columns, onRow, options = {}) {
   // Re-render the rows on screen (ages and other time-based text).
   root.refresh = () => { rowCache = new Map(); paint(); };
   root.items = () => current;
+  // ↑ ↓ PageUp PageDown Home End move the keyboard between rows, only while a row has focus. A
+  // windowed list scrolls first so the target row exists.
+  body.addEventListener('focusout', event => { if (event.relatedTarget && !body.contains(event.relatedTarget)) keyboardRow = ''; });
+  body.addEventListener('keydown', event => {
+    const tr = event.target;
+    if (!(tr instanceof HTMLTableRowElement) || tr.tabIndex < 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const live = [...body.children].filter(row => !row.classList.contains('table-spacer'));
+    const index = keyed && tr.dataset.key ? lastFiltered.findIndex(item => keyOf(item) === tr.dataset.key) : rendered[0] + live.indexOf(tr);
+    if (index < 0) return;
+    const page = Math.max(1, Math.floor(viewport().height / rowHeight) - 1);
+    const target = rowTarget(event.key, index, lastFiltered.length, page);
+    if (target === null) return;
+    event.preventDefault();
+    // Live updates may reorder the list while it scrolls: follow the target row by its key.
+    const wanted = keyed ? keyOf(lastFiltered[target]) : '';
+    const rendered_ = () => [...body.children].filter(row => !row.classList.contains('table-spacer'));
+    const find = () => (keyed ? rendered_().find(row => row.dataset.key === wanted) : rendered_()[target - rendered[0]]);
+    const scrollBox = () => (scroller.scrollHeight > scroller.clientHeight ? scroller : scroller.closest('main, #drawer-content, dialog, .dock') || scroller);
+    // Scroll only the list's own box (scrollIntoView would also move the page around it), keeping the
+    // row clear of the sticky header.
+    const land = next => {
+      keyboardRow = next.dataset.key || '';
+      next.focus({ preventScroll: true });
+      const box = scrollBox(); const row = next.getBoundingClientRect(); const view = box.getBoundingClientRect();
+      const top = view.top + (thead.getBoundingClientRect().height || 0);
+      if (row.top < top) box.scrollTop -= top - row.top; else if (row.bottom > view.bottom) box.scrollTop += row.bottom - view.bottom;
+    };
+    const attempt = tries => {
+      const next = find();
+      if (next) { land(next); return; }
+      if (!virtual || !tries) return;
+      // Not rendered yet: scroll to it, let the window follow the scroll, then try again.
+      const at = keyed ? lastFiltered.findIndex(item => keyOf(item) === wanted) : target;
+      if (at < 0) return;
+      const box = scrollBox();
+      box.scrollTop += body.getBoundingClientRect().top + at * rowHeight - box.getBoundingClientRect().top - box.clientHeight / 2;
+      paint();
+      requestAnimationFrame(() => attempt(tries - 1));
+    };
+    attempt(3);
+  });
   header(); rows();
   return root;
 }

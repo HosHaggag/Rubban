@@ -116,3 +116,16 @@ test('planColumns keeps name and status whole and hides the least important colu
   assert.deepEqual(stuck.hide, []);
   assert.ok(stuck.widths[0] >= 140 && stuck.widths[1] >= 80 && stuck.widths[2] >= 64);
 });
+
+test('rowTarget moves between rows and stops at the ends', async () => {
+  const { rowTarget } = await import('./virtual.js');
+  assert.equal(rowTarget('ArrowDown', 0, 2000), 1);
+  assert.equal(rowTarget('ArrowUp', 0, 2000), 0);
+  assert.equal(rowTarget('ArrowDown', 1999, 2000), 1999);
+  assert.equal(rowTarget('PageDown', 10, 2000, 18), 28);
+  assert.equal(rowTarget('PageUp', 5, 2000, 18), 0);
+  assert.equal(rowTarget('Home', 700, 2000), 0);
+  assert.equal(rowTarget('End', 3, 2000), 1999);
+  assert.equal(rowTarget('Enter', 3, 2000), null);
+  assert.equal(rowTarget('ArrowDown', 0, 0), null);
+});
