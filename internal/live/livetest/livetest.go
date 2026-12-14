@@ -176,6 +176,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.serveMetrics(w, m[2], m[1])
 		return
 	}
+	if m := logRE.FindStringSubmatch(path); m != nil && metrics && r.Method == http.MethodGet {
+		s.serveLog(w, r, m[1], m[2])
+		return
+	}
 	if metrics && r.Method == http.MethodPost && (path == ssarPath || path == selfReviewPath) {
 		s.serveSelfReview(w, r, path)
 		return

@@ -61,7 +61,7 @@ func Pod(namespace, name string, i int) Object {
 		"status": Object{
 			"phase": phase, "qosClass": "Burstable", "podIP": fmt.Sprintf("172.16.%d.%d", (i/250)%16, i%250+1), "hostIP": fmt.Sprintf("10.0.0.%d", i%8+10),
 			"startTime":             "2026-11-01T08:00:00Z",
-			"conditions":            []any{Object{"type": "Initialized", "status": "True"}, Object{"type": "Ready", "status": fmt.Sprint(ready)}, Object{"type": "ContainersReady", "status": fmt.Sprint(ready)}, Object{"type": "PodScheduled", "status": "True"}},
+			"conditions":            []any{Object{"type": "Initialized", "status": "True"}, Object{"type": "Ready", "status": condStatus(ready)}, Object{"type": "ContainersReady", "status": condStatus(ready)}, Object{"type": "PodScheduled", "status": "True"}},
 			"containerStatuses":     []any{status(app), status("istio-proxy")},
 			"initContainerStatuses": []any{Object{"name": "istio-init", "ready": true, "restartCount": 0, "state": Object{"terminated": Object{"exitCode": 0, "reason": "Completed"}}}},
 		},

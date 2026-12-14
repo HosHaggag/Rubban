@@ -16,8 +16,10 @@ nodes (one tainted), a Deployment, ReplicaSet, Service, ConfigMap, TLS Secret an
 app and namespace, warning events for the crash-looping and pending pods, one Deployment below its
 replica count, a failed Job of a CronJob, a pending volume claim, and metrics-server usage for pods
 and nodes, and it answers the access reviews the Settings access check sends (allowed, for a fixed
-user). `-pods-only` serves the pods alone, as before. Not served: Helm releases, Argo CD,
-RabbitMQ, Prometheus, logs and exec, so those views show their "not available" states.
+user). `-pods-only` serves the pods alone, as before. Pod logs are served too
+(tail, timestamps, previous for the crash-looping pods, follow with a line a second; one pod in fifty
+logs two thousand long lines with Arabic text). Not served: Helm releases, Argo CD,
+RabbitMQ, Prometheus and exec, so those views show their "not available" states.
 
 Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
 apply`/`diff` can be tried against it: create, replace, merge and strategic merge patches (lists of
