@@ -21,7 +21,9 @@ export function lineChart(series, { format = v => String(v), height = 150, title
   if (!points.length) { const note = document.createElement('div'); note.className = 'chart-empty'; note.textContent = empty; wrap.append(note); return wrap; }
   const xs = points.map(p => p[0]); const minX = Math.min(...xs); const maxX = Math.max(...xs) > minX ? Math.max(...xs) : minX + 1;
   const maxY = niceMax(Math.max(...points.map(p => p[1]), 0));
-  const pad = { l: 56, r: 10, t: 8, b: 20 };
+  // Room on the left for the longest axis label ("100 cores", "1.5 GiB/s"); the mono axis font is about 6px a character.
+  const longest = Math.max(...[0, 1, 2, 3, 4].map(i => String(format((maxY * i) / 4)).length));
+  const pad = { l: Math.max(56, longest * 6 + 12), r: 10, t: 8, b: 20 };
   const box = document.createElement('div'); box.className = 'chart-box';
   const tip = document.createElement('div'); tip.className = 'chart-tip hidden';
   let svg = null; let width = 0; let cursor = null;
