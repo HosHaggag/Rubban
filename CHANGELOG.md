@@ -17,6 +17,7 @@
 - **A failed Review says why, where you look.** When Review in a YAML editor failed (invalid YAML, kubectl missing, the cluster not answering), the panel kept saying "Asking the cluster what would change…" and the reason was only in a toast that soon disappeared. The panel now shows "The review failed." with the reason under the editor.
 - **Review explains a manifest for another namespace.** Editing a resource's YAML to another namespace made Review repeat kubectl's "You must pass '--namespace=ns-07'", a flag you cannot pass in Rubban. It now says which namespace the manifest is for and which one the editor applies to, and what to change.
 - **Logs in Arabic, with accents or emoji no longer end at once.** The logs of a container that writes non-English text in volume, or a long tail of it, showed nothing and "Stream ended": a piece of kubectl's output could end in the middle of a character, and the browser closes the log connection on that. Rubban now holds such a character back until the rest arrives, and bytes that are not text at all show as �.
+- **Chart READMEs show every table.** A Markdown table whose divider row uses single dashes (`|-|:-:|`), which GitHub accepts, came out as one paragraph of pipes; it is a table now.
 
 ## 0.14.1: Updates install on Windows again
 

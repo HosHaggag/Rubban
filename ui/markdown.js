@@ -3,6 +3,10 @@
 // quotes, rules, links (opened externally), images as links, bold, italic and inline code.
 const node = (tag, className, children = []) => { const n = document.createElement(tag); if (className) n.className = className; for (const c of [].concat(children)) if (c !== null && c !== undefined) n.append(c); return n; };
 
+// The delimiter row under a table's header. GFM: each cell is an optional colon, one or more dashes
+// and an optional colon (|-|, :-, :-: and -: count).
+export const isTableDelimiter = line => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
+
 function inline(text) {
   const out = [];
   const pattern = /(`+)([^`]+?)\1|!\[([^\]]*)\]\(([^)\s]+)[^)]*\)|\[([^\]]+)\]\(([^)\s]+)[^)]*\)|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|_([^_\s][^_]*)_|<(https?:\/\/[^>\s]+)>/g;
@@ -52,7 +56,7 @@ export function renderMarkdown(source) {
     if (heading) { root.append(node(`h${Math.min(6, heading[1].length + 1)}`, '', inline(heading[2]))); i++; continue; }
     if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) { root.append(node('hr')); i++; continue; }
     if (/^\s*>/.test(line)) { const body = []; while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, '')); const inner = renderMarkdown(body.join('\n')); root.append(node('blockquote', '', [...inner.childNodes])); continue; }
-    if (/\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+    if (/\|/.test(line) && i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
       const head = splitRow(line); i += 2;
       const rows = [];
       while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim()) rows.push(splitRow(lines[i++]));
