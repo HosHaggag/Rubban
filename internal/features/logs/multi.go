@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
@@ -225,8 +226,13 @@ func (s *multiLogSession) emit(r *logReader, gen int, chunk string, flush bool) 
 		r.buf = r.buf[i+1:]
 	}
 	for len(r.buf) >= maxPartialLine {
-		out.WriteString(prefix + r.buf[:maxPartialLine] + "\n")
-		r.buf = r.buf[maxPartialLine:]
+		// Cut between characters: the socket's text frames must stay valid UTF-8.
+		cut := maxPartialLine
+		for cut > maxPartialLine-utf8.UTFMax && (cut == len(r.buf) || !utf8.RuneStart(r.buf[cut])) {
+			cut--
+		}
+		out.WriteString(prefix + r.buf[:cut] + "\n")
+		r.buf = r.buf[cut:]
 	}
 	if flush && r.buf != "" {
 		out.WriteString(prefix + r.buf + "\n")

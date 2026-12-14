@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/server/servertest"
@@ -388,6 +389,24 @@ func TestMultiLogsShowAnEndlessLineInPiecesInsteadOfHoldingItAll(t *testing.T) {
 	for _, line := range strings.SplitAfter(lc.all(), "\n") {
 		if line != "" && (!strings.HasPrefix(line, "[web-1/app] ") || len(line) > maxPartialLine+64) {
 			t.Fatalf("piece %q... (%d bytes)", line[:min(len(line), 40)], len(line))
+		}
+	}
+}
+
+func TestMultiLogsCutAnEndlessLineOnlyBetweenCharacters(t *testing.T) {
+	// The socket sends text frames, which a browser refuses (and closes the stream for) when they
+	// are not valid UTF-8, so a piece of an endless line must not end inside a character.
+	lb := newLogBackend(t, pod("web-1", "Running", "app"))
+	lc := lb.dial(logQuery())
+	fwdWaitFor(t, "reader", func() bool { return lb.spawner.count() == 1 })
+	lb.spawner.child(0).say(strings.Repeat("x", maxPartialLine-1) + "é" + strings.Repeat("ربان", 20000))
+	fwdWaitFor(t, "two pieces", func() bool { return strings.Count(lc.all(), "[web-1/app] ") >= 2 })
+	lc.mu.Lock()
+	frames := append([]string(nil), lc.text...)
+	lc.mu.Unlock()
+	for i, frame := range frames {
+		if !utf8.ValidString(frame) {
+			t.Fatalf("frame %d is not valid UTF-8", i)
 		}
 	}
 }
