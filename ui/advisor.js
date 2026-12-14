@@ -30,7 +30,9 @@ const lastResults = new Map();
 const isProduction = context => envFor(context) === 'production';
 const gradeLevel = grade => (grade === 'A' || grade === 'B' ? 'good' : grade === 'C' || grade === 'D' ? 'warn' : grade === 'F' ? 'bad' : '');
 const severityLabel = { critical: 'Critical', warning: 'Warning', info: 'Info' };
-const plural = (count, word, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
+// Counts in thousands read with a separator ("1,024"), as in the rest of the app.
+const number = value => Number(value).toLocaleString('en-US');
+const plural = (count, word, many = `${word}s`) => `${number(count)} ${count === 1 ? word : many}`;
 
 // ---- Small pieces ---------------------------------------------------------------------------------
 function ring(score, grade, size = 92) {
@@ -172,7 +174,7 @@ export function advisorPage({ liveList, showResource }) {
       el('div', { class: 'advisor-ring-wrap' }, ring(score.score, score.grade), el('div', { class: 'advisor-ring-text' }, el('strong', { text: score.grade }), el('small', { text: score.score === null ? 'no checks' : `${score.score} / 100` }))),
       el('div', { class: 'advisor-score-facts' },
         el('div', { class: 'advisor-score-title' }, el('span', { text: namespace === '*' ? 'Cluster score' : 'Namespace score' }), formula),
-        el('div', { class: 'advisor-severity-counts' }, SEVERITIES.map(severity => el('span', {}, el('i', { class: `severity-dot ${severity}` }), `${score[severity]} ${severity}`))),
+        el('div', { class: 'advisor-severity-counts' }, SEVERITIES.map(severity => el('span', {}, el('i', { class: `severity-dot ${severity}` }), `${number(score[severity])} ${severity}`))),
         el('div', { class: 'muted', text: `${plural(score.checks, 'check')} on ${plural(total, 'workload')}${suppressed.size ? ` · ${suppressed.size} suppressed` : ''}` }),
         production ? badge('production rules on', 'bad') : null));
     const pssBar = el('div', { class: 'health-bar advisor-pss-bar', role: 'img', 'aria-label': `Pod Security Standards: ${counts.restricted} restricted, ${counts.baseline} baseline, ${counts.privileged} privileged` },
@@ -196,7 +198,7 @@ export function advisorPage({ liveList, showResource }) {
           gradeChip(entry.grade, 'small'),
           el('span', { class: 'meter-bar' }, el('span', { class: 'meter-fill', 'data-level': gradeLevel(entry.grade) === 'good' ? '' : gradeLevel(entry.grade), style: `width:${entry.score ?? 0}%` })),
           el('span', { class: 'advisor-ns-score', text: entry.score === null ? '—' : String(entry.score) }),
-          el('span', { class: 'advisor-ns-counts' }, SEVERITIES.map(severity => (entry[severity] ? el('span', {}, el('i', { class: `severity-dot ${severity}` }), String(entry[severity])) : null))));
+          el('span', { class: 'advisor-ns-counts' }, SEVERITIES.map(severity => (entry[severity] ? el('span', {}, el('i', { class: `severity-dot ${severity}` }), number(entry[severity])) : null))));
         row.addEventListener('click', () => {
           const select = $('#namespace');
           if (![...select.options].some(option => option.value === entry.namespace)) select.append(el('option', { value: entry.namespace, text: entry.namespace }));
@@ -220,8 +222,8 @@ export function advisorPage({ liveList, showResource }) {
       return node;
     }));
     const toggle = (set, value) => () => { if (set.has(value)) set.delete(value); else set.add(value); listSignature = ''; drawToolbar(); drawList(); };
-    const severityChips = SEVERITIES.map(severity => chip(`${severityLabel[severity]} ${visible.filter(f => f.severity === severity).length}`, filters.severities.has(severity), severity, toggle(filters.severities, severity)));
-    const categoryChips = CATEGORIES.map(category => chip(`${category} ${visible.filter(f => f.category === category).length}`, filters.categories.has(category), 'category', toggle(filters.categories, category)));
+    const severityChips = SEVERITIES.map(severity => chip(`${severityLabel[severity]} ${number(visible.filter(f => f.severity === severity).length)}`, filters.severities.has(severity), severity, toggle(filters.severities, severity)));
+    const categoryChips = CATEGORIES.map(category => chip(`${category} ${number(visible.filter(f => f.category === category).length)}`, filters.categories.has(category), 'category', toggle(filters.categories, category)));
     const search = el('input', { type: 'search', class: 'advisor-search', placeholder: 'Filter findings (name, rule, pss:baseline)', 'aria-label': 'Filter findings', value: filters.text });
     search.addEventListener('input', () => { filters.text = search.value; listSignature = ''; drawList(); });
     const showSuppressed = el('input', { type: 'checkbox', checked: filters.showSuppressed });
@@ -256,7 +258,7 @@ export function advisorPage({ liveList, showResource }) {
       suppressed.has(finding.id) ? badge('suppressed') : el('span'),
       actions(finding, suppressed)));
     return groupNode(`rule:${rule.id}`, rule.severity !== 'info',
-      [el('i', { class: `severity-dot ${rule.severity}`, title: rule.severity }), el('strong', { class: 'advisor-group-title', text: rule.title }), badge(rule.category), el('span', { class: 'advisor-count', text: String(group.findings.length) })],
+      [el('i', { class: `severity-dot ${rule.severity}`, title: rule.severity }), el('strong', { class: 'advisor-group-title', text: rule.title }), badge(rule.category), el('span', { class: 'advisor-count', text: number(group.findings.length) })],
       [el('div', { class: 'advisor-explain' }, el('p', {}, el('strong', { text: 'Why it matters. ' }), rule.why), el('p', {}, el('strong', { text: 'How to fix. ' }), rule.fix)), ...rows]);
   }
   function workloadGroup(group, suppressed, pssByKey) {
@@ -271,7 +273,7 @@ export function advisorPage({ liveList, showResource }) {
       actions(finding, suppressed)));
     const link = el('a', { href: '#', class: 'link', onclick: event => { event.preventDefault(); event.stopPropagation(); openObject(group.findings[0], showResource); } }, group.name);
     return groupNode(`workload:${group.key}`, false,
-      [el('i', { class: `severity-dot ${worst}` }), el('span', { class: 'problem-kind', text: group.kind }), el('strong', { class: 'advisor-group-title' }, link), group.resource === 'namespaces' ? null : el('span', { class: 'muted', text: group.namespace }), pss ? pssBadge(pss.level) : null, el('span', { class: 'advisor-count', text: String(group.findings.length) })],
+      [el('i', { class: `severity-dot ${worst}` }), el('span', { class: 'problem-kind', text: group.kind }), el('strong', { class: 'advisor-group-title' }, link), group.resource === 'namespaces' ? null : el('span', { class: 'muted', text: group.namespace }), pss ? pssBadge(pss.level) : null, el('span', { class: 'advisor-count', text: number(group.findings.length) })],
       rows);
   }
   function groupNode(key, defaultOpen, summaryParts, bodyParts) {
