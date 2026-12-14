@@ -178,6 +178,18 @@ left alone. The Capacity and Rightsizing views had the same pattern and were fix
 (see the changelog). The cold first load of 10,000 pods (4 to 5 s) is the backend's list through
 `kubectl proxy` plus `encoding/json` decoding, which the Go benchmarks above already describe.
 
+A faster decoder for that first list was measured before anything was written, and it cannot pay
+for itself. Decoding a 10,000-pod LIST (29 MB, the fake server's pods) with the live layer's
+`decodeJSON` takes 485 ms on the machine above, about a tenth of the 4 to 5 s. `BenchmarkSnapshot`,
+the backend's whole path for 2,000 pods (fake server encoding, HTTP, decode, sanitise, Reset),
+takes 292 ms, so about 1.5 s at 10,000; the rest of the first load is outside the backend's decode:
+the transfer through `kubectl proxy`, the socket, and the browser parsing and drawing the list. A
+hand-written decoder three times faster than `encoding/json` would save about 0.3 s, around 7 % of
+the first load, short of the 30 % that would justify a second decoder on the hottest path and the
+differential tests it needs. The next measurement worth taking is a browser profile of the first
+load at 10,000 pods, split into time to the socket's first `items` message, to `synced`, and to the
+first drawn rows.
+
 The Overview, Rubban's landing page, had the same problem in a sharper form: at 10,000 pods it
 was busy 2.1–2.2 s of every 5 s. Its top-ten CPU and memory tables sorted every measured pod with
 a usage lookup inside each comparison (1,050 ms per 5 s); they now keep the top ten in one pass
