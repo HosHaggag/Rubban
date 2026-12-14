@@ -146,3 +146,30 @@ browser itself:
 To compare with 0.10.0's numbers (pods list 60–110 ms, overview 60–110 ms), measure "time to
 first rows" as the gap between the navigation click and the first `paint` after the `synced`
 socket message in the Performance panel.
+
+## Very large clusters: 5,000 and 10,000 pods, churn 100
+
+Measured with a headless Chromium driven over the DevTools protocol against `fakeapi -pods N
+-namespaces 20 -churn 100` and `rubban web`, on the machine above with two other test sessions
+running. "Idle" is the sum of long tasks (over 50 ms) in three 5-second windows with the Pods view
+open and nothing touched; "first rows" is from Enter in Ctrl+K to the first rows on screen with a
+warm backend; "filter" is typing `app-7-` until every row matches; heap is the page's JS heap.
+
+| Pods view | 5,000 before | 5,000 after | 10,000 before | 10,000 after |
+|---|---|---|---|---|
+| idle long tasks, ms per 5 s | 104 / 290 / 454 | 0 / 0 / 0 | 1,152 / 1,425 / 1,537 | 65 / 0 / 0 |
+| first rows | 470 ms | 450–690 ms | 1,040 ms | 940 ms |
+| filter | 324 ms | 180–240 ms | 590–670 ms | 360 ms |
+| JS heap | 55 MB | 33 MB | 63–76 MB | 63–65 MB |
+
+What the profile said at 10,000 pods: with a batch every 120 ms the browser spent about 30 % of
+its time on three things that each walked every pod on every batch. The health chips counted
+each facet with its own pass (three `healthTone` calls per pod per batch, 620 ms of every 5 s);
+they now classify each pod once and remember the answer by the object, which a live list hands
+back unchanged until the pod changes. The usage strip above the table summed every pod's
+requests on every batch (250 ms per 5 s); it now redraws at most once a second. The Problems
+inbox evaluated every pod 200 ms after each batch (225 ms per 5 s); it now waits a second.
+After that the next item, the sort of the list on each batch, costs under 20 ms per 5 s and was
+left alone. The Capacity and Rightsizing views had the same pattern and were fixed the same night
+(see the changelog). The cold first load of 10,000 pods (4 to 5 s) is the backend's list through
+`kubectl proxy` plus `encoding/json` decoding, which the Go benchmarks above already describe.

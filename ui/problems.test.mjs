@@ -14,7 +14,7 @@ function harness({ argo = false } = {}) {
     clearTimer: id => { if (timers[id - 1]) timers[id - 1].live = false; },
     onChange: () => { changes++; },
   });
-  const flush = () => { for (const timer of [...timers]) if (timer.live && timer.ms === 200) { timer.live = false; timer.fn(); } };
+  const flush = () => { for (const timer of [...timers]) if (timer.live && timer.ms === 1000) { timer.live = false; timer.fn(); } };
   return { store, feeds, timers, storage, flush, advance: ms => { clock += ms; }, changes: () => changes, feedFor: (context, resource) => feeds.filter(f => f.context === context && f.resource === resource).at(-1) };
 }
 const crashing = (name, ns = 'shop') => ({ metadata: { name, namespace: ns, creationTimestamp: '2026-05-01T10:00:00Z' }, status: { phase: 'Running', containerStatuses: [{ name: 'app', state: { waiting: { reason: 'CrashLoopBackOff' } } }] } });
@@ -157,7 +157,7 @@ test('volume usage is read once a minute per open cluster and feeds the claim ru
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(asked, ['prod']);
   feeds.find(f => f.resource === 'persistentvolumeclaims').onData([{ metadata: { name: 'data', namespace: 'db', creationTimestamp: '2026-05-01T10:00:00Z' }, status: { phase: 'Bound' } }]);
-  for (const timer of [...timers]) if (timer.live && timer.ms === 200) { timer.live = false; timer.fn(); }
+  for (const timer of [...timers]) if (timer.live && timer.ms === 1000) { timer.live = false; timer.fn(); }
   assert.equal(store.all()[0].title, 'Volume almost full');
   const poll = timers.find(t => t.live && t.ms === 60_000);
   assert.ok(poll, 'the next read is a minute away');

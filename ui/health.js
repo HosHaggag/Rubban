@@ -80,9 +80,15 @@ const FACET_KINDS = new Set(['pods', 'jobs', 'nodes', 'persistentvolumeclaims', 
 export function healthFacets(resource) {
   if (!FACET_KINDS.has(resource)) return null;
   const words = resource === 'pods' ? ['Running', 'Pending / not ready', 'Failing'] : resource === 'nodes' ? ['Ready', 'Pressure / cordoned', 'Not ready'] : ['Healthy', 'Degraded', 'Failing'];
-  return [
-    { id: 'good', label: words[0], tone: 'good', test: item => healthTone(resource, item) === 'good' },
-    { id: 'warn', label: words[1], tone: 'warn', test: item => healthTone(resource, item) === 'warn' },
-    { id: 'bad', label: words[2], tone: 'bad', test: item => healthTone(resource, item) === 'bad' },
+  // A live list hands the same objects back on every batch until they change, so an item's tone is
+  // remembered by the object: counting the chips of 10,000 pods then costs one lookup each.
+  const tones = new WeakMap();
+  const toneOf = item => { let tone = tones.get(item); if (tone === undefined) { tone = healthTone(resource, item); tones.set(item, tone); } return tone; };
+  const facets = [
+    { id: 'good', label: words[0], tone: 'good', test: item => toneOf(item) === 'good' },
+    { id: 'warn', label: words[1], tone: 'warn', test: item => toneOf(item) === 'warn' },
+    { id: 'bad', label: words[2], tone: 'bad', test: item => toneOf(item) === 'bad' },
   ];
+  facets.classify = toneOf;
+  return facets;
 }

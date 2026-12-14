@@ -1031,7 +1031,11 @@ async function resourcePage(tab) {
   const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.version()}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: item => healthTone(resource, item), facets: healthFacets(resource), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase()}…` });
   root.append(strip, view);
   let items = [];
-  const renderStrip = () => strip.replaceChildren(...usageStrip(resource, items, ctx));
+  // The totals strip sums every pod: at most once a second on a busy list.
+  let stripAt = 0; let stripTimer = null;
+  const drawStrip = () => { stripTimer = null; stripAt = Date.now(); if (!signal.aborted) strip.replaceChildren(...usageStrip(resource, items, ctx)); };
+  const renderStrip = () => { if (stripTimer) return; const wait = 1000 - (Date.now() - stripAt); if (wait <= 0) drawStrip(); else stripTimer = setTimeout(drawStrip, wait); };
+  signal.addEventListener('abort', () => clearTimeout(stripTimer), { once: true });
   let throttle = null;
   const refreshRows = () => { if (throttle) return; throttle = setTimeout(() => { throttle = null; if (signal.aborted) return; view.update(items); renderStrip(); }, 400); };
   signal.addEventListener('abort', () => clearTimeout(throttle), { once: true });

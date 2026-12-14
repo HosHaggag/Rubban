@@ -2,7 +2,8 @@
 // No DOM here; app.js passes liveList in and draws the result.
 import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts } from './problems-rules.js';
 
-const DEBOUNCE_MS = 200;
+// Problems follow the feeds within a second; recomputing every pod more often costs a busy cluster dearly.
+const DEBOUNCE_MS = 1000;
 const TICK_MS = 30_000;
 const RETRY_MS = 30_000;
 const SNOOZE_MS = 60 * 60_000;

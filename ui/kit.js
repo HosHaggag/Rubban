@@ -466,7 +466,14 @@ export function table(items, columns, onRow, options = {}) {
   const facetBar = options.facets ? el('div', { class: 'facet-bar', role: 'group', 'aria-label': 'Filter by health' }) : null;
   function renderFacets() {
     if (!facetBar) return;
-    const counts = options.facets.map(entry => current.reduce((sum, item) => { try { return sum + (entry.test(item) ? 1 : 0); } catch { return sum; } }, 0));
+    // One pass when the facets say which one an item belongs to (classify); a test per facet otherwise.
+    const classify = options.facets.classify;
+    let counts;
+    if (classify) {
+      const byId = new Map();
+      for (const item of current) { let id; try { id = classify(item); } catch { continue; } byId.set(id, (byId.get(id) || 0) + 1); }
+      counts = options.facets.map(entry => byId.get(entry.id) || 0);
+    } else counts = options.facets.map(entry => current.reduce((sum, item) => { try { return sum + (entry.test(item) ? 1 : 0); } catch { return sum; } }, 0));
     if (facet && !options.facets.some(entry => entry.id === facet)) facet = '';
     const chip = (id, label, count, tone = '') => el('button', { type: 'button', class: `facet${facet === id ? ' active' : ''}${tone ? ` facet-${tone}` : ''}${count === 0 && id ? ' empty' : ''}`, 'aria-pressed': facet === id ? 'true' : 'false', onclick: () => { facet = facet === id ? '' : id; rows(); } }, tone ? el('i', { class: `facet-dot ${tone}` }) : null, label, el('b', { text: pending ? '…' : count.toLocaleString() }));
     facetBar.replaceChildren(chip('', 'All', current.length), ...options.facets.map((entry, index) => chip(entry.id, entry.label, counts[index], entry.tone)));

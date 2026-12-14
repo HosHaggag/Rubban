@@ -26,3 +26,15 @@ test('old replica sets at zero are not problems; facets only where health is kno
   assert.deepEqual(healthFacets('pods').map(f => f.id), ['good', 'warn', 'bad']);
   assert.equal(healthTone('events', { type: 'Warning' }), 'warn');
 });
+
+test('facet chips classify each item once and remember it by the object', async () => {
+  const { healthFacets } = await import('./health.js');
+  const facets = healthFacets('pods');
+  let reads = 0;
+  const pod = { metadata: { name: 'p' }, get status() { reads++; return { phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }], containerStatuses: [{ ready: true, state: { running: {} } }] }; } };
+  const first = facets.classify(pod);
+  const seen = reads;
+  assert.equal(facets.classify(pod), first); assert.equal(facets.find(f => f.id === first).test(pod), true);
+  assert.equal(reads, seen, 'the second look is a lookup');
+  assert.equal(healthFacets('configmaps'), null);
+});
