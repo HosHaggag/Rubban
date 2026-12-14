@@ -1,0 +1,27 @@
+// Arguments of a command the user copies and pastes into bash, zsh or PowerShell.
+//
+// A context name comes from a kubeconfig that may have been imported from someone else, so every value
+// is treated as hostile. A token made only of plain characters is written as it is; anything else is
+// wrapped in single quotes, which every one of those shells reads literally. A value that single quotes
+// cannot hold in all of them (a straight or curly single quote, which PowerShell also reads as a quote;
+// a double quote, which Windows PowerShell 5.1 passes on unescaped; a line break, control or invisible
+// formatting character) is refused: the copy fails with the reason instead of producing a command that
+// could run something else.
+
+const BARE = /^[A-Za-z0-9_./:=+-]+$/;
+const BREAKS = /['‘’‚‛\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+const shown = value => JSON.stringify(value).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, char => `\\u${char.codePointAt(0).toString(16).padStart(4, '0')}`);
+
+// One whole token, `prefix` + `value`: `--context=prod` stays bare, `--context=a b` becomes
+// `'--context=a b'`. A token that starts with a dash and holds a dot is quoted too: PowerShell splits
+// `-a.b` into two arguments. `what` names the value in the refusal ("context name"); `json` allows the
+// double quotes of a JSON argument.
+export function shellArg(value, what = 'value', { prefix = '', json = false } = {}) {
+  const text = String(value ?? '');
+  if (BREAKS.test(text) || (!json && text.includes('"'))) {
+    throw new Error(`Not copied: the ${what} ${shown(text)} contains a quote, line break or control character, so a shell could read part of it as another command.`);
+  }
+  const token = prefix + text;
+  return BARE.test(token) && !(token.startsWith('-') && token.includes('.')) ? token : `'${token}'`;
+}

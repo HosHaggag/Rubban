@@ -1,6 +1,8 @@
 // Pure helpers of the log dock: the [pod/container] prefix the server puts on selector logs, include and
 // exclude filters (plain text or /regex/), stable colours per pod and line splitting.
 
+import { shellArg } from './shell.js';
+
 const PREFIX = /^\[([^\]/\s]+)\/([^\]\s]+)\] /;
 
 // { pod, container, prefix } for a prefixed line, null otherwise.
@@ -134,18 +136,17 @@ export function podsStatus(pods) {
 export const containersOfPods = pods => [...new Set((pods || []).flatMap(pod => pod.containers || []))];
 
 // The `kubectl logs` command for what the dock shows. Include and Exclude are the dock's own filters,
-// not kubectl arguments, so they are left out.
-const shellQuote = value => (/^[A-Za-z0-9_./:=,@-]+$/.test(value) ? value : `'${String(value).replace(/'/g, `'\\''`)}'`);
+// not kubectl arguments, so they are left out. Throws when a value cannot be pasted safely (shell.js).
 const sinceText = seconds => (seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`);
 export function kubectlLogsCommand({ context, namespace, pod, selector, container, since, sinceTime, tail, previous, timestamps, follow, pods = 0 }) {
   const args = ['kubectl'];
-  if (context) args.push(`--context=${shellQuote(context)}`);
-  if (namespace) args.push('-n', shellQuote(namespace));
+  if (context) args.push(shellArg(context, 'context name', { prefix: '--context=' }));
+  if (namespace) args.push('-n', shellArg(namespace, 'namespace'));
   args.push('logs');
-  if (pod) args.push(shellQuote(pod));
-  else args.push('-l', shellQuote(selector || ''), '--prefix');
-  if (!container || container === '*') { if (!pod || container === '*') args.push('--all-containers'); } else args.push('-c', shellQuote(container));
-  if (sinceTime) args.push(`--since-time=${shellQuote(sinceTime)}`);
+  if (pod) args.push(shellArg(pod, 'pod name'));
+  else args.push('-l', shellArg(selector || '', 'selector'), '--prefix');
+  if (!container || container === '*') { if (!pod || container === '*') args.push('--all-containers'); } else args.push('-c', shellArg(container, 'container name'));
+  if (sinceTime) args.push(shellArg(sinceTime, 'time', { prefix: '--since-time=' }));
   else if (Number(since) > 0) args.push(`--since=${sinceText(Number(since))}`);
   // kubectl's default tail is every line for one pod but 10 for a selector.
   if (String(tail) !== '-1') args.push(`--tail=${Number(tail)}`); else if (!pod) args.push('--tail=-1');

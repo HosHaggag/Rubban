@@ -135,7 +135,13 @@ test('Copy as kubectl: the command for what the dock shows', async () => {
     "kubectl --context=c -n n logs -l 'app=web,tier in (a,b)' --prefix --all-containers --tail=-1 -f --max-log-requests=8");
   assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', selector: 'app=web', container: 'app', tail: '500', follow: false, pods: 8 }), 'kubectl --context=c -n n logs -l app=web --prefix -c app --tail=500');
   // Odd values are quoted for the shell; a time instead of a duration.
-  assert.equal(kubectlLogsCommand({ context: "it's mine", namespace: 'n', pod: 'p', sinceTime: '2026-12-15T03:12:00Z', tail: '500' }), "kubectl --context='it'\\''s mine' -n n logs p --since-time=2026-12-15T03:12:00Z --tail=500");
+  assert.equal(kubectlLogsCommand({ context: 'prod eu', namespace: 'n', pod: 'p', sinceTime: '2026-12-15T03:12:00Z', tail: '500' }), "kubectl '--context=prod eu' -n n logs p --since-time=2026-12-15T03:12:00Z --tail=500");
+  // A context name from someone else's kubeconfig that would end the quotes in PowerShell or run a second
+  // line in any shell: nothing is copied, the reason is shown (shell.js).
+  for (const context of ["it's mine", 'a\u2019; Remove-Item -Recurse ~; \u2019', 'a\nkubectl delete ns prod']) {
+    assert.throws(() => kubectlLogsCommand({ context, namespace: 'n', pod: 'p', tail: '500' }), /Not copied: the context name/);
+  }
+  assert.throws(() => kubectlLogsCommand({ context: 'c', namespace: 'n', selector: "app='x'", tail: '500' }), /Not copied: the selector/);
   assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', since: '90', tail: '500' }), 'kubectl --context=c -n n logs p --since=90s --tail=500');
 });
 

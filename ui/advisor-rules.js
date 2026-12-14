@@ -7,6 +7,7 @@
 // `patch` is a strategic-merge patch for the object itself; `manifest` is a new object to create.
 import { parseCPU, parseMemory, formatCPU, formatBytes, formatDuration, matchesSelector } from './format.js';
 import { missedRun } from './cronjobs-core.js';
+import { shellArg } from './shell.js';
 
 export const CATEGORIES = ['Reliability', 'Security', 'Efficiency', 'Hygiene'];
 export const SEVERITIES = ['critical', 'warning', 'info'];
@@ -726,14 +727,14 @@ export function fixDocument(finding, live) {
   if (!finding.patch || !live) return null;
   return applyPatch(cleanForApply(live), finding.patch);
 }
-// A kubectl command applying the patch, or the manifest to create, for the clipboard.
-const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
+// A kubectl command applying the patch, or the manifest to create, for the clipboard. Throws when a
+// value cannot be pasted safely (shell.js).
 export function patchText(finding, context = '') {
   if (finding.manifest) return toYAML(finding.manifest);
   if (!finding.patch) return '';
-  const ctx = context ? `--context ${shellQuote(context)} ` : '';
-  const ns = finding.namespace && finding.resource !== 'namespaces' ? `-n ${shellQuote(finding.namespace)} ` : '';
-  return `kubectl ${ctx}${ns}patch ${finding.resource} ${shellQuote(finding.name)} --type=strategic -p ${shellQuote(JSON.stringify(finding.patch))}`;
+  const ctx = context ? `${shellArg(context, 'context name', { prefix: '--context=' })} ` : '';
+  const ns = finding.namespace && finding.resource !== 'namespaces' ? `-n ${shellArg(finding.namespace, 'namespace')} ` : '';
+  return `kubectl ${ctx}${ns}patch ${shellArg(finding.resource, 'resource')} ${shellArg(finding.name, 'name')} --type=strategic -p ${shellArg(JSON.stringify(finding.patch), 'patch', { json: true })}`;
 }
 // Marks objects managed by Helm or Argo CD, whose next sync would undo a direct change.
 export function managedBy(object) {

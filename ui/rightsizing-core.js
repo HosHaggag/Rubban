@@ -3,6 +3,8 @@
 // the strategic-merge patch, the manifest for the reviewed apply and the equivalent kubectl command.
 // Units: CPU in cores, memory in bytes, prices per vCPU-hour and per GiB-hour.
 
+import { shellArg } from './shell.js';
+
 export const HOURS_PER_MONTH = 730;
 export const DEFAULT_PRICES = Object.freeze({ cpu: 0.031, memory: 0.004, currency: 'USD' });
 export const CPU_HEADROOM = 1.2;
@@ -415,16 +417,16 @@ export function manifestFor(live, analysis) {
 }
 
 // The same change as kubectl commands, one per container (set resources takes one container at a time).
-const shellQuote = value => (/^[A-Za-z0-9_./:=,@-]+$/.test(value) ? value : `'${String(value).replace(/'/g, `'\\''`)}'`);
+// Throws when a value cannot be pasted safely (shell.js).
 export function kubectlCommand(analysis, { context } = {}) {
   const resource = { Deployment: 'deployment', StatefulSet: 'statefulset', DaemonSet: 'daemonset' }[analysis.kind] || String(analysis.kind || '').toLowerCase();
   return analysis.containers.filter(c => c.changed).map(c => {
     const r = resourcesOf(c);
     const args = ['kubectl'];
-    if (context) args.push(`--context=${shellQuote(context)}`);
-    args.push(`--namespace=${shellQuote(analysis.namespace)}`, 'set', 'resources', `${resource}/${shellQuote(analysis.name)}`, `--containers=${shellQuote(c.name)}`);
-    if (r.requests) args.push(`--requests=${Object.entries(r.requests).map(([k, v]) => `${k}=${v}`).join(',')}`);
-    if (r.limits) args.push(`--limits=${Object.entries(r.limits).map(([k, v]) => `${k}=${v}`).join(',')}`);
+    if (context) args.push(shellArg(context, 'context name', { prefix: '--context=' }));
+    args.push(shellArg(analysis.namespace, 'namespace', { prefix: '--namespace=' }), 'set', 'resources', shellArg(analysis.name, 'workload name', { prefix: `${resource}/` }), shellArg(c.name, 'container name', { prefix: '--containers=' }));
+    if (r.requests) args.push(shellArg(Object.entries(r.requests).map(([k, v]) => `${k}=${v}`).join(','), 'requests', { prefix: '--requests=' }));
+    if (r.limits) args.push(shellArg(Object.entries(r.limits).map(([k, v]) => `${k}=${v}`).join(','), 'limits', { prefix: '--limits=' }));
     return args.join(' ');
   }).join('\n');
 }

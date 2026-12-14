@@ -322,7 +322,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
   function menuItems(a) {
     return [
       { icon: '⇪', label: 'Apply…', disabled: !a.applicable, action: () => openApply(a) },
-      { icon: '⧉', label: 'Copy as kubectl', disabled: !a.applicable, action: () => copy(core.kubectlCommand(a, { context }), 'kubectl command copied.') },
+      { icon: '⧉', label: 'Copy as kubectl', disabled: !a.applicable, action: () => copy(() => core.kubectlCommand(a, { context }), 'kubectl command copied.') },
       { icon: '{}', label: 'Copy patch', disabled: !a.applicable, action: () => copy(JSON.stringify(core.strategicPatch(a)), 'Strategic-merge patch copied.') },
       '-',
       { icon: '☰', label: 'Open workload', action: () => hooks.showResource({ ...a.item, kind: a.kind }, RESOURCE_OF[a.kind]) },
@@ -347,12 +347,12 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     });
     const tools = el('div', { class: 'rs-detail-actions' },
       a.applicable ? button('Apply…', () => openApply(a), 'compact primary') : null,
-      a.applicable ? button('Copy as kubectl', () => copy(core.kubectlCommand(a, { context }), 'kubectl command copied.'), 'compact') : null,
+      a.applicable ? button('Copy as kubectl', () => copy(() => core.kubectlCommand(a, { context }), 'kubectl command copied.'), 'compact') : null,
       button('Open workload', () => hooks.showResource({ ...a.item, kind: a.kind }, RESOURCE_OF[a.kind]), 'quiet compact'),
       el('span', { class: 'muted', text: `CPU request = ${cpuBasisLabel(a.containers.find(c => c.usage)?.usage) || 'p95'} × ${core.CPU_HEADROOM}; memory request = peak × ${core.MEMORY_HEADROOM}; rounded up, never below 10m / 32Mi. Limits are kept unless they sit below the new request.` }));
     return el('tr', { class: 'rs-detail' }, el('td', { colspan: COLUMNS.length }, el('div', { class: 'rs-detail-body' }, blocks, tools)));
   }
-  const copy = task(async (text, message) => { await navigator.clipboard.writeText(text); toast(message); });
+  const copy = task(async (text, message) => { await navigator.clipboard.writeText(typeof text === 'function' ? text() : text); toast(message); });
 
   // ---- Apply: the strategic-merge change, reviewed like any manifest ------------------------------
   const openApply = task(async a => {
@@ -363,7 +363,9 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     if (!fresh.applicable) { toast(`${a.name} needs no change any more.`); return; }
     const manifest = core.manifestFor(live, fresh);
     const editor = el('textarea', { class: 'editor rs-manifest', readonly: true, spellcheck: 'false', 'aria-label': 'Manifest that will be applied', value: `${JSON.stringify(manifest, null, 2)}\n` });
-    const command = core.kubectlCommand(fresh, { context });
+    // A name that cannot be pasted safely shows the reason instead of a command.
+    let command = null, commandRefused = '';
+    try { command = core.kubectlCommand(fresh, { context }); } catch (error) { commandRefused = error.message; }
     const patch = JSON.stringify(core.strategicPatch(fresh), null, 2);
     const changes = el('table', { class: 'rs-change-table' },
       el('thead', {}, el('tr', {}, el('th', { text: 'Container' }), el('th', { text: 'Resource' }), el('th', { class: 'num', text: 'Now' }), el('th', { class: 'num', text: 'New' }))),
@@ -384,7 +386,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
       changes, notes,
       el('details', { class: 'rs-more' }, el('summary', { text: 'Strategic-merge patch and kubectl command' }),
         el('div', { class: 'rs-code-head' }, el('span', { text: 'Patch (containers merge by name)' }), button('Copy', () => copy(patch, 'Patch copied.'), 'quiet compact')), el('pre', { class: 'output rs-code', text: patch }),
-        el('div', { class: 'rs-code-head' }, el('span', { text: 'Equivalent kubectl' }), button('Copy', () => copy(command, 'kubectl command copied.'), 'quiet compact')), el('pre', { class: 'output rs-code', text: command })),
+        el('div', { class: 'rs-code-head' }, el('span', { text: 'Equivalent kubectl' }), command ? button('Copy', () => copy(command, 'kubectl command copied.'), 'quiet compact') : null), command ? el('pre', { class: 'output rs-code', text: command }) : el('p', { class: 'muted', text: commandRefused })),
       el('details', { class: 'rs-more' }, el('summary', { text: 'Manifest sent to kubectl apply' }), editor),
       review));
     review.querySelector('.form-actions button')?.click();

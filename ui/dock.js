@@ -212,7 +212,8 @@ export function openLogs(target) {
   includeInput.addEventListener('input', refilter); excludeInput.addEventListener('input', refilter);
 
   const followToggle = toggle('Follow', 'follow', 'Keep scrolling to the newest lines');
-  const copy = task(async (text, message) => { await navigator.clipboard.writeText(text); toast(message); });
+  // `text` may be a function, so a command that cannot be built safely fails as a toast with the reason.
+  const copy = task(async (text, message) => { await navigator.clipboard.writeText(typeof text === 'function' ? text() : text); toast(message); });
   const number = count => count.toLocaleString('en-US');
   const countText = count => `${number(count)} ${count === 1 ? 'line' : 'lines'}`;
   const setWrap = on => { options.wrap = on; output.classList.toggle('wrap', on); savePrefs(); };
@@ -275,7 +276,7 @@ export function openLogs(target) {
       '-',
       { label: `Copy shown lines (${number(shownLines.length)})`, disabled: !shown, action: () => copy(shown, `${countText(shownLines.length)} copied.`) },
       { label: `Copy all lines (${number(lines.length)})`, disabled: !lines.length, action: () => copy(all, `${countText(lines.length)} copied.`) },
-      { label: 'Copy as kubectl command', action: () => copy(kubectlCommand(), 'kubectl command copied.') },
+      { label: 'Copy as kubectl command', action: () => copy(kubectlCommand, 'kubectl command copied.') },
       '-',
       { label: 'Download shown lines', disabled: !shown, action: () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, shown) },
       { label: 'Clear', action: clearBuffer },

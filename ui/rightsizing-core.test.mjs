@@ -230,7 +230,8 @@ test('a multi-container workload takes the worst status and names its containers
 test('the patch, the manifest and the kubectl command carry only what changes', () => {
   const a = analyzeWorkload(deployment([container('app', { cpu: '500m', memory: '64Mi' }, { cpu: '1', memory: '128Mi' }), container('proxy', { cpu: '10m', memory: '32Mi' })], { usage: new Map([['app', usageOf(0.05, 50 * Mi)], ['proxy', usageOf(0.005, 20 * Mi)]]) }));
   assert.deepEqual(strategicPatch(a), { spec: { template: { spec: { containers: [{ name: 'app', resources: { requests: { cpu: '60m' } } }] } } } });
-  assert.equal(kubectlCommand(a, { context: 'prod eu' }), "kubectl --context='prod eu' --namespace=shop set resources deployment/cart --containers=app --requests=cpu=60m");
+  assert.equal(kubectlCommand(a, { context: 'prod eu' }), "kubectl '--context=prod eu' --namespace=shop set resources deployment/cart --containers=app --requests=cpu=60m");
+  assert.throws(() => kubectlCommand(a, { context: 'x\u2019; calc; \u2019' }), /Not copied: the context name/);
   const live = { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'cart', namespace: 'shop', uid: 'u', resourceVersion: '9' }, spec: { replicas: 3, template: { spec: { containers: [{ name: 'app', image: 'x' }] } } } };
   assert.deepEqual(manifestFor(live, a), { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'cart', namespace: 'shop' }, spec: { template: { spec: { containers: [{ name: 'app', resources: { requests: { cpu: '60m' } } }] } } } });
 });

@@ -356,8 +356,11 @@ test('strategic merge, cleaning and the Fix document', () => {
 
 test('patch text for the clipboard', () => {
   const text = patchText({ resource: 'deployments', namespace: 'shop', name: 'api', patch: { spec: { replicas: 2 } } }, 'prod-eu');
-  assert.equal(text, `kubectl --context 'prod-eu' -n 'shop' patch deployments 'api' --type=strategic -p '{"spec":{"replicas":2}}'`);
-  assert.match(patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: "it's" } }), /it'\\''s/);
+  assert.equal(text, `kubectl --context=prod-eu -n shop patch deployments api --type=strategic -p '{"spec":{"replicas":2}}'`);
+  assert.equal(patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: 1 } }, 'prod eu'), `kubectl '--context=prod eu' -n shop patch deployments x --type=strategic -p '{"a":1}'`);
+  // A value a shell could read as the end of the argument is refused, not copied (shell.js).
+  assert.throws(() => patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: "it's" } }), /Not copied: the patch/);
+  assert.throws(() => patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: 1 } }, 'a\u2019; calc; \u2019'), /Not copied: the context name/);
   assert.equal(YAML.parse(patchText({ manifest: { kind: 'LimitRange', metadata: { name: 'd' } } })).kind, 'LimitRange');
   assert.equal(patchText({ resource: 'deployments', name: 'x' }), '');
 });
