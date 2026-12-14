@@ -157,3 +157,19 @@ test('a bound claim that is filling up warns at 85 % and is critical at 95 %, by
   assert.match(evaluate('persistentvolumeclaims', [claim], withUsage())[0].detail, /96% of its inodes/);
   assert.deepEqual(evaluate('persistentvolumeclaims', [claim], ctx()), [], 'no usage, no problem');
 });
+
+test('stuck deleting: pods after 10 minutes, namespaces and claims after 5', () => {
+  const deleting = (minutes, extra = {}) => ({ deletionTimestamp: ago(minutes * MIN), ...extra });
+  const pod = { metadata: { name: 'web-1', namespace: 'shop', creationTimestamp: ago(600 * MIN), deletionGracePeriodSeconds: 30, ...deleting(12) }, spec: { terminationGracePeriodSeconds: 30 }, status: { phase: 'Running' } };
+  const [p] = evaluate('pods', [pod], ctx());
+  assert.equal(p.title, 'Stuck deleting'); assert.equal(p.severity, 'warning');
+  assert.match(p.detail, /^Deleting for 12m(?: \d+s)?, grace period 30 s/);
+  assert.deepEqual(evaluate('pods', [{ ...pod, metadata: { ...pod.metadata, ...deleting(9) } }], ctx()), []);
+  const ns = { metadata: { name: 'old-team', ...deleting(6) }, status: { phase: 'Terminating', conditions: [{ type: 'NamespaceContentRemaining', status: 'True', reason: 'SomeResourcesRemain', message: 'Some resources are remaining: persistentvolumeclaims. has 1 resource instances, pods. has 2 resource instances' }] } };
+  const [n] = evaluate('namespaces', [ns], ctx());
+  assert.equal(n.title, 'Namespace stuck terminating'); assert.match(n.detail, /Terminating for 6m.*Some resources are remaining/);
+  assert.deepEqual(evaluate('namespaces', [{ ...ns, metadata: { ...ns.metadata, ...deleting(4) } }], ctx()), []);
+  const pvc = { metadata: { name: 'data', namespace: 'shop', finalizers: ['kubernetes.io/pvc-protection'], ...deleting(7) }, status: { phase: 'Bound' } };
+  const [c] = evaluate('persistentvolumeclaims', [pvc], ctx());
+  assert.equal(c.title, 'Claim stuck deleting'); assert.match(c.detail, /kubernetes\.io\/pvc-protection/);
+});

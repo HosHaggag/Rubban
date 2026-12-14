@@ -35,7 +35,7 @@ Rubban (رُبّان) is Arabic for a ship's captain, a nod to Kubernetes, which
 
 ### What is wrong, in every cluster
 
-The **Problems** page, the warning button in the left rail, lists crash loops, image pull errors, out-of-memory kills, pods that cannot be scheduled or never become ready, workloads below their replica count, failed Jobs, pending volume claims, volumes that are 85 % or 95 % full (bytes or inodes), unhealthy nodes, and Argo CD applications that are degraded or out of sync, for every cluster that has a tab open. A row opens the resource in the right cluster, opens its logs, or snoozes it for an hour.
+The **Problems** page, the warning button in the left rail, lists crash loops, image pull errors, out-of-memory kills, pods that cannot be scheduled or never become ready, workloads below their replica count, failed Jobs, pending volume claims, volumes that are 85 % or 95 % full (bytes or inodes), pods, claims and namespaces stuck deleting, unhealthy nodes, and Argo CD applications that are degraded or out of sync, for every cluster that has a tab open. A row opens the resource in the right cluster, opens its logs, or snoozes it for an hour.
 
 ### What changed?
 
@@ -136,7 +136,7 @@ Rubban does not create clusters or credentials. It uses the same kubeconfig and 
 | **kubectl** | Every cluster read and action | `kubectl version --client` |
 | The credential plugin your clusters use | Log-in to the cluster: `gke-gcloud-auth-plugin` for GKE, `aws` for EKS, `kubelogin` for AKS | `kubectl get ns` works in a terminal |
 | **helm** (optional) | The Helm pages | `helm version` |
-| **metrics-server** in the cluster (optional) | Problems page | `list` and `watch` on pods, deployments, statefulsets, daemonsets, jobs, persistentvolumeclaims and nodes (and Argo CD applications), in all namespaces, for every cluster with a tab open |
+| **metrics-server** in the cluster (optional) | Problems page | `list` and `watch` on pods, deployments, statefulsets, daemonsets, jobs, persistentvolumeclaims, namespaces and nodes (and Argo CD applications), in all namespaces, for every cluster with a tab open |
 | Live CPU and memory | `kubectl top nodes` |
 | **Prometheus**, Thanos or VictoriaMetrics in the cluster (optional) | Usage history and the Metrics tabs | Rubban finds it on its own |
 

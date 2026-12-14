@@ -10,6 +10,7 @@ import { volumeProblem } from './volumes-core.js';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 export const GRACE = 5 * MINUTE;
+const STUCK_POD = 10 * MINUTE;
 const FATAL_WAITING = new Set(['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'CreateContainerError', 'RunContainerError', 'InvalidImageName']);
 
 const time = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : NaN; };
@@ -27,7 +28,15 @@ const startedAt = (ctx, id, hint) => (Number.isFinite(hint) ? hint : ctx.firstSe
 
 function podProblems(pod, ctx) {
   const out = [];
-  if (meta(pod).deletionTimestamp) return out;
+  if (meta(pod).deletionTimestamp) {
+    // Deleted and still here: its grace period ended more than STUCK_POD ago.
+    const due = time(meta(pod).deletionTimestamp);
+    if (ctx.now - due > STUCK_POD) {
+      const grace = meta(pod).deletionGracePeriodSeconds ?? pod.spec?.terminationGracePeriodSeconds ?? 30;
+      out.push(make(ctx, 'pods', pod, 'stuck-deleting', 'warning', 'Stuck deleting', `Deleting for ${formatDuration(ctx.now - due + grace * 1000)}, grace period ${grace} s${(meta(pod).finalizers || []).length ? `; finalizers: ${meta(pod).finalizers.join(', ')}` : ''}`, meta(pod).deletionTimestamp));
+    }
+    return out;
+  }
   const status = pod.status || {};
   const statuses = [...(status.initContainerStatuses || []), ...(status.containerStatuses || [])];
   const seen = new Set();
@@ -85,7 +94,20 @@ function jobProblems(job, ctx) {
   return failed?.status === 'True' ? [make(ctx, 'jobs', job, 'failed', 'warning', 'Job failed', failed.message || failed.reason || '', failed.lastTransitionTime)] : [];
 }
 
+function namespaceProblems(ns, ctx) {
+  const since = time(meta(ns).deletionTimestamp);
+  if (!(ctx.now - since > GRACE)) return [];
+  const holding = (ns.status?.conditions || []).filter(c => c.status === 'True' && /^Namespace/.test(c.type || '')).map(c => c.message || c.reason).filter(Boolean);
+  return [make(ctx, 'namespaces', ns, 'stuck-terminating', 'warning', 'Namespace stuck terminating', `Terminating for ${formatDuration(ctx.now - since)}${holding.length ? `: ${holding.join(' · ')}` : ''}`.slice(0, 400), meta(ns).deletionTimestamp)];
+}
+
 function pvcProblems(pvc, ctx) {
+  if (meta(pvc).deletionTimestamp) {
+    const since = time(meta(pvc).deletionTimestamp);
+    if (!(ctx.now - since > GRACE)) return [];
+    const finalizers = meta(pvc).finalizers || [];
+    return [make(ctx, 'persistentvolumeclaims', pvc, 'stuck-deleting', 'warning', 'Claim stuck deleting', `Deleting for ${formatDuration(ctx.now - since)}${finalizers.length ? `; held by ${finalizers.join(', ')}${finalizers.includes('kubernetes.io/pvc-protection') ? ' (a pod still uses it)' : ''}` : ''}`, meta(pvc).deletionTimestamp)];
+  }
   if (pvc.status?.phase === 'Bound') {
     // ctx.volume(namespace, name) is the kubelet's usage of the claim, when it could be read.
     const full = volumeProblem(ctx.volume?.(meta(pvc).namespace, meta(pvc).name));
@@ -119,7 +141,7 @@ function argoProblems(app, ctx) {
 
 const RULES = {
   pods: podProblems, deployments: (i, c) => workloadProblems('deployments', i, c), statefulsets: (i, c) => workloadProblems('statefulsets', i, c),
-  daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems,
+  daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems,
   'applications.argoproj.io': argoProblems,
 };
 export const RESOURCES = Object.keys(RULES);
