@@ -115,6 +115,17 @@ func routeVolumes(b server.Cluster, q *server.Request) (any, error) {
 	entries := make([]nodeEntry, len(names))
 	var stale []int
 	s.mu.Lock()
+	// Forget the nodes of this context that are gone, so a cluster whose nodes come and go does not
+	// leave an entry behind for every node it ever had.
+	present := make(map[string]bool, len(names))
+	for _, name := range names {
+		present[kubeContext+"\x00"+name] = true
+	}
+	for key := range s.nodes {
+		if strings.HasPrefix(key, kubeContext+"\x00") && !present[key] {
+			delete(s.nodes, key)
+		}
+	}
 	for i, name := range names {
 		e, ok := s.nodes[kubeContext+"\x00"+name]
 		if ok && now.Sub(e.at) < summaryTTL {

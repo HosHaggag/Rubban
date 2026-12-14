@@ -1,6 +1,7 @@
 package volumes
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,7 @@ type cluster struct {
 	mu        sync.Mutex
 	summaries map[string]server.Result
 	reads     map[string]int
+	nodes     []string // the cluster's nodes; n1 and n2 when empty
 }
 
 func (c *cluster) handler(args []string, _ server.RunOptions) server.Result {
@@ -37,7 +39,15 @@ func (c *cluster) handler(args []string, _ server.RunOptions) server.Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if raw == "/api/v1/nodes" {
-		return servertest.Out(map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"name": "n1"}}, map[string]any{"metadata": map[string]any{"name": "n2"}}}}, 0)
+		nodes := c.nodes
+		if len(nodes) == 0 {
+			nodes = []string{"n1", "n2"}
+		}
+		var items []any
+		for _, n := range nodes {
+			items = append(items, map[string]any{"metadata": map[string]any{"name": n}})
+		}
+		return servertest.Out(map[string]any{"items": items}, 0)
 	}
 	for node, res := range c.summaries {
 		if raw == "/api/v1/nodes/"+node+"/proxy/stats/summary" {
@@ -120,5 +130,33 @@ func TestOneBrokenKubeletIsAWarningAndTheOthersStillCount(t *testing.T) {
 	res := f.Get("/api/volumes?context=dev")
 	if res.Value["permitted"] != true || len(res.Value["items"].([]any)) != 1 || res.Value["failedNodes"] != 1.0 || !strings.HasPrefix(res.Value["warnings"].([]any)[0].(string), "n2: ") {
 		t.Fatalf("%s", res.Raw)
+	}
+}
+
+// A cluster whose nodes come and go (autoscaling, spot nodes) must not leave one cache entry behind
+// for every node it ever had.
+func TestTheCacheForgetsNodesThatLeft(t *testing.T) {
+	c := &cluster{reads: map[string]int{}, summaries: map[string]server.Result{}}
+	for i := 0; i < 30; i++ {
+		c.summaries[fmt.Sprintf("spot-%d", i)] = servertest.Out(summary(), 0)
+	}
+	f := servertest.NewArgs(t, c.handler)
+	clock := time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC)
+	stateOf(f.B).now = func() time.Time { return clock }
+	for i := 0; i < 28; i++ {
+		c.mu.Lock()
+		c.nodes = []string{fmt.Sprintf("spot-%d", i), fmt.Sprintf("spot-%d", i+1), fmt.Sprintf("spot-%d", i+2)}
+		c.mu.Unlock()
+		if res := f.Get("/api/volumes?context=dev"); res.Value["nodes"] != 3.0 {
+			t.Fatalf("%s", res.Raw)
+		}
+		f.Get("/api/volumes?context=prod")
+		clock = clock.Add(2 * time.Minute)
+	}
+	s := stateOf(f.B)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.nodes) != 6 {
+		t.Fatalf("the cache holds %d node entries for two contexts of three nodes each", len(s.nodes))
 	}
 }
