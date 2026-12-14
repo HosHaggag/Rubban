@@ -141,48 +141,6 @@ export function formatDuration(ms, { parts = 2 } = {}) {
   return out.join(' ');
 }
 
-// Minimal 5-field cron evaluator for "next run" (supports *, lists, ranges, steps, @macros).
-const MACROS = { '@yearly': '0 0 1 1 *', '@annually': '0 0 1 1 *', '@monthly': '0 0 1 * *', '@weekly': '0 0 * * 0', '@daily': '0 0 * * *', '@midnight': '0 0 * * *', '@hourly': '0 * * * *' };
-function cronField(text, min, max) {
-  const values = new Set();
-  for (const part of text.split(',')) {
-    const [range, stepText] = part.split('/');
-    const step = stepText ? Number(stepText) : 1;
-    let start = min; let end = max;
-    if (range !== '*' && range !== '?') {
-      const [a, b] = range.split('-');
-      start = Number(a); end = b === undefined ? (stepText ? max : start) : Number(b);
-    }
-    if (![start, end, step].every(Number.isFinite) || step <= 0) throw new Error('Invalid cron field');
-    for (let value = start; value <= end; value += step) values.add(value === 7 && max === 7 ? 0 : value);
-  }
-  return values;
-}
-export function nextCronRun(schedule, from = new Date(), { timeZoneOffsetMinutes = null } = {}) {
-  let text = String(schedule || '').trim();
-  text = MACROS[text] || text;
-  if (/^@every /.test(text)) return null;
-  const fields = text.split(/\s+/);
-  if (fields.length !== 5) return null;
-  let minutes, hours, days, months, weekdays;
-  try {
-    minutes = cronField(fields[0], 0, 59); hours = cronField(fields[1], 0, 23); days = cronField(fields[2], 1, 31);
-    months = cronField(fields[3], 1, 12); weekdays = cronField(fields[4], 0, 7);
-  } catch { return null; }
-  const dayRestricted = fields[2] !== '*' && fields[2] !== '?';
-  const weekRestricted = fields[4] !== '*' && fields[4] !== '?';
-  const offset = timeZoneOffsetMinutes ?? -from.getTimezoneOffset();
-  // Work in the schedule's wall clock using UTC fields shifted by the offset.
-  const cursor = new Date(Math.floor((from.getTime() + offset * 60000) / 60000) * 60000 + 60000);
-  for (let i = 0; i < 366 * 24 * 60; i++) {
-    const m = cursor.getUTCMinutes(), h = cursor.getUTCHours(), d = cursor.getUTCDate(), mo = cursor.getUTCMonth() + 1, wd = cursor.getUTCDay();
-    const dayOk = dayRestricted && weekRestricted ? (days.has(d) || weekdays.has(wd)) : (days.has(d) && weekdays.has(wd));
-    if (months.has(mo) && dayOk && hours.has(h) && minutes.has(m)) return new Date(cursor.getTime() - offset * 60000);
-    cursor.setTime(cursor.getTime() + 60000);
-  }
-  return null;
-}
-
 // Extracts validity dates and names from a PEM certificate (base64 DER inside) without crypto libs.
 export function certificateSummary(pem) {
   try {

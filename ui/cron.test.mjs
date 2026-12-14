@@ -51,3 +51,13 @@ test('time zones and daylight saving time', () => {
   // New York, 8 March 2026: hourly runs keep going across the gap.
   assert.equal(iso(nextRun('0 * * * *', at('2026-03-08T06:30:00Z'), 'America/New_York')), '2026-03-08T07:00:00.000Z');
 });
+
+test('the cases the old format.js evaluator was tested with', () => {
+  const from = at('2026-10-21T10:07:30Z');
+  assert.equal(iso(nextRun('*/15 * * * *', from)), '2026-10-21T10:15:00.000Z');
+  assert.equal(iso(nextRun('0 3 * * *', from)), '2026-10-22T03:00:00.000Z');
+  assert.equal(iso(nextRun('@hourly', from)), '2026-10-21T11:00:00.000Z');
+  assert.equal(iso(nextRun('0 0 * * 1-5', at('2026-10-23T12:00:00Z'))), '2026-10-26T00:00:00.000Z', 'Friday noon → Monday');
+  assert.equal(iso(nextRun('0 9 * * *', from, 'Asia/Riyadh')), '2026-10-22T06:00:00.000Z', '09:00 Riyadh is 06:00 UTC');
+  assert.equal(nextRun('not a cron', from), null);
+});

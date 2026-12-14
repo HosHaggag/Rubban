@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseQuantity, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, nextCronRun, certificateSummary } from './format.js';
+import { parseQuantity, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, certificateSummary } from './format.js';
 
 test('quantities parse and format in human-readable units', () => {
   assert.equal(parseQuantity('250m'), 0.25);
@@ -46,16 +46,9 @@ test('label selectors match like the API server', () => {
   assert.equal(selectorText({ matchLabels: { app: 'web' }, matchExpressions: [{ key: 'env', operator: 'In', values: ['a', 'b'] }] }), 'app=web,env in (a,b)');
 });
 
-test('durations and cron schedules are computed for display', () => {
+test('durations are computed for display', () => {
   assert.equal(formatDuration(3 * 86400000 + 4 * 3600000 + 5000), '3d 4h');
   assert.equal(formatDuration(45000), '45s');
-  const from = new Date('2026-10-21T10:07:30Z');
-  assert.equal(nextCronRun('*/15 * * * *', from, { timeZoneOffsetMinutes: 0 }).toISOString(), '2026-10-21T10:15:00.000Z');
-  assert.equal(nextCronRun('0 3 * * *', from, { timeZoneOffsetMinutes: 0 }).toISOString(), '2026-10-22T03:00:00.000Z');
-  assert.equal(nextCronRun('@hourly', from, { timeZoneOffsetMinutes: 0 }).toISOString(), '2026-10-21T11:00:00.000Z');
-  assert.equal(nextCronRun('0 0 * * 1-5', new Date('2026-10-23T12:00:00Z'), { timeZoneOffsetMinutes: 0 }).toISOString(), '2026-10-26T00:00:00.000Z', 'Friday noon → Monday');
-  assert.equal(nextCronRun('0 9 * * *', from, { timeZoneOffsetMinutes: 180 }).toISOString(), '2026-10-22T06:00:00.000Z', '09:00 Riyadh is 06:00 UTC');
-  assert.equal(nextCronRun('not a cron', from), null);
 });
 
 test('certificate summary reads subject, issuer and validity from PEM', async () => {
