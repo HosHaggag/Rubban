@@ -145,6 +145,45 @@ export function podSecurityLevel(pod = {}, podMeta = {}) {
 // on — skipped when one is unavailable), applies(subject, ctx) and check(subject, ctx) → null when the
 // object passes, or { detail, containers?, patch?, manifest? }.
 const DANGEROUS_CAPS = new Set(['ALL', 'SYS_ADMIN', 'NET_ADMIN', 'SYS_MODULE', 'SYS_PTRACE', 'SYS_RAWIO', 'BPF']);
+// Where a workload's ready replicas run. Pods are found through their owner (a Deployment's pods
+// through their ReplicaSet, named <deployment>-<pod-template-hash>), indexed once per analysis.
+const ZONE_LABELS = ['topology.kubernetes.io/zone', 'failure-domain.beta.kubernetes.io/zone'];
+const zoneOf = labels => ZONE_LABELS.map(key => labels?.[key]).find(Boolean) || '';
+// Spot and preemptible capacity as GKE, EKS, AKS and Karpenter label their nodes.
+const SPOT_LABELS = [['cloud.google.com/gke-spot', 'true'], ['cloud.google.com/gke-preemptible', 'true'], ['eks.amazonaws.com/capacityType', 'SPOT'], ['kubernetes.azure.com/scalesetpriority', 'spot'], ['karpenter.sh/capacity-type', 'spot']];
+const spotLabel = labels => SPOT_LABELS.find(([key, value]) => labels?.[key] === value);
+const isReady = pod => list(pod.status?.conditions).some(c => c.type === 'Ready' && c.status === 'True');
+const controlPlane = node => list(node.spec?.taints).some(t => /^node-role\.kubernetes\.io\/(control-plane|master)$/.test(t.key) && t.effect !== 'PreferNoSchedule');
+function placementIndex(pods, nodes) {
+  const byWorkload = new Map();
+  for (const pod of pods) {
+    if (meta(pod).deletionTimestamp || !pod.spec?.nodeName || !isReady(pod)) continue;
+    const owner = list(meta(pod).ownerReferences).find(ref => ref.controller) || list(meta(pod).ownerReferences)[0];
+    let key = '';
+    if (owner?.kind === 'StatefulSet') key = `${meta(pod).namespace}/StatefulSet/${owner.name}`;
+    else if (owner?.kind === 'ReplicaSet') {
+      const hash = meta(pod).labels?.['pod-template-hash'];
+      const name = hash && owner.name.endsWith(`-${hash}`) ? owner.name.slice(0, -hash.length - 1) : owner.name.replace(/-[^-]+$/, '');
+      key = `${meta(pod).namespace}/Deployment/${name}`;
+    }
+    if (!key) continue;
+    if (!byWorkload.has(key)) byWorkload.set(key, []);
+    byWorkload.get(key).push(pod);
+  }
+  const labels = new Map(nodes.map(node => [meta(node).name, meta(node).labels || {}]));
+  const open = nodes.filter(node => !node.spec?.unschedulable && !controlPlane(node));
+  return { byWorkload, labels, nodeCount: open.length, zones: new Set(open.map(node => zoneOf(meta(node).labels)).filter(Boolean)) };
+}
+const placementOf = (s, ctx) => (ctx.placement ||= placementIndex(ctx.allPods, ctx.allNodes)).byWorkload.get(`${s.namespace}/${s.kind}/${s.name}`) || [];
+const multiReplica = s => ['deployments', 'statefulsets'].includes(s.resource) && (s.item.spec?.replicas ?? 1) >= 2;
+// Spread over nodes (or zones) for a Fix: only when the workload has no spread constraints yet, so the
+// patch never replaces ones it has; selector from matchLabels only.
+function spreadPatch(s, topologyKey) {
+  const matchLabels = s.item.spec?.selector?.matchLabels;
+  if (!matchLabels || list(s.item.spec?.selector?.matchExpressions).length || list(s.pod.topologySpreadConstraints).length) return undefined;
+  return podPatch(s, { topologySpreadConstraints: [{ maxSkew: 1, topologyKey, whenUnsatisfiable: 'ScheduleAnyway', labelSelector: { matchLabels } }] });
+}
+
 const probeKinds = ['readinessProbe', 'livenessProbe', 'startupProbe'];
 const probePort = probe => probe?.httpGet?.port ?? probe?.tcpSocket?.port ?? probe?.grpc?.port;
 const imageTag = image => {
@@ -213,6 +252,36 @@ export const RULES = [
     fix: 'Run at least two replicas (and add a PodDisruptionBudget), or let a HorizontalPodAutoscaler with minReplicas ≥ 2 manage it.',
     applies: (s, ctx) => ctx.production && s.resource === 'deployments' && !ctx.hpaTargets.has(`${s.namespace}/Deployment/${s.name}`),
     check: s => ((s.item.spec?.replicas ?? 1) === 1 ? { detail: '1 replica', patch: { spec: { replicas: 2 } } } : null) },
+  { id: 'replicas-one-node', category: 'Reliability', severity: 'warning', title: 'Every ready replica runs on one node', scope: 'workload', needs: ['pods', 'nodes'],
+    why: 'When that node fails, is drained or upgraded, every replica stops at the same time: the replicas protect against a crash, not against losing the node.',
+    fix: 'Add a topology spread constraint over kubernetes.io/hostname (or preferred pod anti-affinity) so the scheduler puts replicas on different nodes. It applies to new pods: the next rollout or a Restart spreads them.',
+    applies: (s, ctx) => multiReplica(s) && placementOf(s, ctx).length >= 2 && ctx.placement.nodeCount >= 2,
+    check: (s, ctx) => {
+      const nodes = new Set(placementOf(s, ctx).map(pod => pod.spec.nodeName));
+      return nodes.size === 1 ? { detail: `${plural(placementOf(s, ctx).length, 'ready replica')} on ${[...nodes][0]}`, patch: spreadPatch(s, 'kubernetes.io/hostname') } : null;
+    } },
+  { id: 'replicas-one-zone', category: 'Reliability', severity: 'warning', title: 'Every ready replica runs in one zone', scope: 'workload', needs: ['pods', 'nodes'],
+    why: 'The cluster has nodes in more than one zone, but this workload does not use them: a zone outage stops every replica at once.',
+    fix: 'Add a topology spread constraint over topology.kubernetes.io/zone so replicas are placed in different zones. It applies to new pods: the next rollout or a Restart spreads them.',
+    applies: (s, ctx) => multiReplica(s) && placementOf(s, ctx).length >= 2 && ctx.placement.zones.size >= 2,
+    check: (s, ctx) => {
+      const pods = placementOf(s, ctx);
+      // All on one node is replicas-one-node's finding: one cause, one finding.
+      if (new Set(pods.map(pod => pod.spec.nodeName)).size === 1) return null;
+      const zones = new Set(pods.map(pod => zoneOf(ctx.placement.labels.get(pod.spec.nodeName))));
+      const [zone] = zones;
+      return zones.size === 1 && zone ? { detail: `${plural(pods.length, 'ready replica')} in ${zone}`, patch: spreadPatch(s, 'topology.kubernetes.io/zone') } : null;
+    } },
+  { id: 'replicas-all-spot', category: 'Reliability', severity: 'warning', title: 'Every ready replica runs on spot nodes in production', scope: 'workload', needs: ['pods', 'nodes'],
+    why: 'Spot and preemptible nodes can be taken back at short notice (30 seconds on GKE and AKS, 2 minutes on AWS), often several at once when the provider runs short: every replica can stop together.',
+    fix: 'Keep some replicas on regular nodes: a topology spread constraint over the capacity label above, or a node affinity that prefers regular nodes for part of the workload (or run it in a regular node pool).',
+    applies: (s, ctx) => ctx.production && ['deployments', 'statefulsets'].includes(s.resource) && placementOf(s, ctx).length >= 1,
+    check: (s, ctx) => {
+      const pods = placementOf(s, ctx);
+      const spot = pods.map(pod => spotLabel(ctx.placement.labels.get(pod.spec.nodeName)));
+      if (!spot.every(Boolean)) return null;
+      return { detail: `${plural(pods.length, 'ready replica')} on nodes labelled ${[...new Set(spot.map(([key, value]) => `${key}=${value}`))].join(', ')}` };
+    } },
   { id: 'pdb-missing', category: 'Reliability', severity: 'warning', title: 'No PodDisruptionBudget', scope: 'workload', needs: ['poddisruptionbudgets'],
     why: 'Without a PodDisruptionBudget a node drain or cluster upgrade may evict every replica at the same time.',
     fix: 'Create a PodDisruptionBudget that selects the pods and allows one of them to be unavailable at a time.',
@@ -502,6 +571,7 @@ export function analyze(objects = {}, { namespace = '*', production = false, inc
   for (const pod of list(objects.pods)) { const ns = meta(pod).namespace || ''; if (!podsByNamespace.has(ns)) podsByNamespace.set(ns, []); podsByNamespace.get(ns).push(pod); }
   const ctx = {
     production, largest, podsByNamespace,
+    allPods: list(objects.pods), allNodes: list(objects.nodes), placement: null,
     pdbs: list(objects.poddisruptionbudgets),
     hpaTargets: new Set(list(objects.horizontalpodautoscalers).map(hpa => `${meta(hpa).namespace}/${hpa.spec?.scaleTargetRef?.kind}/${hpa.spec?.scaleTargetRef?.name}`)),
     serviceNames: new Set(list(objects.services).map(svc => `${meta(svc).namespace}/${meta(svc).name}`)),

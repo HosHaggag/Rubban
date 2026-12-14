@@ -439,3 +439,47 @@ test('a self-signed Ingress certificate is a finding on production clusters only
   assert.deepEqual(analyze(objects, { production: true }).findings.filter(f => f.rule === 'ingress-cert-self-signed').map(f => [f.name, f.detail]), [['selfie', 'Self-signed: self']]);
   assert.equal(findingOf(analyze(objects), 'ingress-cert-self-signed'), undefined);
 });
+
+test('where replicas run: one node, one zone, all on spot in production', () => {
+  const node = (name, zone, labels = {}, spec = {}) => ({ metadata: { name, labels: { 'kubernetes.io/hostname': name, 'topology.kubernetes.io/zone': zone, ...labels } }, spec });
+  const rsPod = (deploy, i, nodeName, { ready = true, ns = 'shop' } = {}) => ({
+    metadata: { name: `${deploy}-5d8f7c9b4-${i}`, namespace: ns, labels: { app: deploy, 'pod-template-hash': '5d8f7c9b4' }, ownerReferences: [{ kind: 'ReplicaSet', name: `${deploy}-5d8f7c9b4`, controller: true }] },
+    spec: { nodeName }, status: { phase: 'Running', conditions: [{ type: 'Ready', status: ready ? 'True' : 'False' }] },
+  });
+  const nodes = [node('n1', 'europe-west1-b'), node('n2', 'europe-west1-b'), node('n3', 'europe-west1-c')];
+  const objects = baseObjects({
+    nodes,
+    deployments: [deployment('api'), deployment('web'), deployment('cart'), deployment('solo', { replicas: 1 }), deployment('half')],
+    pods: [rsPod('api', 'a', 'n1'), rsPod('api', 'b', 'n1'), rsPod('web', 'a', 'n1'), rsPod('web', 'b', 'n2'), rsPod('cart', 'a', 'n1'), rsPod('cart', 'b', 'n3'), rsPod('solo', 'a', 'n1'),
+      rsPod('half', 'a', 'n1'), rsPod('half', 'b', 'n2', { ready: false })],
+  });
+  const result = analyze(objects);
+  assert.deepEqual(result.findings.filter(f => f.rule === 'replicas-one-node').map(f => f.name), ['api'], 'web and cart are spread, solo has one replica, half has one ready');
+  assert.equal(findingOf(result, 'replicas-one-node').detail, '2 ready replicas on n1');
+  assert.deepEqual(findingOf(result, 'replicas-one-node').patch, { spec: { template: { spec: { topologySpreadConstraints: [{ maxSkew: 1, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'ScheduleAnyway', labelSelector: { matchLabels: { app: 'api' } } }] } } } });
+  assert.deepEqual(result.findings.filter(f => f.rule === 'replicas-one-zone').map(f => f.name), ['web'], 'api is the one-node finding, cart spans two zones');
+  assert.equal(findingOf(result, 'replicas-one-zone').detail, '2 ready replicas in europe-west1-b');
+  // One schedulable worker (the other is cordoned, a control plane is tainted) or one zone: nothing to spread over.
+  const single = baseObjects({ ...objects, nodes: [node('n1', 'z'), node('n2', 'z', {}, { unschedulable: true }), node('cp', 'z', {}, { taints: [{ key: 'node-role.kubernetes.io/control-plane', effect: 'NoSchedule' }] })] });
+  assert.equal(findingOf(analyze(single), 'replicas-one-node'), undefined);
+  assert.equal(findingOf(analyze(baseObjects({ ...objects, nodes: [node('n1', 'z'), node('n2', 'z'), node('n3', 'z')] })), 'replicas-one-zone'), undefined);
+  // Existing spread constraints are never replaced by the patch.
+  const constrained = deployment('api', { pod: goodPod({ topologySpreadConstraints: [{ maxSkew: 1, topologyKey: 'topology.kubernetes.io/zone', whenUnsatisfiable: 'DoNotSchedule', labelSelector: { matchLabels: { app: 'api' } } }] }) });
+  assert.equal(findingOf(analyze(baseObjects({ ...objects, deployments: [constrained] })), 'replicas-one-node').patch, undefined);
+  // StatefulSet pods are owned directly.
+  const sts = { metadata: { name: 'db', namespace: 'shop' }, spec: { replicas: 3, selector: { matchLabels: { app: 'db' } }, template: { metadata: { labels: { app: 'db' } }, spec: goodPod() } } };
+  const stsPod = i => ({ metadata: { name: `db-${i}`, namespace: 'shop', labels: { app: 'db' }, ownerReferences: [{ kind: 'StatefulSet', name: 'db', controller: true }] }, spec: { nodeName: 'n2' }, status: { conditions: [{ type: 'Ready', status: 'True' }] } });
+  assert.equal(findingOf(analyze(baseObjects({ nodes, statefulsets: [sts], pods: [stsPod(0), stsPod(1), stsPod(2)] })), 'replicas-one-node').detail, '3 ready replicas on n2');
+
+  // Spot: only on production, only when every ready replica is on spot capacity, for each provider's label.
+  const spotNodes = [node('s1', 'a', { 'cloud.google.com/gke-spot': 'true' }), node('s2', 'b', { 'karpenter.sh/capacity-type': 'spot' }), node('r1', 'a')];
+  const spotObjects = baseObjects({ nodes: spotNodes, deployments: [deployment('api'), deployment('web')], pods: [rsPod('api', 'a', 's1'), rsPod('api', 'b', 's2'), rsPod('web', 'a', 's1'), rsPod('web', 'b', 'r1')] });
+  assert.equal(findingOf(analyze(spotObjects), 'replicas-all-spot'), undefined, 'not production');
+  const prod = analyze(spotObjects, { production: true });
+  assert.deepEqual(prod.findings.filter(f => f.rule === 'replicas-all-spot').map(f => f.name), ['api']);
+  assert.equal(findingOf(prod, 'replicas-all-spot').detail, '2 ready replicas on nodes labelled cloud.google.com/gke-spot=true, karpenter.sh/capacity-type=spot');
+  for (const [key, value] of [['eks.amazonaws.com/capacityType', 'SPOT'], ['kubernetes.azure.com/scalesetpriority', 'spot'], ['cloud.google.com/gke-preemptible', 'true']]) {
+    const one = baseObjects({ nodes: [node('x', 'a', { [key]: value })], deployments: [deployment('api', { replicas: 1 })], pods: [rsPod('api', 'a', 'x')] });
+    assert.ok(findingOf(analyze(one, { production: true }), 'replicas-all-spot'), key);
+  }
+});
