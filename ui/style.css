@@ -954,3 +954,17 @@ tr.tone-bad.clickable:hover td{background:color-mix(in srgb,var(--bad) 12%,var(-
 tr.clickable:focus-visible{outline:none}
 tr.clickable:focus-visible>td{background:var(--hover)}
 tr.clickable:focus-visible>td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+/* Windows contrast themes (forced colours) replace every background with the theme's own colour, so
+   status marks drawn as coloured boxes (dots, container squares, usage bars, tiles) would vanish and the
+   coloured row edges (box shadows) are dropped. The marks keep their status colours; the row edges
+   become borders, solid for failing and dashed for warnings, in the theme's text colour. */
+@media (forced-colors:active){
+  .square,.severity-dot,.tab-dot,.issue-dot,.facet-dot,.state-pill i,.live-dot,.connection-dot,.update-dot,.dock-tab-state,
+  .usage-bar,.meter-bar,.meter-mark,.swatch,.legend-request,.legend-limit,.health-bar,.rail-badge,.diagnosis-mark,
+  .cap-swatch,.cap-bar,.cap-tile,.topo-issue-dot,.topo-key-dots i,.topo-ns-dot,.fleet-dot,.rollout-dot,.rollout-bar{forced-color-adjust:none}
+  .usage-bar,.meter-bar,.cap-bar,.health-bar,.rollout-bar{outline:1px solid CanvasText}
+  tr.tone-bad>td:first-child,.problem-row.critical{border-left:3px solid CanvasText}
+  tr.tone-warn>td:first-child,.problem-row.warning{border-left:3px dashed CanvasText}
+  tr.clickable:focus-visible>td:first-child{border-left:3px solid Highlight}
+  .problem-row:focus-visible,tr.clickable:focus-visible{outline:2px solid Highlight;outline-offset:-2px}
+}
