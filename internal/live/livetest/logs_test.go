@@ -48,6 +48,21 @@ func TestSeededPodsServeLogs(t *testing.T) {
 	if _, body := get(base + "app-1-7c66c444db-00001/log?container=app-1&tailLines=1&timestamps=true"); !strings.HasPrefix(body, "20") {
 		t.Fatalf("timestamps = %q", body)
 	}
+	// JSON lines, colour codes and one enormous line, for the log viewer.
+	if _, body := get(base + "app-9-7c66c444db-00009/log?container=app-9"); !strings.Contains(body, `"level":"error"`) {
+		t.Error("pod 9 writes no JSON lines")
+	}
+	if _, body := get(base + "app-11-7c66c444db-00011/log?container=app-11"); !strings.Contains(body, "\x1b[31;1mERROR\x1b[0m") {
+		t.Error("pod 11 writes no colour codes")
+	}
+	_, body = get(base + "app-13-7c66c444db-00013/log?container=app-13")
+	longest := 0
+	for _, line := range strings.Split(body, "\n") {
+		longest = max(longest, len(line))
+	}
+	if longest < 150_000 {
+		t.Errorf("pod 13's longest line is %d bytes", longest)
+	}
 	// follow keeps the stream open and adds lines.
 	res, err := http.Get(s.BaseURL() + base + "app-1-7c66c444db-00001/log?container=app-1&tailLines=0&follow=true")
 	if err != nil {

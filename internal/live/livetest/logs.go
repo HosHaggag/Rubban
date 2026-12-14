@@ -14,6 +14,8 @@ var logRE = regexp.MustCompile(`^/api/v1/namespaces/([^/]+)/pods/([^/]+)/log$`)
 // podLog is the fake output of one container: a start-up banner, request lines, a few warnings,
 // one Arabic line, and for a crash-looping pod an error before each exit. One pod in fifty is
 // chatty: two thousand long lines with Arabic text, so a log is far bigger than one pipe read.
+// Pods whose number ends in 9, 11 or 13 (mod 50) write JSON lines, ANSI colour codes, or one line
+// of about 200 KB.
 func podLog(pod Object, container string, previous bool) []string {
 	meta, _ := pod["metadata"].(Object)
 	name, _ := meta["name"].(string)
@@ -27,6 +29,27 @@ func podLog(pod Object, container string, previous bool) []string {
 	count := 40
 	if n%50 == 5 {
 		count = 2000
+	}
+	switch n % 50 {
+	case 9: // JSON lines, as structured loggers write them
+		for i := 0; i < count; i++ {
+			lines = append(lines, fmt.Sprintf(`{"ts":"2026-12-14T10:%02d:%02d.%03dZ","level":"%s","msg":"request served","path":"/api/orders/%d","status":%d,"duration_ms":%d,"user":"ضيف"}`,
+				i/60%60, i%60, i*7%1000, []string{"info", "info", "warn", "error"}[i%4], i, []int{200, 200, 404, 500}[i%4], 3+i%40))
+		}
+		return lines
+	case 11: // ANSI colour codes, as many CLIs and dev servers print
+		for i := 0; i < count; i++ {
+			colour, level := "\x1b[32m", "INFO"
+			if i%7 == 3 {
+				colour, level = "\x1b[33m", "WARN"
+			} else if i%11 == 5 {
+				colour, level = "\x1b[31;1m", "ERROR"
+			}
+			lines = append(lines, fmt.Sprintf("%s%s\x1b[0m \x1b[2m%02d:%02d\x1b[0m worker %d processed batch %d", colour, level, i/60%60, i%60, i%4, i))
+		}
+		return lines
+	case 13: // one enormous line (a dumped payload) between ordinary ones
+		lines = append(lines, "INFO dumping payload: "+strings.Repeat(`{"k":"v","n":12345,"s":"رُبّان"},`, 6000)+"END")
 	}
 	for i := 0; i < count; i++ {
 		switch {

@@ -3,12 +3,14 @@
 //   npm run test:e2e                      both themes
 //   npm run test:e2e -- --themes dark     one theme
 //   npm run test:e2e -- --shots DIR       keep a screenshot of every view and incident
+//   npm run test:e2e -- --refusal         only check that it refuses to run beside another context
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, findBrowser, sleep } from './cdp.mjs';
 import { startStack } from './stack.mjs';
 import { smokeViews } from './views.mjs';
 import { smokeIncidents } from './incidents.mjs';
+import { checkRefusal } from './refusal.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -16,7 +18,7 @@ const themes = flag('--themes', 'light,dark').split(',').filter(Boolean);
 const shots = flag('--shots', '');
 
 let browser;
-try { browser = findBrowser(); } catch (error) { console.error(error.message); process.exit(2); }
+if (!args.includes('--refusal')) { try { browser = findBrowser(); } catch (error) { console.error(error.message); process.exit(2); } }
 
 async function runTheme(stack, theme) {
   const b = await launch({ theme, browser });
@@ -49,6 +51,11 @@ let code = 0;
 const stopAll = () => { if (stack) stack.stop(); };
 for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { stopAll(); process.exit(130); });
 try {
+  if (args.includes('--refusal')) {
+    const problem = await checkRefusal();
+    console.log(problem ? `FAIL: ${problem}` : 'PASS: it refused to run with a second context visible');
+    process.exit(problem ? 1 : 0);
+  }
   stack = await startStack();
   console.log(`fake cluster and rubban web up at ${stack.url} (contexts: fakeapi only)`);
   const results = await Promise.all(themes.map(theme => runTheme(stack, theme)));

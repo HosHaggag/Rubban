@@ -6,7 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sleep } from './cdp.mjs';
 
@@ -39,17 +39,20 @@ async function waitFor(what, test, timeoutMs, logs) {
   }
 }
 
-export async function startStack({ pods = 300, namespaces = 8, churn = 5 } = {}) {
+// extraKubeconfig (tests of the refusal only): one more kubeconfig in the list.
+// clusters: one fake API server per entry, each with its own context name and extra flags; the
+// default is the single `fakeapi` cluster with the incidents scenario.
+export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents'] }], extraKubeconfig = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rubban-e2e-'));
   const home = join(dir, 'home'); const data = join(dir, 'data');
   mkdirSync(home); mkdirSync(data);
-  const kubeconfig = join(dir, 'fakeapi.kubeconfig');
+  const kubeconfigs = clusters.map(c => join(dir, `${c.name}.kubeconfig`));
   const children = [];
   const out = { fakeapi: '', rubban: '' };
-  const logs = () => `--- fakeapi ---\n${out.fakeapi.slice(-2000)}\n--- rubban ---\n${out.rubban.slice(-2000)}`;
+  const logs = () => `--- fake API servers ---\n${out.fakeapi.slice(-2000)}\n--- rubban ---\n${out.rubban.slice(-2000)}`;
   const env = {
     ...process.env,
-    KUBECONFIG: kubeconfig, HOME: home, USERPROFILE: home, RUBBAN_DATA_DIR: data,
+    KUBECONFIG: [...kubeconfigs, ...(extraKubeconfig ? [extraKubeconfig] : [])].join(delimiter), HOME: home, USERPROFILE: home, RUBBAN_DATA_DIR: data,
     RUBBAN_SKIP_SHELL_ENV: '1', RUBBAN_DISABLE_UPDATES: '1',
   };
   for (const name of ['CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS', 'AWS_PROFILE', 'AZURE_CONFIG_DIR']) delete env[name];
@@ -59,12 +62,16 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5 } = {})
     // Built with the caller's Go environment (module cache, toolchain); only the run gets the isolated one.
     execFileSync('go', ['build', '-o', fakeBin, './cmd/fakeapi'], { cwd: REPO, stdio: 'inherit' });
     execFileSync('go', ['build', '-o', rubbanBin, './cmd/rubban'], { cwd: REPO, stdio: 'inherit' });
-    const apiPort = await freePort();
-    const fake = spawn(fakeBin, ['-addr', `127.0.0.1:${apiPort}`, '-pods', String(pods), '-namespaces', String(namespaces), '-churn', String(churn), '-incidents', '-kubeconfig', kubeconfig],
-      { env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
-    children.push(fake);
-    fake.stdout.on('data', d => { out.fakeapi += d; }); fake.stderr.on('data', d => { out.fakeapi += d; });
-    await waitFor('the fake API server writing its kubeconfig', async () => existsSync(kubeconfig) && out.fakeapi.includes('kubeconfig written'), 15000, logs);
+    const apiUrls = {};
+    for (const [i, cluster] of clusters.entries()) {
+      const apiPort = await freePort();
+      apiUrls[cluster.name] = `http://127.0.0.1:${apiPort}`;
+      const fake = spawn(fakeBin, ['-addr', `127.0.0.1:${apiPort}`, '-pods', String(pods), '-namespaces', String(namespaces), '-churn', String(churn), '-context', cluster.name, ...cluster.flags, '-kubeconfig', kubeconfigs[i]],
+        { env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+      children.push(fake);
+      fake.stdout.on('data', d => { out.fakeapi += d; }); fake.stderr.on('data', d => { out.fakeapi += d; });
+      await waitFor(`the fake API server ${cluster.name} writing its kubeconfig`, async () => existsSync(kubeconfigs[i]), 15000, logs);
+    }
     const webPort = await freePort();
     const rubban = spawn(rubbanBin, ['web'], { env: { ...env, RUBBAN_PORT: String(webPort) }, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(rubban);
@@ -78,9 +85,10 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5 } = {})
       const res = await fetch(url + 'api/contexts', { headers: { 'X-Rubban-Token': token } });
       return res.ok ? res.json() : null;
     }, 15000, logs);
-    const names = (contexts.contexts || []).map(c => c.name);
-    if (names.length !== 1 || names[0] !== 'fakeapi') throw new Error(`Refusing to run: Rubban sees contexts ${JSON.stringify(names)}, expected only "fakeapi". Nothing was opened.`);
-    return { url, apiUrl: `http://127.0.0.1:${apiPort}`, token, fakeBin, stop, logs };
+    const names = (contexts.contexts || []).map(c => c.name).sort();
+    const expected = clusters.map(c => c.name).sort();
+    if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`Refusing to run: Rubban sees contexts ${JSON.stringify(names)}, expected only ${JSON.stringify(expected)}. Nothing was opened.`);
+    return { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs };
   } catch (error) {
     stop();
     throw error;
