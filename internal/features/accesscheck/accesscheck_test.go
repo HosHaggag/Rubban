@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/server/servertest"
@@ -270,5 +271,33 @@ func TestAccessCheckValidatesItsInput(t *testing.T) {
 	}
 	if len(f.Commands()) != 0 {
 		t.Fatal("nothing may run for invalid input")
+	}
+}
+
+func TestTheAccessMemoForgetsExpiredAnswers(t *testing.T) {
+	// One entry per context and namespace ever asked: expired ones go when a new answer is stored,
+	// so asking about many namespaces over a long session does not grow the memo for good.
+	h := &canIHandler{whoami: "alice@example.com"}
+	f := servertest.NewArgs(t, h.handle)
+	memo := memoFor(f.B)
+	memo.mu.Lock()
+	if memo.m == nil {
+		memo.m = map[string]accessMemo{}
+	}
+	for _, ns := range []string{"old-1", "old-2", "old-3"} {
+		memo.m["dev\x00"+ns] = accessMemo{at: time.Now().Add(-2 * accessCacheTTL)}
+	}
+	memo.m["dev\x00recent"] = accessMemo{at: time.Now()}
+	memo.mu.Unlock()
+	f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "apps"})
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	keys := []string{}
+	for k := range memo.m {
+		keys = append(keys, strings.ReplaceAll(k, "\x00", "/"))
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, []string{"dev/apps", "dev/recent"}) {
+		t.Fatalf("memo %v", keys)
 	}
 }

@@ -329,7 +329,14 @@ func routeAccessCheck(b deps, q *server.Request) (any, int, error) {
 	if memoFor(b).m == nil {
 		memoFor(b).m = map[string]accessMemo{}
 	}
-	memoFor(b).m[key] = accessMemo{at: time.Now(), answer: answer}
+	now := time.Now()
+	// Expired answers would only ever be replaced, never read: drop them while storing this one.
+	for k, old := range memoFor(b).m {
+		if now.Sub(old.at) >= accessCacheTTL {
+			delete(memoFor(b).m, k)
+		}
+	}
+	memoFor(b).m[key] = accessMemo{at: now, answer: answer}
 	memoFor(b).mu.Unlock()
 	return answer, 200, nil
 }
