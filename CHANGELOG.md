@@ -242,6 +242,7 @@
 - Clicking a sidebar item navigates in the current tab; Ctrl+click or middle-click opens it in a new tab. The Overview tab stays pinned.
 - **Applications** groups Deployments, StatefulSets and DaemonSets into applications using `app.kubernetes.io/instance`, Argo CD tracking, Helm release, `app.kubernetes.io/name` or `app` labels, with combined readiness, status, owner and version.
 - **Argo CD** lists Applications (sync, health, source, revision), ApplicationSets and AppProjects. The Application drawer shows source, destination, auto-sync policy, last operation and managed resources, with **Sync** and **Hard refresh** actions. Clusters without Argo CD show a clear "not installed" state.
+- **Workloads › Overview** shows live counts and health bars for every workload type plus recent warning events.
 - **Helm** is split into **Charts** (browse and install from your repositories, manage repositories) and **Releases**.
 - **Custom Resources** lists Definitions and every CRD group, updated live as CRDs are installed or removed.
 - Metrics, Security and Team workspace moved to the left rail. Cost insights, Flux GitOps and the raw API resource browser remain available from the command palette (Ctrl+K).
