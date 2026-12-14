@@ -95,11 +95,14 @@ test('liveness: a crash loop caused by the liveness probe says so first', () => 
 });
 
 test('preemption: a pod removed for a higher-priority pod is explained', () => {
-  const pod = { metadata: { name: 'batch-1', namespace: 'jobs' }, spec: { containers: [{ name: 'work' }] }, status: { phase: 'Failed', conditions: [{ type: 'DisruptionTarget', status: 'True', reason: 'PreemptionByScheduler', message: 'default-scheduler: preempting to accommodate a higher priority pod' }] } };
+  // As the API serves it: the killed container's status is there too (exit 137), and must not turn
+  // the diagnosis into a crash loop.
+  const pod = { metadata: { name: 'batch-1', namespace: 'jobs' }, spec: { restartPolicy: 'Always', containers: [{ name: 'work' }] }, status: { phase: 'Failed', conditions: [{ type: 'DisruptionTarget', status: 'True', reason: 'PreemptionByScheduler', message: 'default-scheduler: preempting to accommodate a higher priority pod' }], containerStatuses: [{ name: 'work', ready: false, restartCount: 0, state: { terminated: { exitCode: 137, reason: 'Error', finishedAt: at(60) } } }] } };
   const [f] = diagnosePod(pod, { events: [event('Preempted', 'Preempted by pod 8d0b3c2e-1f4a-4b6c-9d7e-2a3b4c5d6e7f on node node-3', 60, 'Normal')], now: NOW });
   assert.equal(f.code, 'preempted');
   assert.match(f.title, /higher-priority pod/);
   assert.match(f.text, /Preempted by pod .* on node node-3/);
+  assert.deepEqual(diagnosePod(pod, { now: NOW }).map(x => x.code), ['preempted'], 'nothing about crash loops or exit codes');
 });
 
 import { diagnoseWorkload } from './diagnose.js';

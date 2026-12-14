@@ -110,6 +110,8 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   const livenessFailure = recent.find(e => e.reason === 'Unhealthy' && /Liveness probe/i.test(e.message || ''));
   for (const cs of statuses) {
     const waiting = cs.state?.waiting; const terminated = cs.state?.terminated;
+    // A preempted pod's containers were killed by the preemption: their exit is not the app's fault.
+    if ((preempted || preemptedEvent) && terminated) continue;
     // Between two restarts a crash-looping container shows as terminated: that run is the one to explain.
     const restarting = terminated && terminated.exitCode !== 0 && pod.spec?.restartPolicy !== 'Never' && pod.spec?.restartPolicy !== 'OnFailure';
     const last = restarting ? terminated : cs.lastState?.terminated;
