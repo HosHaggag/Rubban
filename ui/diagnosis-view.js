@@ -3,6 +3,7 @@
 import { el, button, get, toast, hooks } from './kit.js';
 import { diagnosePod, diagnosePods, diagnoseWorkload, diagnoseDeletion } from './diagnose.js';
 import { diagnoseCronJob } from './cronjobs-core.js';
+import { diagnoseNode } from './diagnose-objects.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
 import { logsFor, rollback } from './ops.js';
@@ -91,8 +92,29 @@ function cronJobCard(selected) {
   return host;
 }
 
+// A card filled by an async diagnosis of one object; nothing is shown when it finds nothing.
+function asyncCard(selected, diagnose) {
+  const host = el('div', { class: 'diagnosis-slot' });
+  (async () => {
+    try {
+      const findings = await diagnose();
+      if (findings.length) host.replaceChildren(card(findings, selected));
+    } catch (error) {
+      if (error?.name !== 'AbortError') host.replaceChildren(el('div', { class: 'callout warn', text: `Could not diagnose: ${error.message}` }));
+    }
+  })();
+  return host;
+}
+const listOf = (selected, resource, namespace) => get('/api/resources', { context: selected.context, resource, ...(namespace ? { namespace } : {}) }).then(r => r.items || []);
+// Diagnoses of objects other than pods and workloads, by resource. Each runs only when it may find something.
+const OBJECT_DIAGNOSES = {
+  nodes: { when: item => healthTone('nodes', item) !== 'good', run: async selected => diagnoseNode(selected.item, { pods: await listOf(selected, 'pods', '*') }) },
+};
+
 export function diagnosisCard(selected) {
   const item = selected.item; const resource = selected.resource;
+  const objectDiagnosis = OBJECT_DIAGNOSES[resource];
+  if (objectDiagnosis && !item?.metadata?.deletionTimestamp) return objectDiagnosis.when(item) ? asyncCard(selected, () => objectDiagnosis.run(selected)) : null;
   if (resource === 'cronjobs' && !item?.metadata?.deletionTimestamp) return cronJobCard(selected);
   if (item?.metadata?.deletionTimestamp && ['pods', 'namespaces', 'persistentvolumeclaims'].includes(resource)) return deletionCard(selected);
   const isPod = resource === 'pods';
