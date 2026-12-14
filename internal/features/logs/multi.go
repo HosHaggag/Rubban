@@ -199,6 +199,10 @@ func spawnLogChild(b Backend, command string, args, env []string, hooks server.C
 	return b.SpawnChild(command, args, env, hooks)
 }
 
+// maxPartialLine bounds the unfinished line a reader keeps while it waits for a newline; a longer
+// one goes out as a line of its own, so a container that never ends a line cannot grow it forever.
+const maxPartialLine = 64 * 1024
+
 // emit prefixes complete lines of a reader's output and keeps the unfinished line for the next chunk.
 func (s *multiLogSession) emit(r *logReader, gen int, chunk string, flush bool) {
 	s.mu.Lock()
@@ -219,6 +223,10 @@ func (s *multiLogSession) emit(r *logReader, gen int, chunk string, flush bool) 
 		}
 		out.WriteString(prefix + strings.TrimSuffix(r.buf[:i], "\r") + "\n")
 		r.buf = r.buf[i+1:]
+	}
+	for len(r.buf) >= maxPartialLine {
+		out.WriteString(prefix + r.buf[:maxPartialLine] + "\n")
+		r.buf = r.buf[maxPartialLine:]
 	}
 	if flush && r.buf != "" {
 		out.WriteString(prefix + r.buf + "\n")

@@ -87,6 +87,7 @@ func (lb *logBackend) dial(q url.Values) *logClient {
 	if err != nil {
 		lb.t.Fatal(err)
 	}
+	ws.SetReadLimit(-1) // a browser takes frames of any size
 	lc := &logClient{t: lb.t, ws: ws}
 	lb.t.Cleanup(func() { ws.CloseNow() })
 	go func() {
@@ -370,5 +371,23 @@ func TestSinglePodLogsKeepTheirOwnPath(t *testing.T) {
 	args, err := Args(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "container": "app", "tail": "10"})
 	if err != nil || !reflect.DeepEqual(args, []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--follow=true", "--tail=10", "--container=app"}) {
 		t.Fatalf("%v %v", args, err)
+	}
+}
+
+func TestMultiLogsShowAnEndlessLineInPiecesInsteadOfHoldingItAll(t *testing.T) {
+	// A container that never writes a newline (a progress bar, binary output) must not grow the
+	// reader's buffer for as long as the dock is open: past maxPartialLine the text goes out as a line.
+	lb := newLogBackend(t, pod("web-1", "Running", "app"))
+	lc := lb.dial(logQuery())
+	fwdWaitFor(t, "reader", func() bool { return lb.spawner.count() == 1 })
+	chunk := strings.Repeat("x", 16*1024)
+	for i := 0; i < 12; i++ {
+		lb.spawner.child(0).say(chunk)
+	}
+	fwdWaitFor(t, "pieces of the endless line", func() bool { return strings.Count(lc.all(), "x") >= 2*maxPartialLine })
+	for _, line := range strings.SplitAfter(lc.all(), "\n") {
+		if line != "" && (!strings.HasPrefix(line, "[web-1/app] ") || len(line) > maxPartialLine+64) {
+			t.Fatalf("piece %q... (%d bytes)", line[:min(len(line), 40)], len(line))
+		}
 	}
 }

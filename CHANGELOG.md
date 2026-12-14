@@ -12,6 +12,7 @@
 - **A view opened just as its watch expired stays live.** A list nobody had looked at for two minutes stops watching the cluster; reopening it at that exact moment could leave it showing its first snapshot as "live" without ever updating again. The watch now only expires when it still has nobody looking.
 - **Problems rows stay on one line on a laptop screen.** At about 1300 pixels and below the actions (Logs, Open, What changed?, Snapshot, Snooze 1 h) wrapped inside their column, so every row was two lines tall and the names were cut. The layout now follows the width of the list itself: wide, every action has its label; medium, What changed? is its clock icon; narrow, the actions sit on a second line under the name. The critical / warning / info filters no longer touch.
 - **Built with Go 1.26.12.** It fixes four Go networking flaws the earlier toolchain left reachable in Rubban, among them one in the proxy in front of embedded consoles and one in the HTTPS client the updater uses.
+- **Workload logs show output that never ends a line.** In the logs of a whole workload, a container that writes without newlines (a progress bar, binary output) showed nothing and made Rubban hold all of it in memory for as long as the dock was open. Past 64 KB the text now appears as a line of its own.
 
 ## 0.14.1: Updates install on Windows again
 
