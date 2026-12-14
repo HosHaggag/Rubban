@@ -49,3 +49,13 @@ test('a volume claim that is nearly full or stuck deleting is not a green row', 
   assert.equal(healthTone('persistentvolumeclaims', { status: { phase: 'Pending' }, metadata: {} }), 'warn');
   assert.equal(healthTone('persistentvolumeclaims', { status: { phase: 'Lost' }, metadata: {} }), 'bad');
 });
+
+test('a TLS Secret whose certificate expired or is about to is toned like Problems', async () => {
+  const { healthTone } = await import('./health.js');
+  const day = 86_400_000;
+  const secret = ms => ({ tlsCertificate: { notAfter: new Date(Date.now() + ms).toISOString() } });
+  assert.equal(healthTone('secrets', secret(-2 * day)), 'bad');
+  assert.equal(healthTone('secrets', secret(9 * day)), 'warn');
+  assert.equal(healthTone('secrets', secret(90 * day)), '');
+  assert.equal(healthTone('secrets', { type: 'Opaque' }), '');
+});

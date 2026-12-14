@@ -1,5 +1,6 @@
 // Health of one list row, in a word and a tone ('good' | 'warn' | 'bad' | ''), so every list can
 // tint the rows that need attention and offer "Healthy · Warning · Failing" filters. Pure: no DOM.
+import { certExpiry } from './certs-core.js';
 
 const WAITING_BAD = /BackOff|Err|Error|OOMKilled|Invalid|CreateContainerConfigError|DeadlineExceeded/;
 
@@ -72,6 +73,8 @@ export function healthTone(resource, item, { fill = '' } = {}) {
     return 'good';
   }
   if (resource === 'events') return item.type === 'Warning' ? 'warn' : '';
+  // A TLS Secret whose certificate Problems lists (expired or close to it) gets the same edge.
+  if (resource === 'secrets') { const level = certExpiry(item.tlsCertificate?.notAfter)?.level; return level === 'critical' ? 'bad' : level === 'warning' ? 'warn' : ''; }
   if (resource === 'applications.argoproj.io') {
     const health = item.status?.health?.status; const sync = item.status?.sync?.status;
     if (['Degraded', 'Missing'].includes(health)) return 'bad';
