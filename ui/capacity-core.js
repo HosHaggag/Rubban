@@ -191,6 +191,20 @@ export function rejectReason(facts, node, slot, { draining = new Set() } = {}) {
   }
   return null;
 }
+// Rubban's own check of a waiting pod, one line per distinct reason with the nodes it applies to
+// ("node-00, node-01 and 5 more: insufficient cpu (needs 100m, 0 free)"), instead of one entry per
+// node: on a cluster of fifty nodes the reasons are few and the per-node list is a wall of text.
+export function rejectionLines(rejections, { names = 5 } = {}) {
+  const groups = new Map();
+  for (const { node, reason } of rejections) {
+    if (!groups.has(reason.text)) groups.set(reason.text, []);
+    groups.get(reason.text).push(node);
+  }
+  return [...groups].map(([text, nodes]) => {
+    const shown = nodes.length > names + 1 ? `${nodes.slice(0, names).join(', ')} and ${nodes.length - names} more` : nodes.join(', ');
+    return { text: `${shown}: ${text}`, nodes };
+  });
+}
 const REASON_LABEL = { draining: 'being drained', cordoned: 'cordoned', notready: 'not ready', affinity: "didn't match node selector/affinity", taint: 'untolerated taint', pods: 'too many pods', cpu: 'insufficient cpu', memory: 'insufficient memory', resources: 'insufficient cpu and memory' };
 // "0/3 nodes are available: 1 being drained, 2 untolerated taint {…}" — the scheduler's summary.
 export function schedulerMessage(rejections, total) {

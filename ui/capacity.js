@@ -3,7 +3,7 @@
 // The placement logic lives in capacity-core.js; this module only draws it.
 import { state, hooks, el, button, badge, info, page, actions, table, section, readStore, writeStore } from './kit.js';
 import { formatCPU, formatBytes, formatPercent } from './format.js';
-import { buildModel, simulateDrain, fragmentation, explainPlacement, squarify, tileValues, namespaceColors, taintText, nodeCardKey, nodeCardShape } from './capacity-core.js';
+import { buildModel, simulateDrain, fragmentation, explainPlacement, rejectionLines, squarify, tileValues, namespaceColors, taintText, nodeCardKey, nodeCardShape } from './capacity-core.js';
 import { drainDialog, selectionFor } from './ops.js';
 
 const PALETTE_SIZE = 10;
@@ -215,9 +215,9 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       const check = explainPlacement(facts, model);
       const node = el('button', { type: 'button', class: `cap-wait${view.highlight && facts.namespace !== view.highlight ? ' dim' : ''}`, onclick: () => hooks.showResource(facts.pod, 'pods') },
         el('i', { class: 'cap-swatch', style: `--ns:${colorOf(facts.namespace)}` }),
-        el('span', { class: 'cap-wait-name' }, el('strong', { text: facts.name }), el('small', { class: 'muted', text: ` ${facts.namespace}` })),
+        el('span', { class: 'cap-wait-name', title: `${facts.namespace}/${facts.name}` }, el('strong', { text: facts.name }), el('small', { class: 'muted', text: ` ${facts.namespace}` })),
         el('span', { class: 'cap-wait-req', text: `${formatCPU(facts.requests.cpu)} · ${formatBytes(facts.requests.memory)}` }),
-        el('span', { class: 'cap-wait-why' }, el('span', { text: facts.reason }), el('small', { class: 'muted', text: check.fits.length ? `Rubban's check: it would fit on ${check.fits.join(', ')} now (something this view does not model holds it, or the scheduler has not retried yet).` : `Rubban's check: ${check.rejections.map(r => `${r.node}: ${r.reason.text}`).join(' · ')}` })));
+        el('span', { class: 'cap-wait-why' }, el('span', { text: facts.reason }), el('small', { class: 'muted cap-wait-check' }, ...(check.fits.length ? [`Rubban's check: it would fit on ${check.fits.join(', ')} now (something this view does not model holds it, or the scheduler has not retried yet).`] : [el('span', { text: "Rubban's check:" }), ...rejectionLines(check.rejections).map(line => el('span', { text: line.text, title: line.nodes.length > 6 ? line.nodes.join(', ') : null }))]))));
       return node;
     });
     waitingHost.replaceChildren(el('div', { class: 'section-label' }, el('h2', { text: `Waiting for a node (${model.waiting.length})` }), el('span', { text: 'Pods the scheduler has not placed, with its reason' })), el('div', { class: 'panel cap-waiting' }, rows));

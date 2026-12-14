@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workloadName, podRequests, podProblem, podKind, pendingReason, nodeFacts, buildModel, tolerates, matchesNode, rejectReason, schedulerMessage, explainPlacement, simulateDrain, pdbAllowance, fragmentation, squarify, tileValues, namespaceColors } from './capacity-core.js';
+import { rejectionLines, workloadName, podRequests, podProblem, podKind, pendingReason, nodeFacts, buildModel, tolerates, matchesNode, rejectReason, schedulerMessage, explainPlacement, simulateDrain, pdbAllowance, fragmentation, squarify, tileValues, namespaceColors } from './capacity-core.js';
 
 const GiB = 2 ** 30; const MiB = 2 ** 20;
 const CONTROL_TAINT = { key: 'node-role.kubernetes.io/control-plane', effect: 'NoSchedule' };
@@ -354,4 +354,16 @@ test('tile labels name the workload: Deployment without the hash, CronJob withou
   assert.equal(workloadName(owned('StatefulSet', 'web')), 'web');
   assert.equal(workloadName(owned('DaemonSet', 'fluentd')), 'fluentd');
   assert.equal(workloadName({ metadata: { name: 'debug-shell' } }), 'debug-shell', 'a pod without a controller is named itself');
+});
+
+test('the waiting lane groups nodes that refuse a pod for the same reason', () => {
+  const cpu = { text: 'insufficient cpu (needs 100m, 0 free)' }; const taint = { text: 'has untolerated taint dedicated=batch:NoSchedule' };
+  const rejections = [...Array.from({ length: 7 }, (_, i) => ({ node: `node-0${i}`, reason: cpu })), { node: 'node-07', reason: taint }, { node: 'node-down', reason: { text: 'not ready' } }];
+  assert.deepEqual(rejectionLines(rejections).map(line => line.text), [
+    'node-00, node-01, node-02, node-03, node-04 and 2 more: insufficient cpu (needs 100m, 0 free)',
+    'node-07: has untolerated taint dedicated=batch:NoSchedule',
+    'node-down: not ready']);
+  assert.equal(rejectionLines(rejections)[0].nodes.length, 7, 'every node is kept for the tooltip');
+  assert.equal(rejectionLines(rejections.slice(0, 6))[0].text, 'node-00, node-01, node-02, node-03, node-04, node-05: insufficient cpu (needs 100m, 0 free)', 'six names are shown rather than "and 1 more"');
+  assert.deepEqual(rejectionLines([]), []);
 });

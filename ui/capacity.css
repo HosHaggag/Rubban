@@ -123,3 +123,4 @@
 @media(max-width:1180px){.cap-after-row{grid-template-columns:minmax(0,1fr) auto;}.cap-after-row .cap-meter{grid-column:1 / -1}}
 /* One line per resource that is short (fragmentation hint). */
 .cap-hint .callout p{margin:0}.cap-hint .callout p+p{margin-top:6px}
+.cap-wait-check{display:flex;flex-direction:column}
