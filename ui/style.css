@@ -967,4 +967,8 @@ tr.clickable:focus-visible>td:first-child{box-shadow:inset 3px 0 0 var(--accent)
   tr.tone-warn>td:first-child,.problem-row.warning{border-left:3px dashed CanvasText}
   tr.clickable:focus-visible>td:first-child{border-left:3px solid Highlight}
   .problem-row:focus-visible,tr.clickable:focus-visible{outline:2px solid Highlight;outline-offset:-2px}
+  /* What is selected or switched on was shown by a background tint: a frame in the theme's highlight colour instead. */
+  .nav-item.selected,.rail-button.active,.tab.active,.dock-tab.active,.detail-tabs .active,.tab-buttons .active,.segmented button.active,
+  .cap-seg-button.on,.lp-seg-button[aria-pressed="true"],.facet.active,.chip-button.on,.rs-chip.on,.fleet-count.on,.cap-legend-item.on,
+  .favorite-context.selected,.switcher-row.active,.command-option.command-active,.icon-grid button.selected{outline:2px solid Highlight;outline-offset:-2px}
 }
