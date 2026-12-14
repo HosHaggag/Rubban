@@ -9,6 +9,7 @@ import { volumeProblem } from './volumes-core.js';
 import { missedRun } from './cronjobs-core.js';
 import { secretCertProblem, certificateProblem } from './certs-core.js';
 import { workloadOf } from './diagnose-objects.js';
+import { diagnosePod, diagnoseWorkload, failedCreateReason } from './diagnose.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -50,7 +51,14 @@ function podProblems(pod, ctx) {
     const reason = cs.state?.waiting?.reason;
     if (FATAL_WAITING.has(reason) && !seen.has(reason)) {
       seen.add(reason);
-      out.push(make(ctx, 'pods', pod, `waiting-${reason}`, 'critical', reason, `${cs.name}: ${cs.state.waiting.message || reason}`.slice(0, 300), cs.lastState?.terminated?.finishedAt || null));
+      // The row leads with the cause when the pod's own status tells it, in the Diagnosis's words; the
+      // kubelet's reason follows. The id keeps the reason, so snoozes and links stay the same.
+      // A crash loop with no finished run to look at says nothing more than the kubelet does.
+      const known = f => f.container === cs.name && f.code !== 'not-ready' && (f.code !== 'crashloop' || Boolean(cs.lastState?.terminated || cs.state?.terminated));
+      const cause = diagnosePod(pod, { now: ctx.now }).find(known);
+      const title = cause ? cause.title : reason;
+      const detail = cause ? `${reason} · ${cause.text}` : `${cs.name}: ${cs.state.waiting.message || reason}`;
+      out.push(make(ctx, 'pods', pod, `waiting-${reason}`, 'critical', title, detail.replace(/`/g, '').slice(0, 300), cs.lastState?.terminated?.finishedAt || null));
     }
   }
   const oom = statuses.find(cs => [cs.lastState?.terminated, cs.state?.terminated].some(t => t?.reason === 'OOMKilled' && ctx.now - time(t.finishedAt) < HOUR));
@@ -72,7 +80,11 @@ function podProblems(pod, ctx) {
     out.push(make(ctx, 'pods', pod, 'not-ready', 'warning', 'Not ready', ready.message || ready.reason || 'The pod is running but not ready', ready.lastTransitionTime));
   }
   if (status.reason === 'Evicted') out.push(make(ctx, 'pods', pod, 'evicted', 'info', 'Evicted', (status.message || '').slice(0, 300), meta(pod).creationTimestamp));
-  else if (phase === 'Failed' && !(meta(pod).ownerReferences || []).some(o => o.kind === 'Job')) out.push(make(ctx, 'pods', pod, 'failed', 'warning', 'Failed', status.message || status.reason || 'The pod failed', meta(pod).creationTimestamp));
+  else if (phase === 'Failed' && !(meta(pod).ownerReferences || []).some(o => o.kind === 'Job')) {
+    const preempted = condition(pod, 'DisruptionTarget');
+    if (preempted?.status === 'True' && preempted.reason === 'PreemptionByScheduler') out.push(make(ctx, 'pods', pod, 'failed', 'warning', 'Removed for a higher-priority pod', preempted.message || 'Preempted by the scheduler', meta(pod).creationTimestamp));
+    else out.push(make(ctx, 'pods', pod, 'failed', 'warning', 'Failed', status.message || status.reason || 'The pod failed', meta(pod).creationTimestamp));
+  }
   return out;
 }
 
@@ -90,7 +102,13 @@ function workloadProblems(resource, item, ctx) {
     const availableCondition = condition(item, 'Available');
     const hint = availableCondition?.status === 'False' ? time(availableCondition.lastTransitionTime) : NaN;
     const since = startedAt(ctx, id, hint);
-    if (ctx.now - since > GRACE) out.push(make(ctx, resource, item, 'unavailable', 'critical', `${available}/${desired} available`, 'Fewer replicas are available than requested', new Date(since).toISOString()));
+    if (ctx.now - since > GRACE) {
+      // When its pods are refused (a FailedCreate event of the workload or its ReplicaSet), say by what.
+      const refused = ctx.failedCreate ? diagnoseWorkload(resource, item, { events: ctx.failedCreate(resource, item) || [], now: ctx.now }).find(f => f.code === 'failed-create') : null;
+      const message = refused ? (ctx.failedCreate(resource, item) || []).filter(e => e.reason === 'FailedCreate').map(e => e.message).find(m => refused.text.includes(m)) : '';
+      if (refused) out.push(make(ctx, resource, item, 'unavailable', 'critical', 'Pods cannot be created', `${available}/${desired} available · ${failedCreateReason(message || refused.text)}`, new Date(since).toISOString()));
+      else out.push(make(ctx, resource, item, 'unavailable', 'critical', `${available}/${desired} available`, 'Fewer replicas are available than requested', new Date(since).toISOString()));
+    }
   }
   return out;
 }
@@ -199,12 +217,16 @@ const RULES = {
   pods: podProblems, deployments: (i, c) => workloadProblems('deployments', i, c), statefulsets: (i, c) => workloadProblems('statefulsets', i, c),
   daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems, cronjobs: cronJobProblems, resourcequotas: quotaProblems,
   secrets: secretProblems, storageclasses: () => [], // read for the claim rule only
+  events: () => [], // FailedCreate events only, read for the workload rule
   horizontalpodautoscalers: hpaProblems,
   'applications.argoproj.io': argoProblems, 'certificates.cert-manager.io': certificateProblems,
 };
 export const RESOURCES = Object.keys(RULES);
+// The singular name a row shows for its kind.
+const KIND_LABELS = { pods: 'Pod', deployments: 'Deployment', statefulsets: 'StatefulSet', daemonsets: 'DaemonSet', jobs: 'Job', cronjobs: 'CronJob', persistentvolumeclaims: 'PVC', nodes: 'Node', namespaces: 'Namespace', resourcequotas: 'ResourceQuota', secrets: 'Secret', horizontalpodautoscalers: 'HPA', 'applications.argoproj.io': 'Application', 'certificates.cert-manager.io': 'Certificate', cluster: 'Cluster' };
+export const kindLabel = resource => KIND_LABELS[resource] || resource;
 // Feed options per resource: only TLS Secrets are worth watching for Problems.
-export const RESOURCE_OPTIONS = { secrets: { fieldSelector: 'type=kubernetes.io/tls' } };
+export const RESOURCE_OPTIONS = { secrets: { fieldSelector: 'type=kubernetes.io/tls' }, events: { fieldSelector: 'reason=FailedCreate' } };
 
 // Problems of one resource kind. ctx: { context, now (ms), firstSeen?(id) -> ms }.
 export function evaluate(resource, items, ctx) {

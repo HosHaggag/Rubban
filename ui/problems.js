@@ -27,8 +27,8 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     const asked = new Set();
     const at = now();
     const owned = new Set((entry.raw.get('certificates.cert-manager.io') || []).map(cert => `${cert.metadata?.namespace}/${cert.spec?.secretName}`));
-    const classes = entry.raw.get('storageclasses') || []; const pods = entry.raw.get('pods') || [];
-    const ctx = { context, now: at, waitsForFirstConsumer: pvc => waitsForFirstConsumer(pvc, classes, pods), ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
+    const classes = entry.raw.get('storageclasses') || []; const pods = entry.raw.get('pods') || []; const refusals = entry.raw.get('events') || [];
+    const ctx = { context, now: at, failedCreate: () => refusals, waitsForFirstConsumer: pvc => waitsForFirstConsumer(pvc, classes, pods), ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
     const problems = [];
     for (const [resource, items] of entry.raw) problems.push(...evaluate(resource, items, ctx));
     for (const id of [...entry.seen.keys()]) if (!asked.has(id)) entry.seen.delete(id);

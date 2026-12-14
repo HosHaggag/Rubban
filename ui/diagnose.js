@@ -217,6 +217,21 @@ function failedCreateHint(message) {
   return 'The controller cannot create pods; the message says what refused them.';
 }
 
+// The refusal of a FailedCreate message in a few words, for a Problems row.
+export function failedCreateReason(message = '') {
+  const quota = message.match(/exceeded quota: ([^,\s]+)/);
+  if (quota) return `exceeded quota: ${quota[1]}`;
+  const security = message.match(/violates PodSecurity "([^"]+)"/);
+  if (security) return `violates Pod Security "${security[1]}"`;
+  const webhook = message.match(/admission webhook "([^"]+)" denied the request/);
+  if (webhook) return `admission webhook "${webhook[1]}" denied the request`;
+  const account = message.match(/serviceaccount "([^"]+)" not found/i);
+  if (account) return `ServiceAccount "${account[1]}" not found`;
+  const limit = message.match(/((maximum|minimum) [\w-]+ usage per (Container|Pod) is [^,]+, but (limit|request) is \S+)/);
+  if (limit) return limit[1];
+  return message.replace(/^Error creating: /, '').replace(/^pods "[^"]*" is forbidden: /, '').slice(0, 160);
+}
+
 export function diagnoseWorkload(resource, item, { events = [], now = Date.now() } = {}) {
   const findings = [];
   if (resource === 'jobs') {

@@ -22,6 +22,7 @@ import * as credentials from './credentials.js';
 import { reviewBar } from './review.js';
 import { alignRows, countDiffering, foldUnchanged, changedKeys, toUnified, renderSideBySide } from './diff.js';
 import { createProblemStore } from './problems.js';
+import { kindLabel } from './problems-rules.js';
 import { searchContexts, groupByKind, resultDetail, searchable } from './search.js';
 import { permissionText, scopeText, groupByFeature, asText, summary } from './access.js';
 import { createForwardsPoller, statusText, statusLevel } from './forwards.js';
@@ -348,7 +349,7 @@ function problemsChanged() {
   renderTabs();
   problemsPageRefresh?.();
 }
-const PROBLEM_KINDS = { pods: 'Pod', deployments: 'Deployment', statefulsets: 'StatefulSet', daemonsets: 'DaemonSet', jobs: 'Job', persistentvolumeclaims: 'PVC', nodes: 'Node', 'applications.argoproj.io': 'Application', cluster: 'Cluster' };
+
 async function openProblem(problem) {
   if (problem.context !== state.context) await selectContext(problem.context, { namespace: '*' });
   if (problem.resource !== 'cluster') showResource({ metadata: { name: problem.name, namespace: problem.namespace } }, problem.resource);
@@ -395,7 +396,7 @@ function problemsPage() {
     const many = (problem.members?.length || 1) > 1;
     const node = el('div', { class: `problem-row ${problem.severity}`, role: 'button', tabindex: '0', title: many ? `${problem.detail || ''}\n\n${problem.members.map(member => member.name).join('\n')}` : problem.detail },
       el('i', { class: `severity-dot ${problem.severity}`, title: problem.severity }),
-      el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: many ? `${problem.members.length} ${PROBLEM_KINDS[problem.resource] || problem.resource}s of ${problem.owner}` : PROBLEM_KINDS[problem.resource] || problem.resource }), el('strong', { text: many ? problem.owner : problem.name })),
+      el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: many ? `${problem.members.length} ${kindLabel(problem.resource)}s of ${problem.owner}` : kindLabel(problem.resource) }), el('strong', { text: many ? problem.owner : problem.name })),
       el('span', { class: 'problem-ns muted', text: problem.namespace }),
       el('span', { class: 'problem-title' }, el('span', { text: problem.title }), problem.detail ? el('small', { class: 'muted', text: problem.detail }) : null),
       el('span', { class: 'problem-since muted', text: problem.since ? age(problem.since) : '' }),

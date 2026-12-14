@@ -12,8 +12,10 @@ const rules = problems => problems.map(p => `${p.severity}:${p.title}`);
 test('waiting reasons that never recover are critical', () => {
   for (const reason of ['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'InvalidImageName']) {
     const [problem] = evaluate('pods', [pod('api', { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 1, state: { waiting: { reason, message: 'back-off 5m' } } }] })], ctx());
-    assert.equal(problem.severity, 'critical'); assert.equal(problem.title, reason);
-    assert.match(problem.detail, /^app: back-off 5m/);
+    // The kubelet's word unless the status says more: an image or a missing configuration has a plain title.
+    const title = { CrashLoopBackOff: 'CrashLoopBackOff', ImagePullBackOff: 'Image cannot be pulled', ErrImagePull: 'Image cannot be pulled', InvalidImageName: 'Image cannot be pulled', CreateContainerConfigError: 'Configuration is missing' }[reason];
+    assert.equal(problem.severity, 'critical'); assert.equal(problem.title, title, reason);
+    assert.match(problem.detail, reason === 'CrashLoopBackOff' ? /^app: back-off 5m/ : new RegExp(`^${reason} · `));
     assert.equal(problem.id, `prod|pods|shop|api|waiting-${reason}`);
   }
   assert.deepEqual(evaluate('pods', [pod('ok', { phase: 'Running', containerStatuses: [{ name: 'app', ready: true, state: { running: {} } }] })], ctx()), []);
@@ -140,7 +142,8 @@ test('long pendings read as a duration, like the age column, not as thousands of
 test('containers the runtime cannot start are critical, as the Diagnosis says', () => {
   for (const [reason, message] of [['RunContainerError', 'failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: exec: "gunicorn": executable file not found in $PATH: unknown'], ['CreateContainerError', 'Error: container create failed: unable to start container process: exec: "/app/server": stat /app/server: no such file or directory']]) {
     const [problem] = evaluate('pods', [pod('api', { phase: 'Pending', containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { waiting: { reason, message } } }] })], ctx());
-    assert.equal(problem?.severity, 'critical', reason); assert.equal(problem.title, reason);
+    assert.equal(problem?.severity, 'critical', reason); assert.equal(problem.title, 'The container cannot start', reason);
+    assert.match(problem.detail, new RegExp(`^${reason} · `));
   }
 });
 
@@ -222,4 +225,47 @@ test('autoscalers: cannot read metrics, target missing, at maximum; resting at m
   assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'AbleToScale', status: 'False', message: 'deployments/scale.apps "web" not found' }])], ctx())[0].title, 'Autoscaler target missing');
   assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas' }])], ctx())[0].detail, 'Wants more than maxReplicas (10)');
   assert.deepEqual(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooFewReplicas' }])], ctx()), []);
+});
+
+test('every kind Problems watches has a singular display name', async () => {
+  const { RESOURCES, kindLabel } = await import('./problems-rules.js');
+  for (const resource of [...RESOURCES.filter(r => !['storageclasses', 'events'].includes(r)), 'cluster']) assert.ok(kindLabel(resource) && !/[a-z]s$/.test(kindLabel(resource)) && !kindLabel(resource).includes('.'), `${resource}: ${kindLabel(resource)}`);
+  assert.equal(kindLabel('resourcequotas'), 'ResourceQuota');
+  assert.equal(kindLabel('certificates.cert-manager.io'), 'Certificate');
+});
+
+test('a crash-looping pod row leads with the cause the Diagnosis gives, with the kubelet reason after it', () => {
+  const crash = (lastState, waitingMessage = 'back-off 5m0s restarting failed container=app pod=api_shop(1234)') => pod('api', { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 6, state: { waiting: { reason: 'CrashLoopBackOff', message: waitingMessage } }, lastState }] });
+  const [oom] = evaluate('pods', [crash({ terminated: { exitCode: 137, reason: 'OOMKilled', finishedAt: ago(MIN) } })], ctx());
+  assert.equal(oom.title, 'Out of memory, restarting'); assert.match(oom.detail, /^CrashLoopBackOff · Container app exited with code 137 \(OOMKilled\)/);
+  assert.equal(oom.id, 'prod|pods|shop|api|waiting-CrashLoopBackOff', 'the id, and so a snooze, stays the same');
+  const [start] = evaluate('pods', [crash({ terminated: { exitCode: 128, reason: 'StartError', message: 'failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: exec: "gunicorn": executable file not found in $PATH: unknown' } })], ctx());
+  assert.equal(start.title, 'The container cannot start'); assert.match(start.detail, /^CrashLoopBackOff · .*gunicorn/);
+  const [exit1] = evaluate('pods', [crash({ terminated: { exitCode: 1, reason: 'Error' } })], ctx());
+  assert.equal(exit1.title, 'Crash loop: the container keeps exiting'); assert.match(exit1.detail, /^CrashLoopBackOff · Container app exited with code 1 \(Error\)/);
+  const [image] = evaluate('pods', [pod('api', { phase: 'Pending', containerStatuses: [{ name: 'app', image: 'r.io/a:9', state: { waiting: { reason: 'ImagePullBackOff', message: 'Back-off pulling image "r.io/a:9": not found' } } }] })], ctx());
+  assert.equal(image.title, 'Image cannot be pulled'); assert.match(image.detail, /^ImagePullBackOff · /);
+});
+
+test('a workload whose pods are refused says so, with the refusal in the Diagnosis\'s words', async () => {
+  const { RESOURCE_OPTIONS } = await import('./problems-rules.js');
+  assert.deepEqual(RESOURCE_OPTIONS.events, { fieldSelector: 'reason=FailedCreate' }, 'only FailedCreate events are watched');
+  const deploy = { metadata: { name: 'web', namespace: 'shop', uid: 'd-1' }, spec: { replicas: 2 }, status: { availableReplicas: 0, conditions: [{ type: 'Available', status: 'False', lastTransitionTime: ago(30 * MIN) }] } };
+  const event = message => ({ reason: 'FailedCreate', type: 'Warning', message, lastTimestamp: ago(MIN), involvedObject: { kind: 'ReplicaSet', name: 'web-5d8f7c9b8', namespace: 'shop' } });
+  const withEvents = events => ctx({ failedCreate: (resource, item) => events });
+  const [quota] = evaluate('deployments', [deploy], withEvents([event('Error creating: pods "web-5d8f7c9b8-x7k2p" is forbidden: exceeded quota: compute-quota, requested: limits.memory=1Gi, used: limits.memory=4Gi, limited: limits.memory=4Gi')]));
+  assert.equal(quota.title, 'Pods cannot be created'); assert.equal(quota.detail, '0/2 available · exceeded quota: compute-quota');
+  const reasons = [
+    ['Error creating: pods "web-x" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false', 'violates Pod Security "restricted:latest"'],
+    ['Error creating: admission webhook "validate.kyverno.svc-fail" denied the request: policy require-labels', 'admission webhook "validate.kyverno.svc-fail" denied the request'],
+    ['Error creating: pods "web-x" is forbidden: error looking up service account shop/app: serviceaccount "app" not found', 'ServiceAccount "app" not found'],
+    ['Error creating: pods "web-x" is forbidden: maximum cpu usage per Container is 2, but limit is 4', 'maximum cpu usage per Container is 2, but limit is 4'],
+  ];
+  for (const [message, short] of reasons) assert.equal(evaluate('deployments', [deploy], withEvents([event(message)]))[0].detail, `0/2 available · ${short}`);
+  assert.equal(evaluate('deployments', [deploy], ctx())[0].title, '0/2 available', 'without such an event the row stays as it was');
+});
+
+test('a preempted pod row says it was removed for a higher-priority pod', () => {
+  const [p] = evaluate('pods', [pod('batch-1', { phase: 'Failed', conditions: [{ type: 'DisruptionTarget', status: 'True', reason: 'PreemptionByScheduler', message: 'default-scheduler: preempting to accommodate a higher priority pod' }], containerStatuses: [{ name: 'work', state: { terminated: { exitCode: 137, reason: 'Error' } } }] })], ctx());
+  assert.equal(p.title, 'Removed for a higher-priority pod'); assert.equal(p.detail, 'default-scheduler: preempting to accommodate a higher priority pod');
 });
