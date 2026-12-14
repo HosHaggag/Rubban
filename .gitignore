@@ -15,3 +15,4 @@ Thumbs.db
 .claude/
 *.syso
 PLAN*sast-out/
+test/e2e/.browsers/

@@ -1,0 +1,51 @@
+# End-to-end test
+
+Opens Rubban in a headless browser against the fake API server and checks, in the light and the
+dark theme:
+
+- every view: each sidebar entry (groups expanded), each rail button, the views only Ctrl+K
+  reaches, and the logs of a short and a long, non-ASCII pod log. A view fails when its pane is
+  blank or still loading, or when it throws, logs a console error or makes a failed request
+  (HTTP 400 or more, a network error, a WebSocket frame the browser refuses) that the fake cluster
+  does not explain (Fleet asks for Argo CD Applications, which it does not serve);
+- every scenario of the fake server's `incidents` namespace (`go run ./cmd/fakeapi
+  -print-incidents`): its row and title on Problems, and its Diagnosis card with the expected
+  title and a next step.
+
+```bash
+npm run test:e2e                      # about three minutes
+npm run test:e2e -- --themes dark     # one theme
+npm run test:e2e -- --shots /tmp/e2e  # keep a screenshot of every view and incident
+```
+
+It is not part of `go test ./...` or `npm run test:ui`, and it adds no dependency: the browser
+driver (`cdp.mjs`) speaks the Chrome DevTools Protocol over Node's built-in WebSocket.
+
+## What it needs
+
+- Go, kubectl on the PATH (Rubban starts `kubectl proxy`), Node 22 or later.
+- A Chromium browser: set `RUBBAN_E2E_BROWSER` to Chrome, Chromium or Edge, or download Chrome for
+  Testing's headless shell into this folder (ignored by git; nothing is installed system-wide):
+
+  ```bash
+  npx @puppeteer/browsers install chrome-headless-shell@stable --path test/e2e/.browsers
+  ```
+
+## It cannot reach your clusters
+
+`stack.mjs` builds `cmd/fakeapi` and `cmd/rubban` into a temporary folder and starts them on free
+loopback ports with `KUBECONFIG` set to the kubeconfig the fake server writes, `HOME` and
+`RUBBAN_DATA_DIR` in that temporary folder, and `RUBBAN_SKIP_SHELL_ENV=1` and
+`RUBBAN_DISABLE_UPDATES=1`. Before the browser opens anything it asks `/api/contexts` and stops if
+it lists anything but `fakeapi`. The driver opens only localhost. When the run ends (or is
+interrupted) it stops the processes it started, with their children, and removes the folder.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `run.mjs` | Entry point: starts the stack, runs both checks per theme, prints failures. |
+| `stack.mjs` | Builds and starts the fake API server (`-incidents`) and `rubban web`, isolated. |
+| `views.mjs` | Opens every view and the pod logs. |
+| `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
+| `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

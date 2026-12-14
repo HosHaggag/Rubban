@@ -1,11 +1,12 @@
 {
   "name": "rubban-ui-tools",
   "private": true,
-  "description": "Development-only tooling for the Rubban web UI: ESLint and the browser-module unit tests. Nothing here is needed to build or run Rubban.",
+  "description": "Development-only tooling for the Rubban web UI: ESLint, the browser-module unit tests and the end-to-end browser test. Nothing here is needed to build or run Rubban.",
   "license": "MIT",
   "scripts": {
     "lint": "eslint .",
-    "test:ui": "node --test ui/*.test.mjs"
+    "test:ui": "node --test ui/*.test.mjs",
+    "test:e2e": "node test/e2e/run.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

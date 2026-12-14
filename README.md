@@ -306,7 +306,7 @@ Rubban is one Go program. The Windows zip can be built on Linux, WSL, macOS or W
 - **Windows builds:** nothing else. The desktop shell uses the WebView2 runtime that Windows 11 and up-to-date Windows 10 already have.
 - **Linux desktop builds** (only to run the window on Linux, which is not a supported target): `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`. `rubban web` needs none of this.
 - **Optional:** `rcodesign`, to sign macOS builds ad hoc when building on Linux/WSL: `cargo install apple-codesign`. Without it, the macOS zip is unsigned and `Install-Rubban.command` signs the app on the Mac.
-- **Optional, for the UI unit tests and ESLint only:** Node.js 24 (`npm install`, then `npm run lint` and `npm run test:ui`). Nothing in the build or at run time uses Node.
+- **Optional, for the UI unit tests and ESLint only:** Node.js 24 (`npm install`, then `npm run lint` and `npm run test:ui`). Nothing in the build or at run time uses Node. `npm run test:e2e` also drives Rubban in a headless Chromium against the fake API server; `test/e2e/README.md` says what it needs.
 
 ### 5.2 Run and test
 

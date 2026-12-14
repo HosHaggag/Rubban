@@ -1,0 +1,68 @@
+// End-to-end test of Rubban in a headless browser against the fake API server. See README.md.
+//
+//   npm run test:e2e                      both themes
+//   npm run test:e2e -- --themes dark     one theme
+//   npm run test:e2e -- --shots DIR       keep a screenshot of every view and incident
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { launch, findBrowser, sleep } from './cdp.mjs';
+import { startStack } from './stack.mjs';
+import { smokeViews } from './views.mjs';
+import { smokeIncidents } from './incidents.mjs';
+
+const args = process.argv.slice(2);
+const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
+const themes = flag('--themes', 'light,dark').split(',').filter(Boolean);
+const shots = flag('--shots', '');
+
+let browser;
+try { browser = findBrowser(); } catch (error) { console.error(error.message); process.exit(2); }
+
+async function runTheme(stack, theme) {
+  const b = await launch({ theme, browser });
+  try {
+    const page = await b.newPage();
+    const shot = shots ? async label => { mkdirSync(join(shots, theme), { recursive: true }); await page.screenshot(join(shots, theme, label.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.png')); } : null;
+    await page.goto(stack.url);
+    await page.waitFor('#context-switcher', { visible: false });
+    await sleep(1500);
+    // A fresh data folder means a first start: the onboarding tour opens. Skip it, as a user can.
+    if (await page.count('.tour-card')) {
+      await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
+      await sleep(500);
+      if (await page.count('.tour-card')) throw new Error('the onboarding tour did not close on Skip tour');
+    }
+    if (await page.count('.context-choice')) await page.click('.context-choice');
+    await page.waitForFunction(`/fakeapi/.test(document.querySelector('#context-switcher').innerText)`, { timeout: 15000 });
+    await sleep(1500);
+    const failures = [];
+    for (const problem of page.problems().exceptions) failures.push(`[${theme}] start: exception ${problem.text.split('\n')[0]}`);
+    const views = await smokeViews(page, { theme, shot });
+    const incidents = await smokeIncidents(page, { theme, fakeBin: stack.fakeBin, shot });
+    return { theme, views: views.views.length, incidents: incidents.checked.length, uncovered: incidents.uncovered, failures: [...failures, ...views.failures, ...incidents.failures] };
+  } finally { await b.close(); }
+}
+
+const started = Date.now();
+let stack;
+let code = 0;
+const stopAll = () => { if (stack) stack.stop(); };
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { stopAll(); process.exit(130); });
+try {
+  stack = await startStack();
+  console.log(`fake cluster and rubban web up at ${stack.url} (contexts: fakeapi only)`);
+  const results = await Promise.all(themes.map(theme => runTheme(stack, theme)));
+  for (const r of results) {
+    console.log(`${r.theme}: ${r.views} views, ${r.incidents} incidents checked, ${r.failures.length} failure(s)`);
+    for (const f of r.failures) console.log('  ' + f);
+  }
+  if (results[0]?.uncovered.length) console.log(`incidents with no expected Problems row or Diagnosis yet: ${results[0].uncovered.join(', ')}`);
+  code = results.some(r => r.failures.length) ? 1 : 0;
+} catch (error) {
+  console.error(error.message);
+  code = 2;
+} finally {
+  stopAll();
+}
+console.log(`${code === 0 ? 'PASS' : 'FAIL'} in ${Math.round((Date.now() - started) / 1000)} s`);
+process.exit(code);
