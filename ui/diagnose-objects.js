@@ -57,3 +57,69 @@ export function diagnoseNode(node, { pods = [], now = Date.now() } = {}) {
   }
   return findings;
 }
+
+const quoted = list => list.map(x => `\`${x}\``).join(', ');
+const matches = (selector, labels = {}) => Object.entries(selector || {}).every(([k, v]) => labels[k] === v);
+const selectorText = selector => Object.entries(selector || {}).map(([k, v]) => `${k}=${v}`).join(', ');
+
+// A Service with no ready endpoints: a selector that matches nothing (and the closest labels in the
+// namespace), pods that match but are not ready, or a named targetPort no matching pod declares.
+export function diagnoseService(svc, { pods = [] } = {}) {
+  const selector = svc?.spec?.selector;
+  if (!selector || !Object.keys(selector).length || svc.spec.type === 'ExternalName') return [];
+  const live = pods.filter(p => p.metadata?.namespace === svc.metadata?.namespace && !['Succeeded', 'Failed'].includes(p.status?.phase) && !p.metadata?.deletionTimestamp);
+  const matching = live.filter(p => matches(selector, p.metadata?.labels));
+  if (!matching.length) {
+    // The pods that come closest: most selector pairs right, and what they have instead.
+    let best = 0; const near = new Map();
+    for (const p of live) {
+      const labels = p.metadata?.labels || {};
+      const right = Object.entries(selector).filter(([k, v]) => labels[k] === v).length;
+      if (!right) continue;
+      const diff = Object.keys(selector).filter(k => labels[k] !== selector[k]).map(k => (k in labels ? `${k}=${labels[k]}` : `no ${k} label`)).join(', ');
+      if (right > best) { best = right; near.clear(); }
+      if (right === best) near.set(diff, (near.get(diff) || 0) + 1);
+    }
+    const hint = near.size ? `Closest in this namespace: ${[...near].slice(0, 3).map(([diff, n]) => `${n} pod${n === 1 ? '' : 's'} with ${diff}`).join('; ')}. Fix the selector or the pods' labels.` : 'No pod in this namespace carries any of these labels: check the selector, the namespace, or whether the workload exists.';
+    return [{ tone: 'bad', code: 'svc-no-match', title: 'The selector matches no pod', text: `Selector ${selectorText(selector)}: no pod in ${svc.metadata.namespace} has all of these labels, so the Service has no endpoints and traffic to it fails.`, hints: [hint], actions: ['yaml'] }];
+  }
+  const findings = [];
+  const ready = matching.filter(podReady);
+  if (!ready.length) findings.push({ tone: 'bad', code: 'svc-not-ready', title: 'No matching pod is ready', text: `${matching.length} pod${matching.length === 1 ? ' matches' : 's match'} the selector, but none is ready, so the Service has no endpoints: ${quoted(matching.slice(0, 5).map(p => p.metadata.name))}${matching.length > 5 ? ' …' : ''}.`, hints: ['Open one of them: its Diagnosis says why it is not ready.'], actions: [], open: { resource: 'pods', item: matching[0], label: `Open pod ${matching[0].metadata.name}` } });
+  for (const port of svc.spec.ports || []) {
+    if (typeof port.targetPort !== 'string' || /^\d+$/.test(port.targetPort)) continue;
+    const declared = matching.some(p => (p.spec?.containers || []).some(c => (c.ports || []).some(cp => cp.name === port.targetPort)));
+    if (!declared) findings.push({ tone: 'bad', code: 'svc-port-name', title: 'Its target port does not exist', text: `Port ${port.name || port.port} sends to the port named \`${port.targetPort}\`, and no matching pod declares a container port with that name, so this port has no endpoints.`, hints: ['Name the container port that way, or point targetPort at the container port\'s name or number.'], actions: ['yaml'] });
+  }
+  return findings;
+}
+
+// An Ingress whose backend Service or port does not exist, or whose TLS Secret is missing or expiring.
+export function diagnoseIngress(ing, { services = [], secrets = [], now = Date.now() } = {}) {
+  const ns = ing?.metadata?.namespace;
+  const findings = [];
+  const backends = [];
+  if (ing?.spec?.defaultBackend?.service) backends.push({ where: 'default backend', service: ing.spec.defaultBackend.service });
+  for (const rule of ing?.spec?.rules || []) for (const path of rule.http?.paths || []) if (path.backend?.service) backends.push({ where: `${rule.host || '*'}${path.path || '/'}`, service: path.backend.service });
+  const seen = new Set();
+  for (const { where, service } of backends) {
+    const key = `${service.name}|${service.port?.number ?? service.port?.name}`;
+    if (seen.has(key)) continue; seen.add(key);
+    const svc = services.find(s => s.metadata?.namespace === ns && s.metadata?.name === service.name);
+    if (!svc) { findings.push({ tone: 'bad', code: 'ing-no-service', title: 'Its backend Service does not exist', text: `${where} sends to Service \`${service.name}\`, which is not in ${ns}: requests there get an error from the ingress controller.`, hints: ['Create the Service, or fix the name in the Ingress.'], actions: ['yaml'] }); continue; }
+    const port = service.port || {};
+    const ok = (svc.spec?.ports || []).some(p => (port.number !== undefined ? p.port === port.number : p.name === port.name));
+    if (!ok) findings.push({ tone: 'bad', code: 'ing-no-port', title: 'Its backend port does not exist', text: `${where} sends to port ${port.number ?? `\`${port.name}\``} of Service \`${service.name}\`, which has ${(svc.spec?.ports || []).map(p => `${p.port}${p.name ? ` (${p.name})` : ''}`).join(', ') || 'no ports'}.`, hints: ['Use one of the Service\'s ports.'], actions: ['yaml'], open: { resource: 'services', item: svc, label: `Open Service ${service.name}` } });
+  }
+  for (const tls of ing?.spec?.tls || []) {
+    if (!tls.secretName) continue;
+    const secret = secrets.find(s => s.metadata?.namespace === ns && s.metadata?.name === tls.secretName);
+    if (!secret) { findings.push({ tone: 'bad', code: 'ing-no-secret', title: 'Its TLS Secret does not exist', text: `${(tls.hosts || []).join(', ') || 'TLS'} uses Secret \`${tls.secretName}\`, which is not in ${ns}: the controller serves its default certificate instead.`, hints: ['Create the Secret (or the cert-manager Certificate that writes it), or fix the name.'], actions: ['yaml'] }); continue; }
+    const at = time(secret.tlsCertificate?.notAfter);
+    if (Number.isFinite(at) && at - now <= 14 * 86_400_000) {
+      const days = Math.floor(Math.abs(at - now) / 86_400_000);
+      findings.push({ tone: at - now <= 3 * 86_400_000 ? 'bad' : 'warn', code: 'ing-cert', title: at < now ? 'Its certificate has expired' : 'Its certificate expires soon', text: `Secret \`${tls.secretName}\` for ${(tls.hosts || []).join(', ') || 'TLS'}: ${at < now ? `expired ${days} day${days === 1 ? '' : 's'} ago` : `expires in ${days} day${days === 1 ? '' : 's'}`}.`, hints: ['Renew the certificate (or check why cert-manager has not).'], actions: [], open: { resource: 'secrets', item: secret, label: `Open Secret ${tls.secretName}` } });
+    }
+  }
+  return findings;
+}

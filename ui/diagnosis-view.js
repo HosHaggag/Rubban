@@ -3,7 +3,7 @@
 import { el, button, get, toast, hooks } from './kit.js';
 import { diagnosePod, diagnosePods, diagnoseWorkload, diagnoseDeletion } from './diagnose.js';
 import { diagnoseCronJob } from './cronjobs-core.js';
-import { diagnoseNode } from './diagnose-objects.js';
+import { diagnoseNode, diagnoseService, diagnoseIngress } from './diagnose-objects.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
 import { logsFor, rollback } from './ops.js';
@@ -109,6 +109,8 @@ const listOf = (selected, resource, namespace) => get('/api/resources', { contex
 // Diagnoses of objects other than pods and workloads, by resource. Each runs only when it may find something.
 const OBJECT_DIAGNOSES = {
   nodes: { when: item => healthTone('nodes', item) !== 'good', run: async selected => diagnoseNode(selected.item, { pods: await listOf(selected, 'pods', '*') }) },
+  services: { when: item => Boolean(item.spec?.selector) && item.spec?.type !== 'ExternalName', run: async selected => diagnoseService(selected.item, { pods: await listOf(selected, 'pods', selected.item.metadata.namespace) }) },
+  ingresses: { when: () => true, run: async selected => { const ns = selected.item.metadata.namespace; const [services, secrets] = await Promise.all([listOf(selected, 'services', ns), (selected.item.spec?.tls || []).length ? listOf(selected, 'secrets', ns) : []]); return diagnoseIngress(selected.item, { services, secrets }); } },
 };
 
 export function diagnosisCard(selected) {

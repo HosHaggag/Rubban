@@ -27,3 +27,36 @@ test('blast radius: the workloads whose ready pods all run on that node', () => 
   assert.equal(blast.title, '2 workloads have every ready pod here');
   assert.equal(blast.text, 'StatefulSet shop/db (1 ready), Deployment shop/web (2 ready).');
 });
+
+import { diagnoseService, diagnoseIngress } from './diagnose-objects.js';
+
+const svcPod = (name, labels, ready = true, ports = [{ name: 'http', containerPort: 8080 }]) => ({ metadata: { name, namespace: 'shop', labels }, spec: { containers: [{ name: 'app', ports }] }, status: { phase: 'Running', conditions: [{ type: 'Ready', status: ready ? 'True' : 'False' }] } });
+const service = (selector, ports = [{ name: 'http', port: 80, targetPort: 'http' }]) => ({ metadata: { name: 'web', namespace: 'shop' }, spec: { type: 'ClusterIP', selector, ports } });
+
+test('services: a selector that matches nothing names the closest labels', () => {
+  const pods = [svcPod('web-1', { app: 'web', tier: 'frontend' }), svcPod('web-2', { app: 'web', tier: 'frontend' }), svcPod('db-0', { app: 'db' })];
+  const [f] = diagnoseService(service({ app: 'web', tier: 'front' }), { pods });
+  assert.equal(f.code, 'svc-no-match');
+  assert.match(f.text, /^Selector app=web, tier=front: no pod in shop/);
+  assert.equal(f.hints[0], 'Closest in this namespace: 2 pods with tier=frontend. Fix the selector or the pods\' labels.');
+  assert.match(diagnoseService(service({ app: 'nothing' }), { pods })[0].hints[0], /No pod in this namespace carries/);
+});
+
+test('services: matching pods that are not ready, and a named targetPort nobody declares', () => {
+  const notReady = diagnoseService(service({ app: 'web' }), { pods: [svcPod('web-1', { app: 'web' }, false)] });
+  assert.equal(notReady[0].code, 'svc-not-ready'); assert.equal(notReady[0].open.item.metadata.name, 'web-1');
+  const port = diagnoseService(service({ app: 'web' }, [{ name: 'metrics', port: 9090, targetPort: 'metrics' }]), { pods: [svcPod('web-1', { app: 'web' })] });
+  assert.deepEqual(port.map(f => f.code), ['svc-port-name']);
+  assert.deepEqual(diagnoseService(service({ app: 'web' }), { pods: [svcPod('web-1', { app: 'web' })] }), []);
+  assert.deepEqual(diagnoseService({ metadata: { name: 'x', namespace: 'shop' }, spec: { type: 'ExternalName', externalName: 'db.example.com' } }), []);
+});
+
+test('ingresses: missing Service, missing port, missing or expiring TLS Secret', () => {
+  const ing = { metadata: { name: 'shop', namespace: 'shop' }, spec: { tls: [{ hosts: ['shop.example.com'], secretName: 'shop-tls' }, { hosts: ['old.example.com'], secretName: 'gone-tls' }], rules: [{ host: 'shop.example.com', http: { paths: [{ path: '/', backend: { service: { name: 'web', port: { number: 8080 } } } }, { path: '/api', backend: { service: { name: 'api', port: { number: 80 } } } }] } }] } };
+  const services = [service({ app: 'web' })];
+  const secrets = [{ metadata: { name: 'shop-tls', namespace: 'shop' }, type: 'kubernetes.io/tls', tlsCertificate: { notAfter: new Date(NOW + 2 * 86_400_000).toISOString() } }];
+  const findings = diagnoseIngress(ing, { services, secrets, now: NOW });
+  assert.deepEqual(findings.map(f => f.code), ['ing-no-port', 'ing-no-service', 'ing-cert', 'ing-no-secret']);
+  assert.match(findings[0].text, /port 8080 of Service `web`, which has 80 \(http\)/);
+  assert.equal(findings[2].tone, 'bad'); assert.match(findings[2].text, /expires in 2 days/);
+});
