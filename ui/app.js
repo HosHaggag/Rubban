@@ -1679,7 +1679,7 @@ function runResourceSearch(query) {
         rows.push(el('div', { class: 'command-kind', text: group.kind }));
         for (const hit of group.items) rows.push(button([el('span', { text: hit.name }), el('small', { text: resultDetail(hit) })], event => openSearchResult(section.context, hit, event.ctrlKey || event.metaKey), 'command-option'));
       }
-      if (!rows.length) rows.push(el('div', { class: 'command-note', text: 'No matches' }));
+      if (!rows.length) rows.push(el('div', { class: 'command-note', text: `No name or app label in this cluster contains “${query}”.` }));
       if (answer.truncated) rows.push(el('div', { class: 'command-note', text: 'More matches than shown; type more to narrow them down.' }));
       section.body.replaceChildren(...rows);
     }).catch(error => {
