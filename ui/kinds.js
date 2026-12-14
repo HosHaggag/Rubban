@@ -96,12 +96,14 @@ const usageMissing = ctx => (ctx.usage?.available === false ? `Metrics unavailab
 function joinLimited(values, max = 3) { const list = values.filter(Boolean); return list.length > max ? `${list.slice(0, max).join(', ')} +${list.length - max}` : list.join(', '); }
 const conditionTrue = (item, type) => (item.status?.conditions || []).some(c => c.type === type && c.status === 'True');
 const creation = item => new Date(item.metadata?.creationTimestamp).getTime() || 0;
-const ageColumn = { id: 'age', title: 'Age', render: item => age(item.metadata?.creationTimestamp), sort: item => -creation(item), tooltip: item => item.metadata?.creationTimestamp ? new Date(item.metadata.creationTimestamp).toLocaleString() : '' };
+// `give`: when a list is wider than its panel, columns with a give value are hidden for that width,
+// lowest first, so the name and the status stay whole (kit.js table, planColumns in virtual.js).
+const ageColumn = { id: 'age', title: 'Age', give: 4, render: item => age(item.metadata?.creationTimestamp), sort: item => -creation(item), tooltip: item => item.metadata?.creationTimestamp ? new Date(item.metadata.creationTimestamp).toLocaleString() : '' };
 const nameColumn = { id: 'name', title: 'Name', class: 'name', locked: true, render: item => item.metadata?.name || '—', sort: item => item.metadata?.name };
-const namespaceColumn = { id: 'namespace', title: 'Namespace', render: item => (item.metadata?.namespace ? refCell('Namespace', item.metadata.namespace) : 'Cluster scoped'), sort: item => item.metadata?.namespace };
+const namespaceColumn = { id: 'namespace', title: 'Namespace', give: () => (state.namespace && state.namespace !== '*' ? 3 : undefined), render: item => (item.metadata?.namespace ? refCell('Namespace', item.metadata.namespace) : 'Cluster scoped'), sort: item => item.metadata?.namespace };
 const statusColumn = { id: 'status', title: 'Status', render: item => badge(...statusOf(item)), sort: item => statusOf(item)[0] };
 const labelsColumn = { id: 'labels', title: 'Labels', class: 'wrap', hidden: true, render: item => joinLimited(Object.entries(item.metadata?.labels || {}).map(([k, v]) => `${k}=${v}`), 2) || '—' };
-const controlledByColumn = { id: 'controlledBy', title: 'Controlled by', render: item => { const owner = controllerOf(item); return owner ? el('span', {}, el('span', { class: 'kind-tag', text: owner.kind }), ' ', refCell(owner.kind, owner.name, item.metadata?.namespace, owner.apiVersion)) : muted('—'); }, sort: item => { const owner = controllerOf(item); return owner ? `${owner.kind}/${owner.name}` : ''; } };
+const controlledByColumn = { id: 'controlledBy', title: 'Controlled by', give: 3, render: item => { const owner = controllerOf(item); return owner ? el('span', {}, el('span', { class: 'kind-tag', text: owner.kind }), ' ', refCell(owner.kind, owner.name, item.metadata?.namespace, owner.apiVersion)) : muted('—'); }, sort: item => { const owner = controllerOf(item); return owner ? `${owner.kind}/${owner.name}` : ''; } };
 const imagesOf = item => [...new Set((item.spec?.template?.spec?.containers || item.spec?.jobTemplate?.spec?.template?.spec?.containers || item.spec?.containers || []).map(c => c.image))];
 const imagesColumn = { id: 'images', title: 'Images', class: 'wrap mono-cell', hidden: true, render: item => joinLimited(imagesOf(item), 2) || '—', sort: item => imagesOf(item)[0] };
 const num = (value, empty = '—') => (value === undefined || value === null || value === '' ? empty : String(value));
@@ -156,7 +158,7 @@ function containerSquares(item) {
 function podColumns(ctx) {
   const usage = item => ctx.usage?.pod(item);
   return [nameColumn, namespaceColumn,
-    { id: 'containers', title: 'Containers', render: containerSquares, sort: item => (item.spec?.containers || []).length },
+    { id: 'containers', title: 'Containers', give: 5, render: containerSquares, sort: item => (item.spec?.containers || []).length },
     { id: 'cpu', title: 'CPU', class: 'usage', sortDesc: true,
       render: item => { const u = usage(item); const r = podResources(item); return u ? usageCell('cpu', u.cpu, { base: r.cpuLimitMissing ? r.cpuRequest : r.cpuLimit, baseLabel: r.cpuLimitMissing ? 'requests' : 'limits' }) : muted('—'); },
       sort: item => usage(item)?.cpu ?? NaN,
@@ -165,11 +167,11 @@ function podColumns(ctx) {
       render: item => { const u = usage(item); const r = podResources(item); return u ? usageCell('memory', u.memory, { base: r.memoryLimitMissing ? r.memoryRequest : r.memoryLimit, baseLabel: r.memoryLimitMissing ? 'requests' : 'limits' }) : muted('—'); },
       sort: item => usage(item)?.memory ?? NaN,
       tooltip: item => { const r = podResources(item); return usageMissing(ctx) || usageTooltip('memory', usage(item)?.memory ?? NaN, { request: r.memoryRequest, limit: r.memoryLimitMissing ? 0 : r.memoryLimit }); } },
-    { id: 'ready', title: 'Ready', render: podReady, sort: item => (item.status?.containerStatuses || []).filter(c => c.ready).length },
+    { id: 'ready', title: 'Ready', give: 6, render: podReady, sort: item => (item.status?.containerStatuses || []).filter(c => c.ready).length },
     { id: 'restarts', title: 'Restarts', class: 'num', sortDesc: true, render: item => { const count = podRestarts(item); return count > 5 ? el('span', { class: 'hot-number', text: String(count) }) : String(count); }, sort: podRestarts,
       tooltip: item => { const last = (item.status?.containerStatuses || []).map(c => c.lastState?.terminated).filter(Boolean).sort((a, b) => new Date(b.finishedAt) - new Date(a.finishedAt))[0]; return last ? `Last restart: ${last.reason || 'terminated'} (exit ${last.exitCode}) ${age(last.finishedAt)} ago` : ''; } },
-    { id: 'node', title: 'Node', render: item => (item.spec?.nodeName ? refCell('Node', item.spec.nodeName) : '—'), sort: item => item.spec?.nodeName },
-    { id: 'qos', title: 'QoS', render: item => item.status?.qosClass || '—', sort: item => item.status?.qosClass },
+    { id: 'node', title: 'Node', give: 2, render: item => (item.spec?.nodeName ? refCell('Node', item.spec.nodeName) : '—'), sort: item => item.spec?.nodeName },
+    { id: 'qos', title: 'QoS', hidden: true, give: 1, render: item => item.status?.qosClass || '—', sort: item => item.status?.qosClass },
     { id: 'ip', title: 'IP', class: 'mono-cell', hidden: true, render: item => item.status?.podIP || '—', sort: item => item.status?.podIP },
     labelsColumn, ageColumn,
     { id: 'status', title: 'Status', render: item => badge(...statusOf(item)), sort: item => statusOf(item)[0] }];
@@ -475,13 +477,13 @@ const firstSeen = event => new Date(event.firstTimestamp || event.eventTime || e
 export const involved = event => event.involvedObject || event.regarding || {};
 export function eventColumns() {
   return [
-    { id: 'type', title: 'Type', render: item => badge(item.type || 'Normal', item.type === 'Warning' ? 'warn' : 'good'), sort: item => item.type },
-    { id: 'message', title: 'Message', class: 'wrap', locked: true, render: item => item.message || item.note || '—', sort: item => item.message || item.note },
+    { id: 'type', title: 'Type', keep: true, render: item => badge(item.type || 'Normal', item.type === 'Warning' ? 'warn' : 'good'), sort: item => item.type },
+    { id: 'message', title: 'Message', class: 'wrap', locked: true, min: 240, render: item => item.message || item.note || '—', sort: item => item.message || item.note },
     { id: 'reason', title: 'Reason', class: 'name', render: item => item.reason || '—', sort: item => item.reason },
-    { id: 'namespace', title: 'Namespace', render: item => item.metadata?.namespace || involved(item).namespace || '—', sort: item => item.metadata?.namespace },
+    { id: 'namespace', title: 'Namespace', give: 2, render: item => item.metadata?.namespace || involved(item).namespace || '—', sort: item => item.metadata?.namespace },
     { id: 'object', title: 'Involved object', class: 'wrap', render: item => el('span', {}, el('span', { class: 'kind-tag', text: involved(item).kind || '' }), ' ', involved(item).name || ''), sort: item => `${involved(item).kind}/${involved(item).name}` },
     { id: 'source', title: 'Source', hidden: true, render: item => [item.source?.component || item.reportingController || item.reportingComponent, item.source?.host].filter(Boolean).join(' ') || '—' },
-    { id: 'count', title: 'Count', class: 'num', render: item => String(item.count || item.series?.count || 1), sort: item => item.count || item.series?.count || 1 },
+    { id: 'count', title: 'Count', class: 'num', give: 3, render: item => String(item.count || item.series?.count || 1), sort: item => item.count || item.series?.count || 1 },
     { id: 'age', title: 'Age', hidden: true, render: item => age(firstSeen(item) ? new Date(firstSeen(item)).toISOString() : ''), sort: item => -firstSeen(item) },
     { id: 'lastSeen', title: 'Last seen', render: item => age(eventTime(item) ? new Date(eventTime(item)).toISOString() : ''), sort: item => -eventTime(item) },
   ];

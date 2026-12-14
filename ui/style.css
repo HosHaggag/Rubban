@@ -475,7 +475,7 @@ tr:hover .row-menu{color:var(--strong)}
 /* Usage cells: human-readable value with a small bar against limits/allocatable */
 td.usage{min-width:104px}
 td.usage.wide{min-width:140px}
-.usage-cell{display:flex;flex-direction:column;gap:3px;min-width:70px}
+.usage-cell{display:flex;flex-direction:column;gap:3px;min-width:56px}
 .usage-value{font-variant-numeric:tabular-nums;color:var(--text)}
 .usage-bar{display:block;height:3px;border-radius:2px;background:var(--track);overflow:hidden;width:100%;max-width:120px}
 .usage-fill{display:block;height:100%;background:var(--good);border-radius:2px}

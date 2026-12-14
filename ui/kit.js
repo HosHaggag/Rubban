@@ -1,6 +1,6 @@
 // Shared UI kit: application state, DOM helpers, the local API client, tables, menus and
 // small layout primitives. Feature modules import from here; app.js wires the hooks.
-import { windowRange, covers } from './virtual.js';
+import { windowRange, covers, planColumns } from './virtual.js';
 import { explainError } from './errors.js';
 export const $ = (selector, root = document) => root.querySelector(selector);
 const TOKEN = document.querySelector('meta[name="rubban-token"]')?.content || '';
@@ -186,7 +186,8 @@ export function table(items, columns, onRow, options = {}) {
   let virtual = false; let rowHeight = 33; let rendered = [0, 0];
   const searchCache = new WeakMap();
   const persist = () => { if (storeKey) writeStore(storeKey, { sortBy, sortDesc, hidden: [...hidden], widths: widthsById }); };
-  const visibleColumns = () => columns.filter(column => column.locked || !hidden.has(columnId(column)));
+  const userColumns = () => columns.filter(column => column.locked || !hidden.has(columnId(column)));
+  const visibleColumns = () => userColumns().filter(column => !fitHidden.has(columnId(column)));
   const searchOf = item => {
     if (item && typeof item === 'object' && searchCache.has(item)) return searchCache.get(item);
     const text = (options.searchText ? options.searchText(item) : `${item.metadata?.name || ''} ${item.metadata?.namespace || ''} ${JSON.stringify(item.metadata?.labels || {})}`).toLowerCase();
@@ -379,41 +380,51 @@ export function table(items, columns, onRow, options = {}) {
     });
     return handle;
   }
+  // Columns hidden for this panel width only (never saved): the least important give way so the
+  // name and the status stay whole. The Columns menu says which, and can bring one back.
+  const fitHidden = new Set(); const pinned = new Set(); let chooser = null;
+  const isProtected = column => column.keep || String(column.class || '').split(' ').includes('name') || ['name', 'status', 'state'].includes(columnId(column));
+  const giveOf = column => (typeof column.give === 'function' ? column.give() : column.give);
+  function refitRender(key) { header(); fitted = key; paint(); }
   function fit() {
     if (resizing) return;
     const head = thead.rows[0];
     const available = scroller.clientWidth;
     if (!head || !available) return;
-    const key = `${available}|${head.cells.length}|${virtual}`;
+    const key = `${available}|${userColumns().length}|${virtual}|${[...pinned].join(',')}`;
     if (key === fitted) return;
     fitted = key;
+    if (fitHidden.size) { fitHidden.clear(); refitRender(key); syncChooser(); }
     // Natural (max-content) width of every column for the rows on screen.
     tableNode.style.tableLayout = ''; tableNode.style.width = 'max-content';
-    for (const th of head.cells) th.style.width = '';
-    const widths = [...head.cells].map(th => Math.ceil(th.getBoundingClientRect().width));
+    for (const th of thead.rows[0].cells) th.style.width = '';
+    const widths = [...thead.rows[0].cells].map(th => Math.ceil(th.getBoundingClientRect().width));
     tableNode.style.width = '';
     // A windowed list shows only some rows: widen the short columns (status, age, …) for longer
     // values elsewhere in the list, from the text of a sample of rows.
     if (virtual) widenForSample(widths);
     const total = widths.reduce((sum, width) => sum + width, 0);
-    const cols = visibleColumns();
+    let cols = visibleColumns();
     const hasWidths = cols.some(column => widthsById[columnId(column)] !== undefined);
     if (total <= available && !virtual && !hasWidths) return;
-    const nameAt = visibleColumns().findIndex(column => String(column.class || '').split(' ').includes('name'));
-    const nameCell = nameAt >= 0 ? nameAt + (selectable ? 1 : 0) : -1;
-    if (total <= available) {
-      // Spare room goes to the name column.
-      widths[nameCell >= 0 ? nameCell : 0] += available - total;
-    } else {
-      // The name column keeps up to a third of the width; other long columns give way first.
-      const floor = index => (index === nameCell ? Math.min(widths[index], Math.max(140, available / 3)) : 96);
-      const shrinkable = widths.map((width, index) => (width > 120 ? Math.max(0, width - floor(index)) : 0));
-      const room = shrinkable.reduce((sum, width) => sum + width, 0);
-      const ratio = room ? Math.min(1, (total - available) / room) : 0;
-      shrinkable.forEach((amount, index) => { widths[index] -= amount * ratio; });
-    }
-    cols.forEach((column, index) => { const width = widthsById[columnId(column)]; if (width !== undefined) widths[index + (selectable ? 1 : 0)] = width; });
-    applyWidths(widths.map(Math.floor));
+    const offset = selectable ? 1 : 0;
+    const headFont = getComputedStyle(thead.rows[0].cells[offset] || thead.rows[0]).font;
+    const cells = widths.map((width, index) => {
+      const column = cols[index - offset];
+      if (!column) return { id: '', width, fixed: true };
+      const id = columnId(column);
+      return { id, width, label: Math.ceil(textWidth(column.title || '', headFont)) + 36, min: column.min ?? (String(column.class || '').split(' ').includes('usage') ? 76 : undefined), protect: isProtected(column), give: pinned.has(id) || widthsById[id] !== undefined ? undefined : giveOf(column) };
+    });
+    const plan = planColumns(cells, available);
+    if (plan.hide.length) { for (const id of plan.hide) fitHidden.add(id); refitRender(key); syncChooser(); cols = visibleColumns(); }
+    const planned = plan.widths;
+    cols.forEach((column, index) => { const width = widthsById[columnId(column)]; if (width !== undefined) planned[index + offset] = width; });
+    // Whole pixels; what rounding down frees goes to the name column.
+    const whole = planned.map(Math.floor);
+    const nameIndex = cols.findIndex(column => columnId(column) === 'name' || String(column.class || '').split(' ').includes('name'));
+    const spare = available - whole.reduce((sum, width) => sum + width, 0);
+    if (nameIndex >= 0 && spare > 0 && spare < 8) whole[nameIndex + offset] += spare;
+    applyWidths(whole);
   }
   function widenForSample(widths) {
     const cols = visibleColumns(); const offset = selectable ? 1 : 0;
@@ -474,11 +485,21 @@ export function table(items, columns, onRow, options = {}) {
   }
   const search = el('input', { class: 'table-search', type: 'search', placeholder: options.placeholder || 'Filter resources…', 'aria-label': 'Filter table', oninput: event => { rows(event.target.value); if (virtual) scroller.scrollTop = 0; } });
   const toolbarExtra = [];
+  // The Columns button counts the columns the window has no room for.
+  function syncChooser() {
+    if (!chooser) return;
+    chooser.textContent = fitHidden.size ? `Columns · ${fitHidden.size} hidden` : 'Columns';
+    chooser.title = fitHidden.size ? `No room for ${columns.filter(column => fitHidden.has(columnId(column))).map(column => column.title).join(', ')} at this width. Widen the window, or pick columns here.` : 'Show or hide columns';
+  }
   if (options.id && columns.length > 3) {
-    const chooser = el('button', { type: 'button', class: 'quiet compact column-chooser', title: 'Show or hide columns', text: 'Columns' });
+    chooser = el('button', { type: 'button', class: 'quiet compact column-chooser', title: 'Show or hide columns', text: 'Columns' });
     chooser.addEventListener('click', event => {
       event.stopPropagation();
-      popupMenu(chooser, [{ heading: 'Columns' }, ...columns.filter(column => !column.locked).map(column => ({ checkbox: true, label: column.title || column.id, checked: !hidden.has(columnId(column)), onChange: on => { if (on) hidden.delete(columnId(column)); else hidden.add(columnId(column)); persist(); header(); rows(); } }))]);
+      popupMenu(chooser, [{ heading: 'Columns' }, ...columns.filter(column => !column.locked).map(column => {
+        const id = columnId(column); const squeezed = fitHidden.has(id);
+        // A column hidden to fit the window is unticked and says so; ticking it keeps it for this view.
+        return { checkbox: true, label: squeezed ? `${column.title || column.id} · hidden to fit` : column.title || column.id, checked: !hidden.has(id) && !squeezed, onChange: on => { if (on) { hidden.delete(id); if (squeezed) pinned.add(id); } else { hidden.add(id); pinned.delete(id); } persist(); header(); rows(); } };
+      })]);
     });
     toolbarExtra.push(chooser);
   }

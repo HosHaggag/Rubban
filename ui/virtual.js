@@ -19,3 +19,46 @@ export function covers(rendered, visible) {
   const [start, end] = rendered; const [visibleStart, visibleEnd] = visible;
   return start <= visibleStart && visibleEnd <= end;
 }
+
+// Column plan for a table wider than its panel. `cells` are the header cells in order:
+// { id, width (natural px), label (px the header text needs), min (px the content can live with,
+//   e.g. a usage bar; default: its natural width), protect (name, status: keep whole), give (lower
+//   gives way first; absent = never hidden), fixed (checkbox and menu cells) }.
+// In order: while the columns would not fit even at their `min` (96px for a long text column
+// without one), the column with the lowest `give` is hidden; then the rest narrow toward `min`, and
+// only when nothing more may be hidden, toward their header widths. Last, the protected columns
+// narrow (the name to 140px, then the status to its header). Returns the ids to hide and the
+// widths of the other cells.
+export function planColumns(cells, available) {
+  let kept = cells.map(cell => ({ ...cell }));
+  const hide = [];
+  const sum = list => list.reduce((total, cell) => total + cell.width, 0);
+  const shrink = floorOf => {
+    const over = sum(kept) - available;
+    if (over <= 0) return;
+    const room = kept.map(cell => Math.max(0, cell.width - floorOf(cell)));
+    const total = room.reduce((a, b) => a + b, 0);
+    const ratio = total ? Math.min(1, over / total) : 0;
+    kept.forEach((cell, index) => { cell.width -= room[index] * ratio; });
+  };
+  const free = cell => !cell.protect && !cell.fixed;
+  // What a free column can narrow to before anything is hidden: its `min`, else 96px for a long one.
+  const minOf = cell => (free(cell) ? Math.min(cell.width, cell.min ?? (cell.width > 120 ? 96 : cell.width)) : cell.width);
+  // Short columns (100px or less) stay whole: a pixel off shows as an ellipsis and saves nothing.
+  const labelFloor = cell => (free(cell) && cell.width > 100 ? Math.min(cell.width, Math.max(cell.label || 0, 48)) : cell.width);
+  if (sum(kept) <= available) {
+    const target = kept.find(cell => cell.id === 'name') || kept.find(free) || kept[0];
+    if (target) target.width += available - sum(kept);
+    return { hide, widths: kept.map(cell => cell.width) };
+  }
+  const order = kept.filter(cell => free(cell) && Number.isFinite(cell.give)).sort((a, b) => a.give - b.give);
+  for (const cell of order) {
+    if (kept.reduce((total, c) => total + minOf(c), 0) <= available) break;
+    kept = kept.filter(c => c !== cell); hide.push(cell.id);
+  }
+  shrink(minOf);
+  shrink(labelFloor);
+  shrink(cell => (cell.id === 'name' ? Math.min(cell.width, 140) : cell.width));
+  shrink(cell => (cell.protect ? Math.min(cell.width, Math.max(cell.label || 0, 64)) : cell.width));
+  return { hide, widths: kept.map(cell => cell.width) };
+}

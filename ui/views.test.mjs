@@ -84,3 +84,35 @@ test('niceMax rounds byte axes in powers of two and other axes in 1-2-5 steps', 
   assert.equal(niceMax(15.9), 20);
   assert.equal(niceMax(0), 1);
 });
+
+test('planColumns keeps name and status whole and hides the least important columns first', async () => {
+  const { planColumns } = await import('./virtual.js');
+  const total = list => Math.round(list.reduce((a, b) => a + b, 0));
+  const pods = [
+    { id: '', width: 28, fixed: true }, { id: 'name', width: 185, label: 70, protect: true }, { id: 'namespace', width: 92, label: 98 },
+    { id: 'containers', width: 86, label: 105, give: 5 }, { id: 'cpu', width: 104, label: 55, min: 76 }, { id: 'memory', width: 104, label: 82, min: 76 },
+    { id: 'ready', width: 60, label: 72, give: 6 }, { id: 'restarts', width: 71, label: 90 }, { id: 'node', width: 70, label: 63, give: 2 },
+    { id: 'qos', width: 74, label: 57, give: 1 }, { id: 'age', width: 47, label: 57, give: 4 }, { id: 'status', width: 135, label: 72, protect: true },
+    { id: '', width: 42, fixed: true }];
+  // 1280 wide window: only QoS gives way, and the usage bars narrow a little.
+  const wide = planColumns(pods, 1000);
+  assert.deepEqual(wide.hide, ['qos']);
+  assert.equal(total(wide.widths), 1000);
+  const kept = pods.filter(cell => !wide.hide.includes(cell.id));
+  assert.equal(wide.widths[kept.findIndex(c => c.id === 'name')], 185);
+  assert.equal(wide.widths[kept.findIndex(c => c.id === 'status')], 135);
+  // 1000 wide window: QoS, Node, Age, Containers and Ready give way, in that order; name and status whole.
+  const narrow = planColumns(pods, 720);
+  assert.deepEqual(narrow.hide, ['qos', 'node', 'age', 'containers', 'ready']);
+  const rest = pods.filter(cell => !narrow.hide.includes(cell.id));
+  assert.ok(total(narrow.widths) <= 720);
+  assert.equal(narrow.widths[rest.findIndex(c => c.id === 'name')], 185);
+  assert.equal(narrow.widths[rest.findIndex(c => c.id === 'status')], 135);
+  // It fits: nothing hidden, the spare room goes to the name.
+  const roomy = planColumns(pods, 1300);
+  assert.deepEqual(roomy.hide, []); assert.equal(roomy.widths[1], 185 + 1300 - 1098);
+  // Nothing may give way: protected columns narrow last, never below their floor.
+  const stuck = planColumns([{ id: 'name', width: 400, label: 60, protect: true }, { id: 'message', width: 600, label: 80 }, { id: 'status', width: 120, label: 60, protect: true }], 500);
+  assert.deepEqual(stuck.hide, []);
+  assert.ok(stuck.widths[0] >= 140 && stuck.widths[1] >= 80 && stuck.widths[2] >= 64);
+});
