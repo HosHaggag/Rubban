@@ -17,7 +17,7 @@ async function podEvents(selected, uid) {
   const response = await get('/api/events', { context: selected.context, namespace: selected.namespace || '*', ...(uid ? { fieldSelector: `involvedObject.uid=${uid}` } : {}) });
   return (response.items || []).sort((a, b) => eventTime(b) - eventTime(a));
 }
-const needsNodes = pods => pods.some(pod => (pod.status?.conditions || []).some(c => c.type === 'PodScheduled' && c.status === 'False'));
+const needsNodes = pods => pods.some(pod => (pod.status?.conditions || []).some(c => (c.type === 'PodScheduled' && c.status === 'False') || (c.type === 'Ready' && c.reason === 'NodeNotReady')));
 async function nodesFor(selected, pods) {
   if (!needsNodes(pods)) return [];
   try { return (await get('/api/resources', { context: selected.context, resource: 'nodes' })).items || []; } catch { return []; }

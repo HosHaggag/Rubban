@@ -104,3 +104,10 @@ test('autoscalers: missing target, missing request, no metrics API, pinned at ma
   const fromEvent = diagnoseHPA({ ...hpa(undefined), status: {} }, { events: [{ reason: 'FailedGetResourceMetric', type: 'Warning', message: 'failed to get cpu utilization: unable to get metrics for resource cpu: no metrics returned from resource metrics API', lastTimestamp: ago(1) }] });
   assert.match(fromEvent[0].hints[0], /no samples for its pods yet/);
 });
+
+test('claims: a missing StorageClass leads, even though the controller reports it as ProvisioningFailed', () => {
+  const events = [{ reason: 'ProvisioningFailed', type: 'Warning', message: 'storageclass.storage.k8s.io "fast-ssd" not found', lastTimestamp: ago(1) }];
+  const findings = diagnosePendingClaim(claim({ storageClassName: 'fast-ssd' }), { storageClasses: [sc('standard-rwo', { default: true })], events, now: NOW });
+  assert.deepEqual(findings.map(f => f.code), ['pvc-no-class']);
+  assert.match(findings[0].text, /`fast-ssd`.*\(it has `standard-rwo`\)/);
+});

@@ -140,7 +140,10 @@ export function waitsForFirstConsumer(pvc, classes, pods) {
 export function diagnosePendingClaim(pvc, { storageClasses = [], events = [], pods = [], now = Date.now() } = {}) {
   if (pvc?.status?.phase !== 'Pending' || pvc.metadata?.deletionTimestamp) return [];
   const newest = reason => events.filter(e => e.reason === reason).sort((a, b) => time(b.lastTimestamp || b.eventTime) - time(a.lastTimestamp || a.eventTime))[0];
-  const failed = newest('ProvisioningFailed');
+  // The controller reports a missing class as ProvisioningFailed too ('storageclass … "x" not found'):
+  // the class check below says it better, so that event is not repeated as a generic failure.
+  const failedEvent = newest('ProvisioningFailed');
+  const failed = failedEvent && !/storageclass[\w.]* "[^"]+" not found/i.test(failedEvent.message || '') ? failedEvent : null;
   const findings = [];
   if (failed) findings.push({ tone: 'bad', code: 'pvc-provisioning-failed', title: 'The volume could not be created', text: failed.message || 'ProvisioningFailed', hints: ['The provisioner\'s message says why: a quota, a parameter of the StorageClass, or a zone without capacity are common.'], actions: ['events'] });
   const asked = pvc.spec?.storageClassName;

@@ -113,6 +113,21 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   const specOf = name => [...containers, ...(pod.spec?.initContainers || [])].find(c => c.name === name) || {};
   const statuses = [...(status.initContainerStatuses || []).map(s => ({ ...s, init: true })), ...(status.containerStatuses || [])];
   const recent = [...events].sort((a, b) => new Date(b.lastTimestamp || b.eventTime || b.metadata?.creationTimestamp || 0) - new Date(a.lastTimestamp || a.eventTime || a.metadata?.creationTimestamp || 0));
+  // The node controller marks the pods of a node that stopped reporting not ready (reason NodeNotReady):
+  // the node is the cause, and readiness advice about the app would send the user the wrong way.
+  const podReadyCondition = (status.conditions || []).find(c => c.type === 'Ready');
+  if (podReadyCondition?.status === 'False' && podReadyCondition.reason === 'NodeNotReady' && status.phase !== 'Failed' && status.phase !== 'Succeeded') {
+    const nodeName = pod.spec?.nodeName || 'its node';
+    const node = nodes.find(n => n.metadata?.name === pod.spec?.nodeName);
+    const nodeReady = (node?.status?.conditions || []).find(c => c.type === 'Ready');
+    const gone = !node || !nodeReady || nodeReady.status === 'Unknown';
+    const toleration = (pod.spec?.tolerations || []).find(t => ['node.kubernetes.io/unreachable', 'node.kubernetes.io/not-ready'].includes(t.key) && t.tolerationSeconds !== undefined);
+    const seconds = toleration?.tolerationSeconds ?? 300;
+    return [{ tone: 'bad', code: 'pod-node-down', title: `Its node ${nodeName} ${node && !gone ? 'is not ready' : node ? 'stopped reporting' : 'is not ready'}`,
+      text: nodeReady ? `${nodeReady.message || nodeReady.reason}${nodeReady.lastTransitionTime ? ` (${ago(nodeReady.lastTransitionTime, now)})` : ''}` : `The node controller marked this pod not ready because ${nodeName} is not ready.`,
+      hints: [`The app may still be running there, but nothing reaches it. The pod is evicted ${seconds} s after the node became unreachable, and its controller creates a replacement on another node.`],
+      actions: ['events'], ...(node ? { open: { resource: 'nodes', item: node, label: `Open node ${nodeName}` } } : {}) }];
+  }
   if (status.reason === 'Evicted') findings.push({ tone: 'bad', code: 'evicted', title: 'Evicted from its node', text: status.message || 'The kubelet evicted this pod.', hints: ['Evictions usually mean the node ran short of memory or disk. The pod is not restarted; its controller creates a replacement elsewhere.'], actions: ['events'] });
   const preempted = (status.conditions || []).find(c => c.type === 'DisruptionTarget' && c.status === 'True' && c.reason === 'PreemptionByScheduler');
   const preemptedEvent = recent.find(e => e.reason === 'Preempted');

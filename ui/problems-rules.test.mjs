@@ -269,3 +269,10 @@ test('a preempted pod row says it was removed for a higher-priority pod', () => 
   const [p] = evaluate('pods', [pod('batch-1', { phase: 'Failed', conditions: [{ type: 'DisruptionTarget', status: 'True', reason: 'PreemptionByScheduler', message: 'default-scheduler: preempting to accommodate a higher priority pod' }], containerStatuses: [{ name: 'work', state: { terminated: { exitCode: 137, reason: 'Error' } } }] })], ctx());
   assert.equal(p.title, 'Removed for a higher-priority pod'); assert.equal(p.detail, 'default-scheduler: preempting to accommodate a higher priority pod');
 });
+
+test('pods marked not ready because their node is not ready say so', () => {
+  const stranded = pod('stranded-1', { phase: 'Running', conditions: [{ type: 'Ready', status: 'False', reason: 'NodeNotReady', lastTransitionTime: ago(10 * MIN) }] });
+  stranded.spec.nodeName = 'node-down';
+  const [p] = evaluate('pods', [stranded], ctx());
+  assert.equal(p.title, 'Its node is not ready'); assert.match(p.detail, /^node-down is not ready/);
+});

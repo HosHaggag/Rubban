@@ -149,3 +149,18 @@ test('scheduling: the scheduler\'s reasons are listed one per line, with the cha
   assert.equal(f.code, 'unschedulable');
   assert.deepEqual(f.hints, ['4 of 5 nodes: not enough free CPU for its requests', '1 of 5 nodes: a taint it does not tolerate (node-role.kubernetes.io/control-plane)', 'The biggest group (4 of 5 nodes): Lower its CPU request, free CPU (scale something down) or add nodes. The other nodes have other reasons, listed above.']);
 });
+
+test('a pod on a node that stopped reporting leads with the node, not with readiness advice', () => {
+  const stranded = { metadata: { name: 'stranded-6b7c8d9f5-x2k9p', namespace: 'incidents' }, spec: { nodeName: 'node-down', restartPolicy: 'Always', containers: [{ name: 'app', readinessProbe: { httpGet: { path: '/ready', port: 8080 } }, ports: [{ containerPort: 8080 }] }], tolerations: [{ key: 'node.kubernetes.io/unreachable', operator: 'Exists', effect: 'NoExecute', tolerationSeconds: 300 }] },
+    status: { phase: 'Running', conditions: [{ type: 'Ready', status: 'False', reason: 'NodeNotReady', lastTransitionTime: at(600) }], containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { running: { startedAt: at(7200) } } }] } };
+  const node = { metadata: { name: 'node-down' }, status: { conditions: [{ type: 'Ready', status: 'Unknown', reason: 'NodeStatusUnknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: at(1440) }] } };
+  const findings = diagnosePod(stranded, { nodes: [node], now: NOW });
+  assert.deepEqual(findings.map(f => f.code), ['pod-node-down']);
+  const [f] = findings;
+  assert.equal(f.title, 'Its node node-down stopped reporting');
+  assert.match(f.text, /Kubelet stopped posting node status\. \(24 min ago\)/);
+  assert.match(f.hints[0], /evicted 300 s after the node became unreachable/);
+  assert.equal(f.open.resource, 'nodes'); assert.equal(f.open.item, node);
+  // Without the node object the pod's own condition still says it.
+  assert.equal(diagnosePod(stranded, { now: NOW })[0].code, 'pod-node-down');
+});
