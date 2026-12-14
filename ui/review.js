@@ -3,6 +3,7 @@
 // review of exactly the text in the editor.
 import { el, button, post, task, toast, confirmAction, hooks } from './kit.js';
 import { parseUnified, renderUnified, fileCount } from './diff.js';
+import { runReview } from './review-core.js';
 
 const objectLabel = object => `${object.kind} ${object.name} (${object.created ? 'create' : object.changed ? 'update' : 'unchanged'})`;
 
@@ -32,9 +33,10 @@ export function reviewBar({ editor, target, confirmText, confirmName, onApplied,
     if (!yaml.trim()) throw new Error('Enter a YAML manifest first.');
     stale();
     results.replaceChildren(el('p', { class: 'muted', text: 'Asking the cluster what would change…' }));
-    const answer = await post('/api/apply/preview', { ...target, yaml }, { context: target.context });
-    // Typing while the review ran: it no longer describes the editor.
-    if (editor.value !== yaml) { results.replaceChildren(el('div', { class: 'callout info', text: 'The manifest changed during the review. Review it again.' })); return; }
+    const outcome = await runReview({ yaml, request: text => post('/api/apply/preview', { ...target, yaml: text }, { context: target.context }), current: () => editor.value });
+    if (outcome.kind === 'stale') { results.replaceChildren(el('div', { class: 'callout info', text: 'The manifest changed during the review. Review it again.' })); return; }
+    if (outcome.kind === 'error') { results.replaceChildren(el('div', { class: 'callout error review-error' }, el('strong', { text: 'The review failed. ' }), el('pre', { class: 'review-error-text', text: outcome.message }))); return; }
+    const answer = outcome.answer;
     show(answer);
     if (!answer.error && answer.changed && answer.previewHash) {
       const count = fileCount(parseUnified(answer.diff)) || answer.objects?.length || 1;
