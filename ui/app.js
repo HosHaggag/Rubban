@@ -37,9 +37,12 @@ import { createCommandBar } from './commands-palette.js';
 import { setupRollouts } from './rollouts.js';
 import { canSnapshotProblem, snapshotProblem, snapshotCommand } from './snapshot.js';
 import { rightsizingPage, startRightsizingSampler } from './rightsizing.js';
+import { createVolumeUsage } from './volumes.js';
 
 const usage = createUsage({ api });
 hooks.usage = usage;
+const volumes = createVolumeUsage({ api });
+hooks.volumes = volumes;
 startRightsizingSampler(usage);
 const activeTab = () => state.tabs.find(tab => tab.id === state.active) || state.tabs[0];
 // Tabs work like a browser's: each one remembers its cluster, namespace and view, so two clusters
@@ -318,6 +321,7 @@ function renderTabs() {
 // ---- Problems inbox -----------------------------------------------------------------------------
 const problemsStore = createProblemStore({
   liveList, readStore, writeStore,
+  fetchVolumes: (context, signal) => api('/api/volumes', { query: { context }, signal }),
   hasArgo: context => Boolean(cacheOf(context).crds?.some(crd => crd.metadata?.name === 'applications.argoproj.io')),
   onChange: () => problemsChanged(),
 });
@@ -1037,6 +1041,7 @@ async function resourcePage(tab) {
   if (withPods) liveList({ resource: 'pods', namespace: podScopeFor(resource) || state.namespace, signal, resync, onStatus: value => status.track('pods', value), onData: pods => { ctx.setPods(pods); refreshRows(); }, onError: () => { ctx.setPods(null); refreshRows(); } });
   queueMicrotask(() => { if (throttle && items.length) { clearTimeout(throttle); throttle = null; view.update(items); renderStrip(); } });
   if (withUsage) usage.onChange(refreshRows, signal);
+  if (resource === 'persistentvolumeclaims') { ctx.volumes = volumes; volumes.watch(state.context, signal); volumes.onChange(refreshRows, signal); }
   tickAges([view], signal);
   return root;
 }

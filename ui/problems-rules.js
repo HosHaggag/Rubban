@@ -5,6 +5,7 @@
 // detail, since } with id = context|resource|namespace|name|rule, stable while the problem lasts.
 
 import { formatDuration } from './format.js';
+import { volumeProblem } from './volumes-core.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -85,6 +86,11 @@ function jobProblems(job, ctx) {
 }
 
 function pvcProblems(pvc, ctx) {
+  if (pvc.status?.phase === 'Bound') {
+    // ctx.volume(namespace, name) is the kubelet's usage of the claim, when it could be read.
+    const full = volumeProblem(ctx.volume?.(meta(pvc).namespace, meta(pvc).name));
+    return full ? [make(ctx, 'persistentvolumeclaims', pvc, 'full', full.severity, full.title, full.detail)] : [];
+  }
   if (pvc.status?.phase !== 'Pending' || ctx.now - time(meta(pvc).creationTimestamp) <= GRACE) return [];
   return [make(ctx, 'persistentvolumeclaims', pvc, 'pending', 'warning', 'Claim pending', `Not bound after ${formatDuration(ctx.now - time(meta(pvc).creationTimestamp))}`, meta(pvc).creationTimestamp)];
 }

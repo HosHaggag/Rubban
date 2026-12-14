@@ -143,3 +143,17 @@ test('containers the runtime cannot start are critical, as the Diagnosis says', 
     assert.equal(problem?.severity, 'critical', reason); assert.equal(problem.title, reason);
   }
 });
+
+test('a bound claim that is filling up warns at 85 % and is critical at 95 %, bytes or inodes', () => {
+  const GB = 1e9;
+  const claim = { metadata: { name: 'data-db-0', namespace: 'db', creationTimestamp: ago(60 * MIN) }, status: { phase: 'Bound' } };
+  const usage = { 'db/data-db-0': { namespace: 'db', name: 'data-db-0', usedBytes: 46 * GB, capacityBytes: 50 * GB, availableBytes: 4 * GB, inodesUsed: 10, inodes: 1000, inodesFree: 990 } };
+  const withUsage = extra => ctx({ volume: (ns, name) => usage[`${ns}/${name}`] || null, ...extra });
+  const [warn] = evaluate('persistentvolumeclaims', [claim], withUsage());
+  assert.equal(warn.severity, 'warning'); assert.equal(warn.title, 'Volume filling up'); assert.match(warn.detail, /^92% full/);
+  usage['db/data-db-0'].usedBytes = 48 * GB;
+  assert.equal(evaluate('persistentvolumeclaims', [claim], withUsage())[0].severity, 'critical');
+  usage['db/data-db-0'] = { ...usage['db/data-db-0'], usedBytes: 1 * GB, inodesUsed: 960, inodesFree: 40 };
+  assert.match(evaluate('persistentvolumeclaims', [claim], withUsage())[0].detail, /96% of its inodes/);
+  assert.deepEqual(evaluate('persistentvolumeclaims', [claim], ctx()), [], 'no usage, no problem');
+});

@@ -142,3 +142,25 @@ test('destroy stops everything', () => {
   assert.equal(signal.aborted, true);
   assert.deepEqual(h.store.contexts(), []);
 });
+
+test('volume usage is read once a minute per open cluster and feeds the claim rule', async () => {
+  const asked = [];
+  let clock = Date.parse('2026-05-01T12:00:00Z');
+  const timers = []; const feeds = [];
+  const store = createProblemStore({
+    liveList: options => feeds.push(options), now: () => clock,
+    setTimer: (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; },
+    clearTimer: id => { if (timers[id - 1]) timers[id - 1].live = false; },
+    fetchVolumes: async context => { asked.push(context); return { permitted: true, items: [{ namespace: 'db', name: 'data', usedBytes: 97, capacityBytes: 100, availableBytes: 3 }] }; },
+  });
+  store.sync(['prod']); store.contextRendered('prod');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(asked, ['prod']);
+  feeds.find(f => f.resource === 'persistentvolumeclaims').onData([{ metadata: { name: 'data', namespace: 'db', creationTimestamp: '2026-05-01T10:00:00Z' }, status: { phase: 'Bound' } }]);
+  for (const timer of [...timers]) if (timer.live && timer.ms === 200) { timer.live = false; timer.fn(); }
+  assert.equal(store.all()[0].title, 'Volume almost full');
+  const poll = timers.find(t => t.live && t.ms === 60_000);
+  assert.ok(poll, 'the next read is a minute away');
+  store.sync([]);
+  assert.equal(poll.live, false, 'closing the cluster stops the reads');
+});

@@ -3,7 +3,7 @@
 import { state, hooks, el, button, badge, info, loading, get, post, table, dl, link, chips, section, age, dateText, statusOf, liveKey, task, toast, confirmAction, makeForm, modal, copyButton, targetOf } from './kit.js';
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, selectorText, formatDuration, certificateSummary } from './format.js';
 import { meter } from './charts.js';
-import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath } from './kinds.js';
+import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell } from './kinds.js';
 import { rowMenu, forwardDialog, logsFor, shell, rollback, setDefaultClass, kubeconfigDialog, openExternal } from './ops.js';
 import { muted, refLink, kindRef, metaSection, conditionsList, tolerationsTable, simpleTable, jsonBlock, affinitySummary, consumption, podsSection, metricsView } from './detail-common.js';
 import { podQueries, namespaceQueries, nodeQueries, pvcQueries, ingressQueries, podPattern } from './promql.js';
@@ -653,6 +653,7 @@ function pvcOverview(selected) {
       ['Status', badge(...statusOf(pvc))],
       ['Storage class', spec.storageClassName ? refLink('StorageClass', spec.storageClassName) : 'Default / none'],
       ['Requested', memText(spec.resources?.requests?.storage)], ['Capacity', pvc.status?.capacity?.storage ? memText(pvc.status.capacity.storage) : ''],
+      ['Used', hooks.volumes?.get(pvc.metadata?.namespace, pvc.metadata?.name) ? volumeCell(hooks.volumes.get(pvc.metadata.namespace, pvc.metadata.name)) : ''],
       ['Access modes', (spec.accessModes || []).join(', ')], ['Volume mode', spec.volumeMode || 'Filesystem'],
       ['Volume', spec.volumeName ? refLink('PersistentVolume', spec.volumeName) : el('span', { class: 'warn-text', text: 'Not bound yet' })],
       ['Selector', spec.selector ? selectorText(spec.selector) : ''], ['Data source', spec.dataSource ? `${spec.dataSource.kind} ${spec.dataSource.name}` : ''],

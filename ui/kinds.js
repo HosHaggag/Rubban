@@ -5,6 +5,7 @@ import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPer
 export { jsonPath };
 import { indexPods } from './usage.js';
 import { workloadState, replicaCounts } from './health.js';
+import { volumeFill, usedText } from './volumes-core.js';
 
 // ---- Kind ↔ resource mapping ------------------------------------------------------------------
 const CORE_KINDS = {
@@ -45,7 +46,8 @@ export function pageContext(usage) {
     // null means the pod list is unavailable (for example RBAC), which renders as '—' rather than 0.
     setPods(list) { index = indexPods(list || []); podVersion++; ctx.podsReady = Array.isArray(list); },
     get index() { return index; },
-    version: () => `${usage?.version ?? 0}.${podVersion}`,
+    volumes: null, // the volume usage store, on the PersistentVolumeClaims list
+    version: () => `${usage?.version ?? 0}.${podVersion}.${ctx.volumes?.version ?? 0}`,
     podsFor(item) {
       const kind = item.kind;
       if (kind === 'Namespace') return index.inNamespace(item.metadata?.name);
@@ -409,9 +411,24 @@ const routeColumns = () => [nameColumn, namespaceColumn,
 
 // ---- Storage ----------------------------------------------------------------------------------
 const pvcSize = item => item.status?.capacity?.storage || item.spec?.resources?.requests?.storage;
+// A claim's fill: "41 GiB of 50 GiB" over a bar, coloured from 85 % (warning) and 95 % (critical).
+const VOLUME_LEVEL = { warning: 'warn', critical: 'bad' };
+export function volumeCell(usage) {
+  const fill = volumeFill(usage);
+  if (!fill || !Number.isFinite(fill.fraction)) return muted('—');
+  return el('div', { class: 'usage-cell' }, el('span', { class: 'usage-value', text: usedText(usage) || `${Math.floor(fill.fraction * 100)}% of inodes` }),
+    el('span', { class: 'usage-bar' }, el('span', { class: 'usage-fill', 'data-level': VOLUME_LEVEL[fill.level] || 'good', style: `width:${Math.min(100, fill.fraction * 100).toFixed(1)}%` })));
+}
+function volumeTooltip(store, item) {
+  const usage = store?.get(item.metadata?.namespace, item.metadata?.name);
+  if (!usage) return store?.permitted === false ? store.message : store?.message || 'Not reported by the kubelet (claim not mounted, or its node could not be read).';
+  const fill = volumeFill(usage);
+  return [`${usedText(usage)} (${Math.floor((fill.bytes || 0) * 100)}%), ${formatBytes(usage.availableBytes)} free`, usage.inodes ? `Inodes: ${usage.inodesUsed} of ${usage.inodes} used` : '', `Read from node ${usage.node}`].filter(Boolean).join('\n');
+}
 const pvcColumns = ctx => [nameColumn, namespaceColumn,
   { id: 'storageClass', title: 'Storage class', render: item => item.spec?.storageClassName || '—', sort: item => item.spec?.storageClassName },
   { id: 'size', title: 'Size', class: 'num', render: item => { const bytes = parseMemory(pvcSize(item)); return Number.isFinite(bytes) ? formatBytes(bytes) : pvcSize(item) || '—'; }, sort: item => parseMemory(pvcSize(item)), tooltip: item => pvcSize(item) || '' },
+  { id: 'used', title: 'Used', render: item => volumeCell(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name)), sort: item => volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.fraction ?? NaN, tooltip: item => volumeTooltip(ctx.volumes, item) },
   { id: 'pods', title: 'Pods', class: 'wrap', render: item => (ctx.podsReady ? joinLimited(ctx.podsFor(item).map(p => p.metadata.name), 2) || '—' : '—'), sort: item => ctx.podsFor(item).length },
   { id: 'volume', title: 'Volume', class: 'wrap', hidden: true, render: item => item.spec?.volumeName || '—' },
   { id: 'accessModes', title: 'Access modes', hidden: true, render: item => (item.spec?.accessModes || []).join(', ') || '—' },

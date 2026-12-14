@@ -7,8 +7,10 @@ const TICK_MS = 30_000;
 const RETRY_MS = 30_000;
 const SNOOZE_MS = 60 * 60_000;
 const SNOOZE_KEY = 'rubban.problems.snoozed';
+const VOLUMES_MS = 60_000;
 
-export function createProblemStore({ liveList, hasArgo = () => false, readStore = (key, fallback) => fallback, writeStore = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onChange = () => {} }) {
+
+export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = () => false, readStore = (key, fallback) => fallback, writeStore = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onChange = () => {} }) {
   const entries = new Map(); // context -> { abort, raw: Map(resource -> items), seen: Map(id -> ms), errors: Map(resource -> error), subscribed, problems, retry: Map }
   const rendered = new Set();
   let wanted = new Set();
@@ -22,7 +24,7 @@ export function createProblemStore({ liveList, hasArgo = () => false, readStore 
     if (!entry) return;
     const asked = new Set();
     const at = now();
-    const ctx = { context, now: at, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
+    const ctx = { context, now: at, volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
     const problems = [];
     for (const [resource, items] of entry.raw) problems.push(...evaluate(resource, items, ctx));
     for (const id of [...entry.seen.keys()]) if (!asked.has(id)) entry.seen.delete(id);
@@ -56,9 +58,22 @@ export function createProblemStore({ liveList, hasArgo = () => false, readStore 
       } });
   }
 
+  // How full the claims are: GET /api/volumes once a minute while the cluster has a tab. A cluster
+  // that refuses it (no nodes/proxy) is not asked again.
+  function pollVolumes(context, entry) {
+    if (!fetchVolumes || entry.abort.signal.aborted) return;
+    fetchVolumes(context, entry.abort.signal).then(data => {
+      if (entries.get(context) !== entry) return;
+      entry.volumes = new Map((data?.items || []).map(item => [`${item.namespace}/${item.name}`, item]));
+      schedule();
+      if (data?.permitted !== false) entry.retry.set('volumes', setTimer(() => pollVolumes(context, entry), VOLUMES_MS));
+    }, () => { if (entries.get(context) === entry && !entry.abort.signal.aborted) entry.retry.set('volumes', setTimer(() => pollVolumes(context, entry), VOLUMES_MS)); });
+  }
+
   function start(context) {
-    const entry = { abort: new AbortController(), raw: new Map(), seen: new Map(), errors: new Map(), subscribed: 0, problems: [], retry: new Map(), argo: false };
+    const entry = { abort: new AbortController(), raw: new Map(), seen: new Map(), errors: new Map(), subscribed: 0, problems: [], retry: new Map(), argo: false, volumes: null };
     entries.set(context, entry);
+    pollVolumes(context, entry);
     for (const resource of RESOURCES) {
       if (resource === 'applications.argoproj.io') { if (!hasArgo(context)) continue; entry.argo = true; }
       entry.subscribed++;
