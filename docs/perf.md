@@ -17,8 +17,13 @@ app and namespace, warning events for the crash-looping and pending pods, one De
 replica count, a failed Job of a CronJob, a pending volume claim, and metrics-server usage for pods
 and nodes, and it answers the access reviews the Settings access check sends (allowed, for a fixed
 user). `-pods-only` serves the pods alone, as before. Not served: Helm releases, Argo CD,
-RabbitMQ, Prometheus, logs, exec and writes other than
-eviction, so those views show their "not available" states.
+RabbitMQ, Prometheus, logs and exec, so those views show their "not available" states.
+
+Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
+apply`/`diff` can be tried against it: create, replace, merge and strategic merge patches (lists of
+named items merged by name), server-side apply, delete, `dryRun=All`, aggregated discovery with its
+media type, and an OpenAPI v3 index that declares server-side field validation (there is no schema,
+so the server does not check field names).
 
 ```bash
 go run ./cmd/fakeapi -pods 2000 -namespaces 20 -churn 50 -kubeconfig /tmp/fakeapi.kubeconfig

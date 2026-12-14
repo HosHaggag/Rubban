@@ -128,6 +128,19 @@ func send(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// sendDiscovery answers aggregated discovery. A client that asked for it by media type (kubectl,
+// client-go) only takes the body as aggregated when the Content-Type says so; otherwise it reads it
+// as the legacy APIVersions and finds no kinds at all.
+func sendDiscovery(w http.ResponseWriter, r *http.Request, body Object) {
+	if strings.Contains(r.Header.Get("Accept"), "as=APIGroupDiscoveryList") {
+		w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
+		w.WriteHeader(200)
+		_ = json.NewEncoder(w).Encode(body)
+		return
+	}
+	send(w, 200, body)
+}
+
 func discoveryResource(name, kind, scope string, verbs []any, group string) Object {
 	return Object{"resource": name, "responseKind": Object{"group": group, "version": "v1", "kind": kind}, "scope": scope,
 		"singularResource": strings.ToLower(kind), "verbs": verbs}
@@ -167,6 +180,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.serveSelfReview(w, r, path)
 		return
 	}
+	if path == "/openapi/v3" || strings.HasPrefix(path, "/openapi/v3/") {
+		s.serveOpenAPI(w, path)
+		return
+	}
 	switch path {
 	case "/version":
 		// helm and `kubectl version` ask for this before anything else.
@@ -177,7 +194,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			send(w, 200, Object{"kind": "APIVersions", "versions": []any{"v1"}})
 			return
 		}
-		send(w, 200, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []any{
+		sendDiscovery(w, r, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []any{
 			Object{"metadata": Object{}, "versions": []any{Object{"version": "v1", "resources": append([]any{
 				discoveryResource("configmaps", "ConfigMap", "Namespaced", verbs, ""),
 				discoveryResource("secrets", "Secret", "Namespaced", verbs, ""),
@@ -200,7 +217,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			Object{"metadata": Object{"name": "apps"}, "versions": []any{Object{"version": "v1", "resources": append([]any{deployments}, s.extraDiscovery("apps")...)}}},
 			Object{"metadata": Object{"name": "events.k8s.io"}, "versions": []any{Object{"version": "v1", "resources": []any{discoveryResource("events", "Event", "Namespaced", verbs, "events.k8s.io")}}}},
 		}
-		send(w, 200, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": append(items, s.extraGroups()...)})
+		sendDiscovery(w, r, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": append(items, s.extraGroups()...)})
 		return
 	case "/api/v1":
 		if legacy {
@@ -251,6 +268,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if forbidden || watchForbidden {
 		send(w, 403, Object{"kind": "Status", "code": 403, "reason": "Forbidden", "message": fmt.Sprintf("%s is forbidden: User \"tester\" cannot list resource \"%s\"", plural, plural)})
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		s.write(w, r, info, namespace, plural, name)
 		return
 	}
 	s.mu.Lock()
