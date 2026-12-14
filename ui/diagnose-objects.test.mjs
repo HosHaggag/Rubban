@@ -111,3 +111,10 @@ test('claims: a missing StorageClass leads, even though the controller reports i
   assert.deepEqual(findings.map(f => f.code), ['pvc-no-class']);
   assert.match(findings[0].text, /`fast-ssd`.*\(it has `standard-rwo`\)/);
 });
+
+test('a ReplicaSet pod belongs to its Deployment even without the pod-template-hash label', () => {
+  const p = { metadata: { name: 'app-0-7c66c444db-x2k9p', namespace: 'ns-00', ownerReferences: [{ kind: 'ReplicaSet', name: 'app-0-7c66c444db', controller: true }] } };
+  assert.deepEqual(workloadOf(p), { kind: 'Deployment', name: 'app-0', namespace: 'ns-00' });
+  const bare = { metadata: { name: 'x', namespace: 'ns-00', ownerReferences: [{ kind: 'ReplicaSet', name: 'standalone', controller: true }] } };
+  assert.deepEqual(workloadOf(bare), { kind: 'ReplicaSet', name: 'standalone', namespace: 'ns-00' }, 'a ReplicaSet name without a hash stays a ReplicaSet');
+});

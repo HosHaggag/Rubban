@@ -13,6 +13,9 @@ export function workloadOf(pod) {
   if (!owner) return null;
   const hash = pod.metadata.labels?.['pod-template-hash'];
   if (owner.kind === 'ReplicaSet' && hash && owner.name.endsWith(`-${hash}`)) return { kind: 'Deployment', name: owner.name.slice(0, -hash.length - 1), namespace: pod.metadata.namespace };
+  // Without the label, a Deployment's ReplicaSet is still named <deployment>-<hash of 6 to 10 characters, with a digit>.
+  const named = owner.kind === 'ReplicaSet' && !hash ? owner.name.match(/^(.+)-(?=[a-z0-9]*\d)[a-z0-9]{6,10}$/) : null;
+  if (named) return { kind: 'Deployment', name: named[1], namespace: pod.metadata.namespace };
   return { kind: owner.kind, name: owner.name, namespace: pod.metadata.namespace };
 }
 
