@@ -21,7 +21,7 @@
 .rollout-head{display:flex;align-items:center;gap:6px;min-width:0}
 .rollout-cluster{display:inline-flex;flex:none}
 .rollout-cluster svg{width:14px;height:14px}
-.rollout-title{flex:1 1 auto;display:block;min-width:0;padding:2px 3px;border:0;background:transparent;color:var(--strong);font:500 12.5px var(--mono);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rollout-title{flex:1 1 auto;display:block;min-width:0;padding:2px 3px;border:0;background:transparent;color:var(--strong);font:500 12.5px var(--mono);font-variant-ligatures:none;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rollout-title:hover{background:transparent;text-decoration:underline}
 .rollout-sub{margin:0 0 0 23px;color:var(--muted);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rollout-card.collapsed .rollout-sub{display:none}
@@ -41,7 +41,7 @@
 .tone-warn .rollout-state{color:var(--warn-text)}
 .tone-bad .rollout-state{color:var(--bad-text)}
 .rollout-when{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rollout-rev{flex:none;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.rollout-rev{flex:none;font-family:var(--mono);font-variant-ligatures:none;font-size:10.5px;color:var(--muted)}
 
 .rollout-bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--track)}
 .rollout-seg{display:block;height:100%;min-width:3px}
@@ -53,13 +53,13 @@
 
 .rollout-body{margin-top:8px}
 .rollout-counts{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px}
-.rollout-count b{color:var(--strong);font-weight:600;font-family:var(--mono);font-size:10.5px}
+.rollout-count b{color:var(--strong);font-weight:600;font-family:var(--mono);font-variant-ligatures:none;font-size:10.5px}
 .rollout-count.short b{color:var(--warn-text)}
 .rollout-detail{margin:6px 0 0;line-height:1.5;color:var(--text);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
 .rollout-detail b{color:var(--strong);font-weight:600}
 .tone-bad .rollout-detail{color:var(--strong)}
 .rollout-hint{margin:4px 0 0;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
-.rollout-detail code,.rollout-hint code{font-family:var(--mono);font-size:10.5px;background:var(--chip);padding:0 3px;border-radius:3px}
+.rollout-detail code,.rollout-hint code{font-family:var(--mono);font-variant-ligatures:none;font-size:10.5px;background:var(--chip);padding:0 3px;border-radius:3px}
 .rollout-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .rollout-actions .compact{padding:4px 9px;font-size:11px}
 

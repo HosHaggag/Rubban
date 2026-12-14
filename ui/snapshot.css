@@ -5,14 +5,14 @@
 .snapshot-steps{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--well)}
 .snapshot-step{display:grid;grid-template-columns:18px minmax(160px,auto) 1fr auto;align-items:baseline;gap:8px;padding:7px 12px;font-size:12px;border-bottom:1px solid var(--line-soft)}
 .snapshot-step:last-child{border-bottom:0}
-.snapshot-glyph{font:600 12px var(--mono);text-align:center;color:var(--dim)}
+.snapshot-glyph{font:600 12px var(--mono);font-variant-ligatures:none;text-align:center;color:var(--dim)}
 .snapshot-step.running .snapshot-glyph{color:var(--info)}
 .snapshot-step.done .snapshot-glyph{color:var(--good)}
 .snapshot-step.failed .snapshot-glyph{color:var(--warn)}
 .snapshot-step-label{color:var(--strong);font-weight:500}
 .snapshot-step-note{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .snapshot-step.failed .snapshot-step-note{color:var(--warn-text);white-space:normal}
-.snapshot-step-time{color:var(--dim);font:11px var(--mono)}
+.snapshot-step-time{color:var(--dim);font:11px var(--mono);font-variant-ligatures:none}
 .snapshot-options{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:0 0 10px;border-bottom:1px solid var(--line-soft);margin-bottom:8px}
 .snapshot-options select{width:auto;min-width:96px}
 .snapshot-relog{font-size:12px}

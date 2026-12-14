@@ -49,12 +49,12 @@
 .health-bad .topo-status,.missing .topo-status{fill:var(--bad-text)}
 .topo-name{font:600 12.5px var(--font);fill:var(--strong)}
 .topo-detail{font:400 11px var(--font);fill:var(--muted)}
-.topo-hostname{font:400 10.5px var(--mono);fill:var(--cell)}
+.topo-hostname{font:400 10.5px var(--mono);font-variant-ligatures:none;fill:var(--cell)}
 .topo-pod{stroke:none}
 .topo-pod.pod-good{fill:var(--good)}
 .topo-pod.pod-warn{fill:var(--warn)}
 .topo-pod.pod-bad{fill:var(--bad)}
-.topo-pods-text{font:500 10px var(--mono);fill:var(--dim);text-anchor:end}
+.topo-pods-text{font:500 10px var(--mono);font-variant-ligatures:none;fill:var(--dim);text-anchor:end}
 /* A reference to something that does not exist. */
 .topo-node.missing .topo-card{fill:var(--bg);stroke:var(--bad);stroke-dasharray:5 4;stroke-width:1.4}
 .topo-node.missing .topo-glyph path{stroke:var(--bad)}
@@ -90,7 +90,7 @@
 .topo-zoom{position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:4px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
 .topo-zoom-button{min-width:28px;padding:3px 8px;background:transparent;border-color:transparent;color:var(--text)}
 .topo-zoom-button:hover{background:var(--hover);border-color:transparent}
-.topo-zoom-level{font:500 10.5px var(--mono);color:var(--muted);min-width:38px;text-align:center}
+.topo-zoom-level{font:500 10.5px var(--mono);font-variant-ligatures:none;color:var(--muted);min-width:38px;text-align:center}
 .topo-legend{position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:3px}
 .topo-legend-toggle{padding:3px 8px;font-size:11px}
 .topo-legend-body{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:0 10px 0 4px;font-size:11px;color:var(--muted)}

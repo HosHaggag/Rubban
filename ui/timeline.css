@@ -10,7 +10,7 @@
 .chip-button.tl-cat .tl-svg{width:12px;height:12px}
 .chip-button.tl-cat.on{color:var(--strong);border-color:var(--line-strong);background:var(--panel-2)}
 .chip-button.tl-cat:not(.on){text-decoration:line-through;opacity:.65}
-.tl-chip-count{font:500 10.5px var(--mono);color:var(--muted)}
+.tl-chip-count{font:500 10.5px var(--mono);font-variant-ligatures:none;color:var(--muted)}
 .tl-svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 /* Focus from the Problems page. */
@@ -30,7 +30,7 @@
 .tl-bar-warn{display:block;width:100%;background:var(--bad);border-radius:1px;margin-bottom:1px}
 .tl-mark{position:absolute;top:0;left:50%;width:6px;height:6px;margin-left:-3px;border-radius:50%;background:var(--teal)}
 .tl-problem-mark{position:absolute;top:-4px;bottom:-2px;width:0;border-left:2px dashed var(--bad);pointer-events:none}
-.tl-axis{display:flex;justify-content:space-between;font:10.5px var(--mono);color:var(--dim);padding-top:3px}
+.tl-axis{display:flex;justify-content:space-between;font:10.5px var(--mono);font-variant-ligatures:none;color:var(--dim);padding-top:3px}
 .tl-notes{font-size:11.5px;color:var(--muted);margin:0 0 6px}
 .tl-sources summary{cursor:pointer;color:var(--warn-text)}
 .tl-sources ul{margin:4px 0 0;padding-left:18px}
@@ -45,7 +45,7 @@
 .tl-entry.focused{border-left-color:var(--accent);background:var(--accent-soft)}
 .tl-entry.focused .kind-tag{box-shadow:inset 0 0 0 1px var(--line-strong)}
 .tl-entry.tl-target{outline:1px solid var(--accent);outline-offset:-1px}
-.tl-time{display:flex;flex-direction:column;font:11.5px var(--mono);color:var(--cell);line-height:1.3}
+.tl-time{display:flex;flex-direction:column;font:11.5px var(--mono);font-variant-ligatures:none;color:var(--cell);line-height:1.3}
 .tl-time small{font:10.5px var(--font);color:var(--dim)}
 .tl-icon{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--chip);color:var(--muted)}
 .tl-icon.cat-rollouts{color:var(--teal)}
@@ -84,7 +84,7 @@
 .tl-diff-head{margin-top:6px;font-size:11.5px}
 .tl-detail .diff-sbs{max-height:420px}
 .tl-progress{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;color:var(--text)}
-.tl-progress-time{display:inline-block;width:70px;font:11px var(--mono);color:var(--dim)}
+.tl-progress-time{display:inline-block;width:70px;font:11px var(--mono);font-variant-ligatures:none;color:var(--dim)}
 .tl-more{display:flex;justify-content:center;padding:12px}
 
 @media (max-width:1180px){
