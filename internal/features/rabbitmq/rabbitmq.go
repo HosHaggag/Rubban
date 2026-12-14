@@ -1,4 +1,7 @@
-package server
+// Package rabbitmq finds RabbitMQ management services in a cluster, reads their credentials and
+// opens their consoles through a port forward: GET /api/rabbitmq, POST /api/rabbitmq/credentials
+// and /api/rabbitmq/open.
+package rabbitmq
 
 import (
 	"context"
@@ -10,9 +13,17 @@ import (
 	"strings"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/features/forwards"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
+
+// backend is what this package needs from the server.
+type backend interface {
+	server.Cluster
+	server.Secrets
+}
 
 // RabbitMQ management consoles in the cluster: find them, resolve the initial (default) login the
 // deployment was created with, and open the console through a port forward plus an embed proxy.
@@ -340,8 +351,8 @@ type rabbitCandidate struct {
 	headless   bool
 }
 
-func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace string) ([]rabbitInstance, error) {
-	list, err := b.ListObjects(ctx, kubeContext, "services", namespace, ListOptions{})
+func rabbitDiscover(b backend, ctx context.Context, kubeContext, namespace string) ([]rabbitInstance, error) {
+	list, err := b.ListObjects(ctx, kubeContext, "services", namespace, server.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +388,7 @@ func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace str
 		selector := rabbitSelectorText(kobj.ObjOf(kobj.ObjOf(c.service["spec"])["selector"]))
 		var pods []kobj.Obj
 		if selector != "" {
-			if podList, err := b.ListObjects(ctx, kubeContext, "pods", ns, ListOptions{LabelSelector: selector}); err == nil {
+			if podList, err := b.ListObjects(ctx, kubeContext, "pods", ns, server.ListOptions{LabelSelector: selector}); err == nil {
 				for _, p := range kobj.ListOf(podList["items"]) {
 					if m := kobj.ObjOf(p); m != nil {
 						pods = append(pods, m)
@@ -427,8 +438,8 @@ func (b *Backend) rabbitDiscover(ctx context.Context, kubeContext, namespace str
 	return instances, nil
 }
 
-func (b *Backend) rabbitInstanceFor(ctx context.Context, kubeContext, namespace, service string) (rabbitInstance, error) {
-	instances, err := b.rabbitDiscover(ctx, kubeContext, namespace)
+func rabbitInstanceFor(b backend, ctx context.Context, kubeContext, namespace, service string) (rabbitInstance, error) {
+	instances, err := rabbitDiscover(b, ctx, kubeContext, namespace)
 	if err != nil {
 		return rabbitInstance{}, err
 	}
@@ -455,7 +466,7 @@ func rmqBase64(value any) string {
 	return strings.ToValidUTF8(string(data), "�")
 }
 
-func (b *Backend) rabbitResolveValue(ctx context.Context, kubeContext, namespace string, source *rabbitSource) (string, error) {
+func rabbitResolveValue(b backend, ctx context.Context, kubeContext, namespace string, source *rabbitSource) (string, error) {
 	if source == nil {
 		return "", nil
 	}
@@ -496,15 +507,15 @@ type rabbitCredentials struct {
 	} `json:"source"`
 }
 
-func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace, service string) (rabbitCredentials, error) {
+func rabbitCredentialsOf(b backend, ctx context.Context, kubeContext, namespace, service string) (rabbitCredentials, error) {
 	var out rabbitCredentials
-	instance, err := b.rabbitInstanceFor(ctx, kubeContext, namespace, service)
+	instance, err := rabbitInstanceFor(b, ctx, kubeContext, namespace, service)
 	if err != nil {
 		return out, err
 	}
 	var pod kobj.Obj
 	if instance.Pod != "" {
-		list, err := b.ListObjects(ctx, kubeContext, "pods", namespace, ListOptions{FieldSelector: "metadata.name=" + instance.Pod})
+		list, err := b.ListObjects(ctx, kubeContext, "pods", namespace, server.ListOptions{FieldSelector: "metadata.name=" + instance.Pod})
 		if err != nil {
 			return out, err
 		}
@@ -526,10 +537,10 @@ func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace,
 			}
 		}
 	}
-	if out.Username, err = b.rabbitResolveValue(ctx, kubeContext, namespace, plan.Username); err != nil {
+	if out.Username, err = rabbitResolveValue(b, ctx, kubeContext, namespace, plan.Username); err != nil {
 		return out, err
 	}
-	if out.Password, err = b.rabbitResolveValue(ctx, kubeContext, namespace, plan.Password); err != nil {
+	if out.Password, err = rabbitResolveValue(b, ctx, kubeContext, namespace, plan.Password); err != nil {
 		return out, err
 	}
 	out.Source.Username = rabbitDescribeSource(plan.Username)
@@ -538,7 +549,7 @@ func (b *Backend) rabbitCredentials(ctx context.Context, kubeContext, namespace,
 }
 
 func init() {
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		switch {
 		case q.Method == "GET" && q.Route == "/api/rabbitmq":
 			kubeContext, err := validate.Text(q.Q("context"), "context")
@@ -552,7 +563,7 @@ func init() {
 			if namespace == "" {
 				namespace = "*"
 			}
-			items, err := b.rabbitDiscover(q.Ctx, kubeContext, namespace)
+			items, err := rabbitDiscover(b, q.Ctx, kubeContext, namespace)
 			if err != nil {
 				return nil, 0, true, err
 			}
@@ -562,7 +573,7 @@ func init() {
 			if err != nil {
 				return nil, 0, true, err
 			}
-			creds, err := b.rabbitCredentials(q.Ctx, kubeContext, namespace, service)
+			creds, err := rabbitCredentialsOf(b, q.Ctx, kubeContext, namespace, service)
 			if err != nil {
 				return nil, 0, true, err
 			}
@@ -572,15 +583,15 @@ func init() {
 			if err != nil {
 				return nil, 0, true, err
 			}
-			instance, err := b.rabbitInstanceFor(q.Ctx, kubeContext, namespace, service)
+			instance, err := rabbitInstanceFor(b, q.Ctx, kubeContext, namespace, service)
 			if err != nil {
 				return nil, 0, true, err
 			}
-			opened, err := b.openEmbeddedConsole(q.Ctx, EmbeddedConsole{
-				Context: kubeContext, Namespace: namespace, Service: instance.Service, RemotePort: instance.Port,
+			opened, err := forwards.OpenEmbedded(b, q.Ctx, forwards.ConsoleSpec{
+				Spec:   forwards.Spec{Context: kubeContext, Namespace: namespace, Resource: "services", Name: instance.Service, RemotePort: instance.Port},
 				Scheme: instance.Scheme,
 				Credentials: func(ctx context.Context) (any, error) {
-					return b.rabbitCredentials(ctx, kubeContext, namespace, instance.Service)
+					return rabbitCredentialsOf(b, ctx, kubeContext, namespace, instance.Service)
 				},
 			})
 			if err != nil {
@@ -592,7 +603,7 @@ func init() {
 	})
 }
 
-func rabbitTarget(q *Request) (kubeContext, namespace, service string, err error) {
+func rabbitTarget(q *server.Request) (kubeContext, namespace, service string, err error) {
 	if kubeContext, err = validate.Text(q.Body["context"], "context"); err != nil {
 		return
 	}

@@ -1,4 +1,4 @@
-package server
+package rabbitmq
 
 import (
 	"encoding/base64"
@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 func rabbitTestPod(containers []any, labels kobj.Obj, volumes []any) kobj.Obj {
@@ -112,7 +114,7 @@ func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
 		kobj.Obj{"name": "RABBITMQ_DEFAULT_PASS", "valueFrom": kobj.Obj{"secretKeyRef": kobj.Obj{"name": "orders-login", "key": "pass"}}},
 	}}}}, "status": kobj.Obj{"phase": "Running", "conditions": []any{kobj.Obj{"type": "Ready", "status": "True"}}}}
 	webPod := kobj.Obj{"metadata": kobj.Obj{"name": "web-0", "namespace": "mq", "labels": kobj.Obj{"app": "web"}}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "nginx", "image": "nginx:1.27"}}}, "status": kobj.Obj{"phase": "Running"}}
-	f := newFixture(t, func(args []string, _ RunOptions) Result {
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
 		has := func(a string) bool {
 			for _, x := range args {
 				if x == a {
@@ -123,18 +125,18 @@ func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
 		}
 		switch {
 		case args[0] == "get" && args[1] == "services":
-			return out(services, 0)
+			return servertest.Out(services, 0)
 		case args[0] == "get" && args[1] == "pods":
 			if has("--selector=app=web") {
-				return out(kobj.Obj{"items": []any{webPod}}, 0)
+				return servertest.Out(kobj.Obj{"items": []any{webPod}}, 0)
 			}
-			return out(kobj.Obj{"items": []any{mqPod}}, 0)
+			return servertest.Out(kobj.Obj{"items": []any{mqPod}}, 0)
 		case has("secret") && has("orders-login"):
-			return out(kobj.Obj{"data": kobj.Obj{"pass": base64.StdEncoding.EncodeToString([]byte("s3cret/+"))}}, 0)
+			return servertest.Out(kobj.Obj{"data": kobj.Obj{"pass": base64.StdEncoding.EncodeToString([]byte("s3cret/+"))}}, 0)
 		}
-		return out(kobj.Obj{"items": []any{}}, 0)
+		return servertest.Out(kobj.Obj{"items": []any{}}, 0)
 	})
-	list := f.get("/api/rabbitmq?context=dev&namespace=*")
+	list := f.Get("/api/rabbitmq?context=dev&namespace=*")
 	if list.Status != 200 {
 		t.Fatalf("list %d %v", list.Status, list.Value)
 	}
@@ -157,23 +159,23 @@ func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
 		}
 	}
 
-	creds := f.post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
+	creds := f.Post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
 	if creds.Status != 200 || creds.Value["username"] != "ops" || creds.Value["password"] != "s3cret/+" {
 		t.Fatalf("credentials %d %v", creds.Status, creds.Value)
 	}
 	if !reflect.DeepEqual(creds.Value["source"], map[string]any{"username": "RABBITMQ_DEFAULT_USER on the container", "password": "Secret orders-login › pass"}) {
 		t.Fatalf("source %v", creds.Value["source"])
 	}
-	if r := f.post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "web"}); r.Status != 404 {
+	if r := f.Post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "web"}); r.Status != 404 {
 		t.Fatalf("non-rabbit service %d", r.Status)
 	}
-	if r := f.post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "-x"}); r.Status != 400 {
+	if r := f.Post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "-x"}); r.Status != 400 {
 		t.Fatalf("bad service %d", r.Status)
 	}
-	if r := f.get("/api/rabbitmq?namespace=mq"); r.Status != 400 {
+	if r := f.Get("/api/rabbitmq?namespace=mq"); r.Status != 400 {
 		t.Fatalf("missing context %d", r.Status)
 	}
-	if empty := newFixture(t, nil).get("/api/rabbitmq?context=dev"); empty.Status != 200 || string(empty.Raw) != `{"items":[]}` {
+	if empty := servertest.New(t, nil).Get("/api/rabbitmq?context=dev"); empty.Status != 200 || string(empty.Raw) != `{"items":[]}` {
 		t.Fatalf("empty %d %s", empty.Status, empty.Raw)
 	}
 }
@@ -181,16 +183,16 @@ func TestRabbitDiscoveryListsConsolesWithoutCredentialValues(t *testing.T) {
 func TestRabbitEnvFromFallsBackToDefaultWhenKeyIsMissing(t *testing.T) {
 	services := kobj.Obj{"items": []any{kobj.Obj{"metadata": kobj.Obj{"name": "mq", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "mq"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}}}}
 	pod := kobj.Obj{"metadata": kobj.Obj{"name": "mq-0", "namespace": "mq"}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "broker", "image": "rabbitmq:4.1", "envFrom": []any{kobj.Obj{"secretRef": kobj.Obj{"name": "broker-env"}}}}}}, "status": kobj.Obj{"phase": "Running"}}
-	f := newFixture(t, func(args []string, _ RunOptions) Result {
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
 		switch {
 		case args[0] == "get" && args[1] == "services":
-			return out(services, 0)
+			return servertest.Out(services, 0)
 		case args[0] == "get" && args[1] == "pods":
-			return out(kobj.Obj{"items": []any{pod}}, 0)
+			return servertest.Out(kobj.Obj{"items": []any{pod}}, 0)
 		}
-		return out(kobj.Obj{"data": kobj.Obj{"RABBITMQ_PASSWORD": base64.StdEncoding.EncodeToString([]byte("from-env"))}}, 0)
+		return servertest.Out(kobj.Obj{"data": kobj.Obj{"RABBITMQ_PASSWORD": base64.StdEncoding.EncodeToString([]byte("from-env"))}}, 0)
 	})
-	creds := f.post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "mq"})
+	creds := f.Post("/api/rabbitmq/credentials", map[string]any{"context": "dev", "namespace": "mq", "service": "mq"})
 	if creds.Status != 200 || creds.Value["username"] != "guest" || creds.Value["password"] != "from-env" {
 		t.Fatalf("credentials %d %v", creds.Status, creds.Value)
 	}

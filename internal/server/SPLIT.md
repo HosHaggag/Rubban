@@ -104,7 +104,7 @@ the interface a feature package asks for is the row, not the whole Backend.
 | argocd (`argocd.go`) | `kube` | – | `Kubectl` |
 | helm (`routes_helm.go`) | `helm` | – | `Helm` |
 | prometheus, done: `internal/features/prometheus` (provider.go, rightsizing.go, metrics.go, state.go) | `RawGet`, `ListObjects`, `ReadPreferences`, `LiveReady` | – | `Cluster` + `Preferences` + `LiveAPI`; the old `xstate` cache is `stateOf(b)` in the package, keyed by the Backend |
-| rabbitmq (`rabbitmq.go`) | `listObjects`, `readSecretData`, `fwdOpenEmbedded` | – | `Cluster` + `Secrets` + a `Forwards` interface exported by the forwards package |
+| rabbitmq, done: `internal/features/rabbitmq` (rabbitmq.go) | `ListObjects`, `ReadSecretData` | – | `Cluster` + `Secrets`; the console opens through `forwards.OpenEmbedded`, a plain function of the forwards package |
 | search, done: `internal/features/search` (search.go, commands.go) | `ListObjects`, `HasArgoCD` | – (the index is `indexFor(b)` in the package) | `Cluster` + `ArgoCDPresence` |
 | timeline (`timeline.go`) | `helm`, `rawGet`, `requireTool` | – | `Helm` + `Cluster` + `Tools` |
 | compare (`compare.go`) | `getObject`, `tagCredentials` | – | `Cluster` + `Credentials` |
@@ -155,9 +155,10 @@ needs them from outside:
   variables are test seams for the proxy transport and become part of the `Cluster` fake instead.
 - `isClosed` (`ws_watch.go`) is used by six files and belongs to the core (`server.go`).
 - Done with forwards: `fwdSpec` and `fwdConsoleSpec` are `forwards.Spec` and `forwards.ConsoleSpec`,
-  and `fwdOpenEmbedded` is `forwards.OpenEmbedded`. Until rabbitmq moves, the core's
-  `rabbitmq.go` reaches it through `consoles.go` (`RegisterConsoleOpener`, set from the forwards
-  package's init); that file goes when rabbitmq moves. The fake child spawner the log tests
+  and `fwdOpenEmbedded` is `forwards.OpenEmbedded`. Between the two moves the core's
+  `rabbitmq.go` reached it through a temporary `consoles.go`, removed with the rabbitmq move. The
+  console tests that drive `/api/rabbitmq/open` are in the rabbitmq package (`console_test.go`)
+  and fake kubectl with `forwards.UseSpawner`. The fake child spawner the log tests
   share with the forwards tests is copied into `ws_logs_fake_test.go`.
 - `terminalSpec`, `terminalProcess`, `terminalPlan`, `exitCodeOf`, `utf8Carry` (`terminal.go`)
   are used only by the terminal group and move with it.
@@ -171,7 +172,7 @@ needs them from outside:
 4. Done: prometheus (with rightsizing and metrics), search and accesscheck live under
    `internal/features/`; their per-Backend state is in the packages, keyed by the Backend, and
    the `search`/`accessMemo` fields are gone from the Backend struct.
-5. Move forwards and embedproxy (done), then rabbitmq (it depends on forwards), then terminal and logs.
+5. Move forwards and embedproxy (done), then rabbitmq (done), then terminal and logs.
 6. Leave `ws_watch.go`, `desktop.go`, `apply_preview.go`, `access.go`, `access_check`'s
    discovery, `credentials.go`, `kubeconfigs.go`, `runner.go`, `tools.go`, `shellenv.go`,
    `prefs.go`, `routes_core.go` and `routes_actions.go` in the core. That core is roughly 4,000

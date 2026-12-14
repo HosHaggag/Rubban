@@ -24,6 +24,7 @@ func TestEveryFeatureRegistersItsRoutes(t *testing.T) {
 		{"POST", "/api/rightsizing/history"},
 		{"GET", "/api/search"},
 		{"GET", "/api/forwards"},
+		{"GET", "/api/rabbitmq"},
 		{"GET", "/api/logs/tail"},
 		{"GET", "/api/timeline/config"},
 	} {

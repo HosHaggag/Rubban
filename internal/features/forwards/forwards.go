@@ -125,6 +125,10 @@ type fwdState struct {
 
 var fwdStates sync.Map // Backend -> *fwdState
 
+// UseSpawner replaces the kubectl child processes of b's forwards with spawn. Tests of the features
+// that open consoles (rabbitmq) use it to fake kubectl port-forward.
+func UseSpawner(b Backend, spawn server.ChildSpawner) { stateOf(b).spawn = spawn }
+
 // stateOf returns the backend's forward state, creating it on first use.
 func stateOf(b Backend) *fwdState {
 	if v, ok := fwdStates.Load(b); ok {
@@ -796,13 +800,6 @@ func OpenEmbedded(b Backend, ctx context.Context, c ConsoleSpec) (Opened, error)
 
 func init() {
 	server.RegisterHooks(server.Hooks{Start: func(b *server.Backend) { stateOf(b).restore() }})
-	server.RegisterConsoleOpener(func(b *server.Backend, ctx context.Context, c server.EmbeddedConsole) (any, error) {
-		return OpenEmbedded(b, ctx, ConsoleSpec{
-			Spec:        Spec{Context: c.Context, Namespace: c.Namespace, Resource: "services", Name: c.Service, RemotePort: c.RemotePort},
-			Scheme:      c.Scheme,
-			Credentials: c.Credentials,
-		})
-	})
 	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		switch {
 		case q.Method == "GET" && q.Route == "/api/forwards":
