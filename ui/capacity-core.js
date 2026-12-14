@@ -62,12 +62,24 @@ export function pendingReason(pod) {
   if (condition) return condition.message || condition.reason || 'Not scheduled yet';
   return pod?.spec?.schedulingGates?.length ? `Waiting for scheduling gates: ${pod.spec.schedulingGates.map(g => g.name).join(', ')}` : 'Not scheduled yet';
 }
+// The workload a pod belongs to, for a tile label: the Deployment behind a ReplicaSet (its name
+// without the pod-template-hash), the CronJob behind a Job it started (without the run's number),
+// any other controller by name, else the pod itself. Pod names share the workload's prefix, so a
+// cut-off pod name says only "app-…", while the workload name fits and says what fills the node.
+export function workloadName(pod) {
+  const owner = controllerOf(pod); const name = pod?.metadata?.name || '';
+  if (!owner?.name) return name;
+  const hash = pod?.metadata?.labels?.['pod-template-hash'];
+  if (owner.kind === 'ReplicaSet' && hash && owner.name.endsWith(`-${hash}`)) return owner.name.slice(0, -hash.length - 1);
+  if (owner.kind === 'Job' && /-\d{8,}$/.test(owner.name)) return owner.name.replace(/-\d{8,}$/, '');
+  return owner.name;
+}
 export function podFacts(pod) {
   const owner = controllerOf(pod);
   return {
     key: podKey(pod), name: pod?.metadata?.name || '', namespace: pod?.metadata?.namespace || '', node: pod?.spec?.nodeName || '',
     phase: pod?.status?.phase || '', terminal: isTerminal(pod), requests: podRequests(pod), kind: podKind(pod),
-    owner: owner ? { kind: owner.kind, name: owner.name } : null, emptyDir: usesEmptyDir(pod), claims: claimsOf(pod), problem: podProblem(pod),
+    owner: owner ? { kind: owner.kind, name: owner.name } : null, workload: workloadName(pod), emptyDir: usesEmptyDir(pod), claims: claimsOf(pod), problem: podProblem(pod),
     priority: Number(pod?.spec?.priority) || 0, pod,
   };
 }

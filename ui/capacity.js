@@ -137,7 +137,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     };
     const nodes = pods.map((facts, index) => {
       const tile = el('button', { type: 'button', class: 'cap-tile', style: `--ns:${colorOf(facts.namespace)}`, 'data-key': facts.key },
-        el('span', { class: 'cap-tile-name', text: facts.name }));
+        el('span', { class: 'cap-tile-name', text: facts.workload || facts.name }));
       style(tile, facts);
       const show = () => tip.show(tile, tileLines(current[index], entry.name));
       tile.addEventListener('mouseenter', show); tile.addEventListener('focus', show);

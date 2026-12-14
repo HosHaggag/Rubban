@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { podRequests, podProblem, podKind, pendingReason, nodeFacts, buildModel, tolerates, matchesNode, rejectReason, schedulerMessage, explainPlacement, simulateDrain, pdbAllowance, fragmentation, squarify, tileValues, namespaceColors } from './capacity-core.js';
+import { workloadName, podRequests, podProblem, podKind, pendingReason, nodeFacts, buildModel, tolerates, matchesNode, rejectReason, schedulerMessage, explainPlacement, simulateDrain, pdbAllowance, fragmentation, squarify, tileValues, namespaceColors } from './capacity-core.js';
 
 const GiB = 2 ** 30; const MiB = 2 ** 20;
 const CONTROL_TAINT = { key: 'node-role.kubernetes.io/control-plane', effect: 'NoSchedule' };
@@ -343,4 +343,15 @@ test('a node card key changes only with what the card shows', async () => {
   const entry = buildModel([node('n1')], [pod('a', 'n1')]).nodes[0];
   assert.notEqual(nodeCardKey(entry, { sample: { cpu: 1, memory: 2 } }), nodeCardKey(entry, { sample: { cpu: 1.5, memory: 2 } }));
   assert.notEqual(nodeCardKey(entry, { picked: true }), nodeCardKey(entry, {}));
+});
+
+test('tile labels name the workload: Deployment without the hash, CronJob without the run number', () => {
+  const owned = (kind, owner, labels = {}) => ({ metadata: { name: 'x-pod', labels, ownerReferences: [{ kind, name: owner, controller: true }] } });
+  assert.equal(workloadName(owned('ReplicaSet', 'payments-api-7c66c444db', { 'pod-template-hash': '7c66c444db' })), 'payments-api');
+  assert.equal(workloadName(owned('ReplicaSet', 'plain-rs')), 'plain-rs', 'a ReplicaSet without the hash label keeps its name');
+  assert.equal(workloadName(owned('Job', 'nightly-etl-29010120')), 'nightly-etl');
+  assert.equal(workloadName(owned('Job', 'migrate-v2')), 'migrate-v2');
+  assert.equal(workloadName(owned('StatefulSet', 'web')), 'web');
+  assert.equal(workloadName(owned('DaemonSet', 'fluentd')), 'fluentd');
+  assert.equal(workloadName({ metadata: { name: 'debug-shell' } }), 'debug-shell', 'a pod without a controller is named itself');
 });
