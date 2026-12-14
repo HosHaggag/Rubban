@@ -71,3 +71,16 @@ test('windowed tables render the visible rows plus overscan, and nothing extra w
   assert.ok(covers(rendered, windowRange({ count: 2000, rowHeight: 33, offset: 3500, height: 700, overscan: 0 })));
   assert.ok(!covers(rendered, windowRange({ count: 2000, rowHeight: 33, offset: 4000, height: 700, overscan: 0 })));
 });
+
+test('niceMax rounds byte axes in powers of two and other axes in 1-2-5 steps', async () => {
+  const { niceMax } = await import('./charts.js');
+  const GiB = 1024 ** 3;
+  assert.equal(niceMax(931 * GiB, { binary: true }), 1024 * GiB);
+  assert.equal(niceMax(186 * GiB, { binary: true }), 256 * GiB);
+  assert.equal(niceMax(3 * GiB, { binary: true }), 4 * GiB);
+  assert.equal(niceMax(GiB, { binary: true }), GiB);
+  assert.equal(niceMax(0.4, { binary: true }), 0.5);
+  assert.equal(niceMax(73.9), 100);
+  assert.equal(niceMax(15.9), 20);
+  assert.equal(niceMax(0), 1);
+});

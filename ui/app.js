@@ -890,7 +890,7 @@ async function overview() {
     el('div', { class: 'section-label' }, el('h2', { text: 'Consumption by namespace' }), el('span', { text: 'Every namespace with running pods' })), namespacesView,
     el('div', { class: 'section-label' }, el('h2', { text: 'Cluster issues' }), button('All events →', () => openView('events'), 'quiet compact')), issuesView);
   const selectedNodes = () => (data.nodes || []).filter(node => roleFilter.value === 'all' || (roleFilter.value === 'control' ? isControlPlane(node) : !isControlPlane(node)));
-  const setCard = (id, value, detail) => { cards[id].value.textContent = value === undefined || value === null ? '—' : String(value); cards[id].detail.textContent = detail; };
+  const setCard = (id, value, detail) => { cards[id].value.textContent = value === undefined || value === null ? '—' : typeof value === 'number' ? value.toLocaleString() : String(value); cards[id].detail.textContent = detail; };
   let historyKey = '';
   function renderHistory(nodes) {
     const key = `${roleFilter.value}:${nodes.length}`;

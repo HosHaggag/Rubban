@@ -135,6 +135,7 @@ export async function prometheusProvider(context, refresh = false) {
   providerCache.set(context, { at: Date.now(), value: result });
   return result;
 }
+const BINARY = new Set(['bytes', 'rate']);
 export const FORMATS = { cpu: v => formatCPU(v), bytes: v => formatBytes(v), rate: v => `${formatBytes(v)}/s`, count: v => (Number.isFinite(v) ? String(Math.round(v)) : '—'), percent: v => `${Math.round(v * 100)}%`, seconds: v => `${(v * 1000).toFixed(0)} ms`, perSecond: v => `${v.toFixed(2)}/s` };
 // spec: { queries: () => ({key: promql}), charts: [{ title, format, series: [{ key, name, dashed }], lines?: [{ name, value }] }], session?: () => [{ title, format, series: [{ name, values }] }] }
 export function metricsView(selected, spec) {
@@ -166,7 +167,7 @@ export function metricsView(selected, spec) {
           const series = chart.series.map(s => ({ name: s.name, dashed: s.dashed, values: (result.series[s.key] || [])[0]?.values || [] }));
           for (const line of chart.lines || []) if (Number.isFinite(line.value) && line.value > 0) series.push({ name: line.name, dashed: true, values: [[start, line.value], [end, line.value]] });
           const errors = chart.series.map(s => result.errors[s.key]).filter(Boolean);
-          const node = lineChart(series.filter(s => s.values.length || chart.series.length === 1), { format: FORMATS[chart.format] || String, title: chart.title, empty: errors[0] || 'No samples for this series. The exporter that provides it may not be installed.' });
+          const node = lineChart(series.filter(s => s.values.length || chart.series.length === 1), { format: FORMATS[chart.format] || String, binary: BINARY.has(chart.format), title: chart.title, empty: errors[0] || 'No samples for this series. The exporter that provides it may not be installed.' });
           return node;
         });
         grid.replaceChildren(...charts);
@@ -185,7 +186,7 @@ export function metricsView(selected, spec) {
     const usable = session.filter(chart => chart.series.some(s => s.values.length));
     grid.replaceChildren(
       Object.assign(info(`${String(fallbackReason || provider.error || 'Prometheus was not found in this cluster').replace(/\.?$/, '.')} Showing usage sampled from metrics.k8s.io every 15 seconds since this cluster was opened; choose a Prometheus in Settings › Metrics for long-range history.`), { className: 'callout info metrics-fallback' }),
-      ...(usable.length ? usable.map(chart => lineChart(chart.series, { format: FORMATS[chart.format] || String, title: chart.title })) : [muted(hooks.usage?.available === false ? `metrics-server is not available: ${hooks.usage.message}` : 'Collecting samples… charts appear after the next refresh.')]));
+      ...(usable.length ? usable.map(chart => lineChart(chart.series, { format: FORMATS[chart.format] || String, binary: BINARY.has(chart.format), title: chart.title })) : [muted(hooks.usage?.available === false ? `metrics-server is not available: ${hooks.usage.message}` : 'Collecting samples… charts appear after the next refresh.')]));
   }
   rangeSelect.addEventListener('change', () => load());
   load();

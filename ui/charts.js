@@ -4,8 +4,15 @@ const svgEl = (tag, attrs = {}) => { const node = document.createElementNS(NS, t
 // Series colours are the theme's tokens, so lines keep their contrast in the light theme too.
 const PALETTE = ['var(--info)', 'var(--good)', 'var(--warn)', 'var(--magenta)', 'var(--bad)', 'var(--teal)'];
 
-function niceMax(value) {
+// The top of the value axis: a round number at or above the largest value, so the four grid steps
+// are round too. Byte values round in powers of two (1 TiB, 768 GiB, 512 GiB, …), not tens.
+export function niceMax(value, { binary = false } = {}) {
   if (!Number.isFinite(value) || value <= 0) return 1;
+  if (binary && value >= 1) {
+    const exp = 1024 ** Math.floor(Math.log(value) / Math.log(1024));
+    const n = value / exp;
+    return (2 ** Math.ceil(Math.log2(n))) * exp;
+  }
   const exp = 10 ** Math.floor(Math.log10(value));
   const n = value / exp;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * exp;
@@ -13,14 +20,14 @@ function niceMax(value) {
 
 // series: [{ name, values: [[unixSeconds, number], ...], color?, dashed? }]
 // The SVG is redrawn at the container's pixel width so text and lines are never stretched.
-export function lineChart(series, { format = v => String(v), height = 150, title = '', empty = 'No data in this time range' } = {}) {
+export function lineChart(series, { format = v => String(v), height = 150, title = '', empty = 'No data in this time range', binary = false } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'chart';
   if (title) { const h = document.createElement('div'); h.className = 'chart-title'; h.textContent = title; wrap.append(h); }
   const points = series.flatMap(s => s.values).filter(p => Number.isFinite(p[1]));
   if (!points.length) { const note = document.createElement('div'); note.className = 'chart-empty'; note.textContent = empty; wrap.append(note); return wrap; }
   const xs = points.map(p => p[0]); const minX = Math.min(...xs); const maxX = Math.max(...xs) > minX ? Math.max(...xs) : minX + 1;
-  const maxY = niceMax(Math.max(...points.map(p => p[1]), 0));
+  const maxY = niceMax(Math.max(...points.map(p => p[1]), 0), { binary });
   // Room on the left for the longest axis label ("100 cores", "1.5 GiB/s"); the mono axis font is about 6px a character.
   const longest = Math.max(...[0, 1, 2, 3, 4].map(i => String(format((maxY * i) / 4)).length));
   const pad = { l: Math.max(56, longest * 6 + 12), r: 10, t: 8, b: 20 };
