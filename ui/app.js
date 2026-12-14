@@ -1051,7 +1051,8 @@ async function resourcePage(tab) {
   const withUsage = usesUsage(resource); const withPods = needsPods(resource);
   const template = templateFor(resource);
   const [plural, ...groupParts] = resource.split('.');
-  const discovered = state.discovery.find(r => r.name === plural && (r.group || '') === groupParts.join('.'));
+  // Built-in views name the resource without its group (cronjobs, deployments): find those by name, core first.
+  const discovered = state.discovery.find(r => r.name === plural && (r.group || '') === groupParts.join('.')) || (groupParts.length ? undefined : state.discovery.find(r => r.name === plural));
   const clusterScoped = discovered ? !discovered.namespaced : ['nodes', 'namespaces', 'persistentvolumes', 'storageclasses', 'clusterroles', 'clusterrolebindings', 'customresourcedefinitions', 'ingressclasses', 'priorityclasses', 'runtimeclasses', 'mutatingwebhookconfigurations', 'validatingwebhookconfigurations'].includes(resource);
   const root = page(tab.title, `${clusterScoped ? 'Cluster-scoped' : state.namespace === '*' ? 'All namespaces' : state.namespace} · ${discovered?.kind || resource}${discovered?.group ? ` · ${discovered.group}/${discovered.version || ''}` : ''}`, actions(status, button(template ? `Create ${template.kind}` : 'Create resource', () => createManifest(template?.kind), 'primary compact'), button('↻ Refresh', refreshView, 'compact')));
   root.classList.add('fill-page');
