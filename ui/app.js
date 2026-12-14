@@ -1746,12 +1746,13 @@ const tourSteps = () => [
   { id: 'namespace', target: () => $('#namespace'), placement: 'bottom', title: 'Namespaces', body: 'Scope every view to one namespace, or keep all namespaces.' },
   { id: 'navigation', target: () => $('#navigation'), placement: 'right', title: 'The sidebar', body: 'Workloads, config, network, storage, Helm, Argo CD, RabbitMQ and custom resources are all here. Press / to filter.' },
   { id: 'command', target: () => $('#command-open'), placement: 'bottom', title: 'Jump anywhere', body: `${MOD}+K opens any view or resource. ${MOD}+Shift+K switches cluster.` },
-  { id: 'row', when: ctx => ctx.cluster, before: async () => { openView('resource', 'pods'); await waitFor(() => $('#main table tbody tr')); }, target: () => $('#main table tbody tr'), placement: 'bottom', title: 'Details on click', body: 'Click a row for its overview, metrics, YAML and events.' },
+  { id: 'problems', target: () => $('#problems-button'), placement: 'right', title: 'Problems', body: 'What is failing in every cluster you have open, most severe first; the badge counts it. Open a row for its Diagnosis: what is wrong, the evidence, and the next step.' },
+  { id: 'row', when: ctx => ctx.cluster, before: async () => { openView('resource', 'pods'); await waitFor(() => $('#main table tbody tr:not(.table-spacer)')); }, target: () => $('#main table tbody tr:not(.table-spacer)'), placement: 'bottom', title: 'Details on click', body: 'Click a row for its overview, metrics, YAML and events.' },
   { id: 'row-actions', when: ctx => ctx.cluster, target: () => $('#main table tbody tr .row-menu'), placement: 'left', title: 'Row actions', body: 'Edit YAML, scale, restart, open logs or a shell, delete. Right-click works too.' },
   { id: 'terminal', target: () => $('#local-terminal'), placement: 'bottom', title: 'Terminal', body: 'Open a terminal already pointed at this cluster. Pod exec, attach and node shells open in the same dock.' },
   { id: 'create', target: () => $('#create-manifest'), placement: 'bottom', title: 'Create', body: 'Create any resource from a template or your own YAML.' },
   { id: 'settings', target: () => document.querySelector('[data-section="settings"]'), placement: 'right', title: 'Settings', body: 'Theme, metrics source, node shell image and shortcuts live in Settings.' },
-  { id: 'updates', when: () => document.querySelector('#update-button'), target: () => $('#update-button'), placement: 'right', title: 'Updates', body: 'Rubban checks GitHub for new versions and installs them in place.' },
+  { id: 'updates', when: () => $('#update-button')?.getClientRects().length, target: () => $('#update-button'), placement: 'right', title: 'Updates', body: 'Rubban checks GitHub for new versions and installs them in place.' },
   { id: 'done', target: () => null, placement: 'bottom', title: 'You are set', body: 'Restart the tour any time from Settings › Help or the command palette.' },
 ];
 const minorVersion = () => String(state.health?.version || '').split('.').slice(0, 2).join('.');
