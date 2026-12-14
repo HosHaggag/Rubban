@@ -4,12 +4,13 @@ import { parseCPU, parseMemory, formatCPU, formatBytes } from './format.js';
 import { schedulingReasons, reasonLine } from './scheduling.js';
 
 const SIGNALS = { 137: 'SIGKILL', 143: 'SIGTERM', 139: 'SIGSEGV', 134: 'SIGABRT' };
-const ago = (time, now) => {
-  const ms = now - new Date(time).getTime();
+// "35 s", "12 min", "3 h", "2 days": how long, in the Diagnosis's words.
+export function elapsedText(ms) {
   if (!Number.isFinite(ms)) return '';
   const s = Math.max(0, Math.round(ms / 1000));
-  return s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
-};
+  return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+}
+const ago = (time, now) => { const text = elapsedText(now - new Date(time).getTime()); return text ? `${text} ago` : ''; };
 
 // What an exit code usually means, as a hint.
 export function exitHint(code, reason, limits = {}) {
@@ -183,7 +184,7 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
     if (scheduled?.status === 'False') findings.push(schedulingFinding(pod, scheduled, nodes));
     else if (!findings.length && statuses.some(cs => cs.init && cs.state?.running)) {
       const cs = statuses.find(c => c.init && c.state?.running);
-      const since = cs.state.running.startedAt ? ago(cs.state.running.startedAt, now).replace(/ ago$/, '') : '';
+      const since = cs.state.running.startedAt ? elapsedText(now - new Date(cs.state.running.startedAt).getTime()) : '';
       findings.push({ tone: 'warn', code: 'init-running', container: cs.name, title: 'Waiting for an init container', text: `Init container ${cs.name} has been running${since ? ` for ${since}` : ''}; the app containers start only after it finishes.`, hints: ['Its logs show what it is waiting for, often a database or another service it cannot reach yet.'], actions: ['logs', 'events'] });
     } else if (!findings.length && startupFinding(recent)) findings.push(startupFinding(recent));
     else if (!findings.length) {
@@ -274,7 +275,6 @@ export function diagnoseWorkload(resource, item, { events = [], now = Date.now()
 
 // Why something that was deleted is still there, from its own fields only. pods: the pods of the
 // claim's namespace (for a claim); node: the pod's node (for a pod).
-const minutes = ms => `${Math.max(1, Math.round(ms / 60000))} min`;
 export function diagnoseDeletion(resource, item, { node = null, pods = [], now = Date.now() } = {}) {
   const deletedAt = item?.metadata?.deletionTimestamp;
   if (!deletedAt) return [];
@@ -292,12 +292,12 @@ export function diagnoseDeletion(resource, item, { node = null, pods = [], now =
       return [{ tone: 'warn', code: 'deleting-grace', title: 'Stopping', text: `Deleted, and still inside its grace period of ${grace} s: ${Math.ceil((due - now) / 1000)} s left before the kubelet kills what is still running.`, hints: [running.length ? `${quoted(running)} ${running.length === 1 ? 'is' : 'are'} still running: a preStop hook or the app's own shutdown is taking its time.` : 'Its containers have stopped; the kubelet is cleaning up.'], actions: ['logs', 'events'] }];
     }
     if (finalizers.length) {
-      return [{ tone: 'bad', code: 'deleting-finalizers', title: 'Held by finalizers', text: `Its grace period ended ${minutes(now - due)} ago, but the pod has finalizers, so it is not removed.`, hints: [`${quoted(finalizers)}: the controller that added ${finalizers.length === 1 ? 'it has' : 'them has'} not released the pod. Check that controller; removing a finalizer by hand skips whatever it was guarding.`], actions: ['events', 'yaml'] }];
+      return [{ tone: 'bad', code: 'deleting-finalizers', title: 'Held by finalizers', text: `Its grace period ended ${elapsedText(now - due)} ago, but the pod has finalizers, so it is not removed.`, hints: [`${quoted(finalizers)}: the controller that added ${finalizers.length === 1 ? 'it has' : 'them has'} not released the pod. Check that controller; removing a finalizer by hand skips whatever it was guarding.`], actions: ['events', 'yaml'] }];
     }
-    return [{ tone: 'warn', code: 'deleting-overdue', title: 'Deletion overdue', text: `Its grace period ended ${minutes(now - due)} ago and nothing holds it, but the kubelet${item.spec?.nodeName ? ` on ${item.spec.nodeName}` : ''} has not confirmed that it stopped.`, hints: ['The events of the pod and of its node usually say why (a container runtime that does not answer, a volume that will not unmount).'], actions: ['events'] }];
+    return [{ tone: 'warn', code: 'deleting-overdue', title: 'Deletion overdue', text: `Its grace period ended ${elapsedText(now - due)} ago and nothing holds it, but the kubelet${item.spec?.nodeName ? ` on ${item.spec.nodeName}` : ''} has not confirmed that it stopped.`, hints: ['The events of the pod and of its node usually say why (a container runtime that does not answer, a volume that will not unmount).'], actions: ['events'] }];
   }
   if (resource === 'namespaces') {
-    const since = `Terminating for ${minutes(now - due)}.`;
+    const since = `Terminating for ${elapsedText(now - due)}.`;
     const condition = type => (item.status?.conditions || []).find(c => c.type === type && c.status === 'True');
     const out = [];
     const discovery = condition('NamespaceDeletionDiscoveryFailure');
@@ -319,10 +319,10 @@ export function diagnoseDeletion(resource, item, { node = null, pods = [], now =
     return out;
   }
   if (resource === 'persistentvolumeclaims') {
-    if (!finalizers.includes('kubernetes.io/pvc-protection')) return finalizers.length ? [{ tone: 'warn', code: 'pvc-finalizers', title: 'Held by finalizers', text: `Deleting for ${minutes(now - due)}.`, hints: [`${quoted(finalizers)} still hold the claim.`], actions: ['events', 'yaml'] }] : [];
+    if (!finalizers.includes('kubernetes.io/pvc-protection')) return finalizers.length ? [{ tone: 'warn', code: 'pvc-finalizers', title: 'Held by finalizers', text: `Deleting for ${elapsedText(now - due)}.`, hints: [`${quoted(finalizers)} still hold the claim.`], actions: ['events', 'yaml'] }] : [];
     const name = item.metadata.name;
     const users = pods.filter(p => p.metadata?.namespace === item.metadata.namespace && (p.spec?.volumes || []).some(v => v.persistentVolumeClaim?.claimName === name)).map(p => p.metadata.name);
-    return [{ tone: 'warn', code: 'pvc-protection', title: 'Still in use', text: `Deleting for ${minutes(now - due)}. \`kubernetes.io/pvc-protection\` keeps a claim while a pod uses it, so its data is not pulled from under a running app.`, hints: [users.length ? `Mounted by ${quoted(users)}: the claim goes once ${users.length === 1 ? 'that pod is' : 'those pods are'} deleted.` : 'No pod mounts it now: the protection should be lifted within moments; if it stays, the events say why.'], actions: ['events'] }];
+    return [{ tone: 'warn', code: 'pvc-protection', title: 'Still in use', text: `Deleting for ${elapsedText(now - due)}. \`kubernetes.io/pvc-protection\` keeps a claim while a pod uses it, so its data is not pulled from under a running app.`, hints: [users.length ? `Mounted by ${quoted(users)}: the claim goes once ${users.length === 1 ? 'that pod is' : 'those pods are'} deleted.` : 'No pod mounts it now: the protection should be lifted within moments; if it stays, the events say why.'], actions: ['events'] }];
   }
   return [];
 }

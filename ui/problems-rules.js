@@ -159,8 +159,7 @@ function certificateProblems(cert, ctx) {
 }
 
 function hpaProblems(hpa, ctx) {
-  const condition2 = type => (hpa.status?.conditions || []).find(c => c.type === type);
-  const able = condition2('AbleToScale'); const active = condition2('ScalingActive'); const limited = condition2('ScalingLimited');
+  const able = condition(hpa, 'AbleToScale'); const active = condition(hpa, 'ScalingActive'); const limited = condition(hpa, 'ScalingLimited');
   if (able?.status === 'False') return [make(ctx, 'horizontalpodautoscalers', hpa, 'cannot-scale', 'warning', /not found/i.test(able.message || '') ? 'Autoscaler target missing' : 'Autoscaler cannot scale', (able.message || able.reason || '').slice(0, 300), able.lastTransitionTime || null)];
   if (active?.status === 'False') return [make(ctx, 'horizontalpodautoscalers', hpa, 'no-metrics', 'warning', 'Autoscaler cannot read metrics', (active.message || active.reason || '').slice(0, 300), active.lastTransitionTime || null)];
   if (limited?.status === 'True' && limited.reason === 'TooManyReplicas') return [make(ctx, 'horizontalpodautoscalers', hpa, 'at-max', 'warning', 'Autoscaler at its maximum', `Wants more than maxReplicas (${hpa.spec?.maxReplicas})`, limited.lastTransitionTime || null)];

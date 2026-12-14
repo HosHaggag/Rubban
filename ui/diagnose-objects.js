@@ -1,8 +1,9 @@
 // The Diagnosis of things that are not pods: nodes, Services, Ingresses, volume claims that stay
 // Pending and HorizontalPodAutoscalers. Pure: every finding rests on fields and messages Kubernetes
 // reports, and says what is known rather than guessing.
+import { elapsedText } from './diagnose.js';
 const time = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : NaN; };
-const since = (value, now) => { const t = time(value); if (!Number.isFinite(t)) return ''; const m = Math.max(0, Math.round((now - t) / 60000)); return m < 90 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
+const since = (value, now) => elapsedText(now - time(value));
 const condition = (item, type) => (item?.status?.conditions || []).find(c => c.type === type);
 const podReady = pod => pod?.status?.phase === 'Running' && (pod.status.conditions || []).some(c => c.type === 'Ready' && c.status === 'True');
 
