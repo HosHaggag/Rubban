@@ -101,3 +101,40 @@ test('preemption: a pod removed for a higher-priority pod is explained', () => {
   assert.match(f.title, /higher-priority pod/);
   assert.match(f.text, /Preempted by pod .* on node node-3/);
 });
+
+import { diagnoseWorkload } from './diagnose.js';
+
+const deployment = { metadata: { name: 'web', namespace: 'shop', uid: 'd-1' }, spec: { replicas: 3 }, status: {} };
+const rsEvent = (reason, message, s = 20) => ({ type: reason === 'FailedCreate' ? 'Warning' : 'Normal', reason, message, lastTimestamp: at(s), involvedObject: { kind: 'ReplicaSet', name: 'web-5d8f7c9b8', namespace: 'shop' } });
+
+test('workloads: a used-up ResourceQuota that refuses the pods is named', () => {
+  const [f] = diagnoseWorkload('deployments', deployment, { events: [rsEvent('FailedCreate', 'Error creating: pods "web-5d8f7c9b8-x7k2p" is forbidden: exceeded quota: compute-quota, requested: limits.memory=1Gi, used: limits.memory=4Gi, limited: limits.memory=4Gi')], now: NOW });
+  assert.equal(f.code, 'failed-create'); assert.equal(f.tone, 'bad');
+  assert.match(f.title, /Pods cannot be created/);
+  assert.match(f.hints[0], /ResourceQuota `compute-quota` is used up: requested limits\.memory=1Gi, used limits\.memory=4Gi, limited limits\.memory=4Gi/);
+});
+
+test('workloads: Pod Security, admission webhooks and missing service accounts', () => {
+  const hint = message => diagnoseWorkload('deployments', deployment, { events: [rsEvent('FailedCreate', message)], now: NOW })[0].hints[0];
+  assert.match(hint('Error creating: pods "web-5d8f7c9b8-x2" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "app" must set securityContext.allowPrivilegeEscalation=false)'), /Pod Security level `restricted:latest`.*allowPrivilegeEscalation/);
+  assert.match(hint('Error creating: admission webhook "validate.kyverno.svc-fail" denied the request: policy Deployment/shop/web for resource violation: require-labels: label team is required'), /webhook `validate\.kyverno\.svc-fail` refused the pods: policy/);
+  assert.match(hint('Error creating: pods "web-5d8f7c9b8-" is forbidden: error looking up service account shop/app: serviceaccount "app" not found'), /ServiceAccount `app` does not exist/);
+  assert.match(hint('Error creating: pods "web-5d8f7c9b8-q" is forbidden: maximum cpu usage per Container is 2, but limit is 4'), /LimitRange/);
+});
+
+test('workloads: a FailedCreate that was followed by a successful create does not count, nor events of other ReplicaSets', () => {
+  assert.deepEqual(diagnoseWorkload('deployments', deployment, { events: [rsEvent('FailedCreate', 'Error creating: x exceeded quota: q, requested: cpu=1', 60), rsEvent('SuccessfulCreate', 'Created pod: web-5d8f7c9b8-abcde', 10)], now: NOW }), []);
+  const other = { ...rsEvent('FailedCreate', 'Error creating: exceeded quota: q, requested: cpu=1'), involvedObject: { kind: 'ReplicaSet', name: 'web-api-6c9d8f7b5' } };
+  assert.deepEqual(diagnoseWorkload('deployments', deployment, { events: [other], now: NOW }), []);
+});
+
+test('jobs: past the backoff limit or the deadline', () => {
+  const job = (reason, message, spec = {}) => ({ metadata: { name: 'report', namespace: 'jobs', uid: 'j-1' }, spec: { backoffLimit: 4, ...spec }, status: { failed: 5, conditions: [{ type: 'Failed', status: 'True', reason, message }] } });
+  const [backoff] = diagnoseWorkload('jobs', job('BackoffLimitExceeded', 'Job has reached the specified backoff limit'), { now: NOW });
+  assert.equal(backoff.code, 'job-backoff');
+  assert.match(backoff.text, /5 pods failed; the backoff limit is 4/);
+  assert.deepEqual(backoff.actions, ['logs', 'events']);
+  const [deadline] = diagnoseWorkload('jobs', job('DeadlineExceeded', 'Job was active longer than specified deadline', { activeDeadlineSeconds: 600 }), { now: NOW });
+  assert.equal(deadline.code, 'job-deadline');
+  assert.match(deadline.text, /600 s/);
+});

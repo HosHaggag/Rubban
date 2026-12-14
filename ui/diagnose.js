@@ -180,3 +180,50 @@ export function diagnosePods(pods, { eventsByPod = new Map(), nodes = [], now = 
   }
   return [...groups.values()].sort((a, b) => (a.tone === b.tone ? b.pods.length - a.pods.length : a.tone === 'bad' ? -1 : 1));
 }
+
+// Why a workload has fewer pods than it asks for although none of its pods is failing: the controller
+// is refused when it creates them (quota, Pod Security, an admission webhook, a missing service
+// account, a LimitRange), or a Job gave up. `events` are the namespace's events (any order).
+const ownEvent = (resource, item) => event => {
+  const ref = event.involvedObject || {};
+  if (item.metadata?.uid && ref.uid === item.metadata.uid) return true;
+  const name = item.metadata?.name || '';
+  return resource === 'deployments' && ref.kind === 'ReplicaSet' && new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[a-z0-9]+$`).test(ref.name || '');
+};
+
+function failedCreateHint(message) {
+  const quota = message.match(/exceeded quota: ([^,\s]+)(?:, (requested: .*))?$/);
+  if (quota) return `The namespace's ResourceQuota \`${quota[1]}\` is used up${quota[2] ? `: ${quota[2].replace(/: /g, ' ')}` : ''}. Lower the template's requests or limits, scale something else down, or ask for a bigger quota.`;
+  const security = message.match(/violates PodSecurity "([^"]+)": (.*)$/);
+  if (security) return `The namespace enforces the Pod Security level \`${security[1]}\`, and the pod template breaks it: ${security[2]}. Change the securityContext in the template.`;
+  const webhook = message.match(/admission webhook "([^"]+)" denied the request:? ?(.*)$/);
+  if (webhook) return `The admission webhook \`${webhook[1]}\` refused the pods${webhook[2] ? `: ${webhook[2]}` : ''}. Change the template to meet the policy, or ask its owners for an exception.`;
+  const account = message.match(/serviceaccount "([^"]+)" not found/i);
+  if (account) return `The ServiceAccount \`${account[1]}\` does not exist in this namespace. Create it, or fix \`serviceAccountName\` in the template.`;
+  if (/(maximum|minimum) (cpu|memory|ephemeral-storage) usage per (Container|Pod)|must specify (limits|requests)/i.test(message)) return 'A LimitRange in this namespace refuses the template\'s requests or limits. Bring them within the range the message names.';
+  return 'The controller cannot create pods; the message says what refused them.';
+}
+
+export function diagnoseWorkload(resource, item, { events = [], now = Date.now() } = {}) {
+  const findings = [];
+  if (resource === 'jobs') {
+    const failed = (item.status?.conditions || []).find(c => c.type === 'Failed' && c.status === 'True');
+    if (failed?.reason === 'BackoffLimitExceeded') {
+      const count = item.status?.failed ?? 0;
+      findings.push({ tone: 'bad', code: 'job-backoff', title: 'The Job gave up after too many failures', text: `${failed.message || 'Job has reached the specified backoff limit'}: ${count} pod${count === 1 ? '' : 's'} failed; the backoff limit is ${item.spec?.backoffLimit ?? 6}.`, hints: ['Every try failed, and a failed Job is not retried. The logs of a failed pod say why; fix the cause and run the Job again.'], actions: ['logs', 'events'] });
+    } else if (failed?.reason === 'DeadlineExceeded') {
+      const limit = item.spec?.activeDeadlineSeconds;
+      findings.push({ tone: 'bad', code: 'job-deadline', title: 'The Job ran out of time', text: `${failed.message || 'Job was active longer than specified deadline'}${limit ? ` (activeDeadlineSeconds: ${limit} s)` : ''}. Kubernetes stopped its pods.`, hints: ['Make the work finish sooner, or raise activeDeadlineSeconds.'], actions: ['logs', 'events'] });
+    } else if (failed) {
+      findings.push({ tone: 'bad', code: 'job-failed', title: 'The Job failed', text: `${failed.reason ? `${failed.reason}: ` : ''}${failed.message || 'The Job failed.'}`, hints: ['The logs and events of its pods say why.'], actions: ['logs', 'events'] });
+    }
+  }
+  const mine = events.filter(ownEvent(resource, item)).filter(e => e.reason === 'FailedCreate' || e.reason === 'SuccessfulCreate');
+  const newest = mine.sort((a, b) => new Date(b.lastTimestamp || b.eventTime || 0) - new Date(a.lastTimestamp || a.eventTime || 0))[0];
+  if (newest?.reason === 'FailedCreate') {
+    const message = newest.message || '';
+    findings.push({ tone: 'bad', code: 'failed-create', title: 'Pods cannot be created', text: `${newest.involvedObject?.kind === 'ReplicaSet' ? `ReplicaSet ${newest.involvedObject.name}: ` : ''}${message}${newest.lastTimestamp ? ` (${ago(newest.lastTimestamp, now)})` : ''}`, hints: [failedCreateHint(message)], actions: ['events', 'yaml'] });
+  }
+  return findings;
+}
+
