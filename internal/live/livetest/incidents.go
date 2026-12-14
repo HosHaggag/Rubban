@@ -59,11 +59,11 @@ var Incidents = []Incident{
 	{"stuck-terminating", "pods", "Stuck deleting", true, "finalizers", "deleted 40 minutes ago, held by a finalizer"},
 	{"old-data", "persistentvolumeclaims", "Claim stuck deleting", true, "in use", "deleting for 30 minutes, still mounted (pvc-protection)"},
 	{"incidents-terminating", "namespaces", "Namespace stuck terminating", true, "inside", "Terminating for an hour, finalizers remain"},
-	{"hourly-sync", "cronjobs", "", false, "", "missed its runs: last scheduled 5 hours ago"},
-	{"nightly-etl", "cronjobs", "", false, "", "Forbid, and the previous run has been active for 9 hours"},
+	{"hourly-sync", "cronjobs", "Missed its last run", true, "missed", "missed its runs: last scheduled 5 hours ago"},
+	{"nightly-etl", "cronjobs", "Missed its last run", true, "old run", "Forbid: yesterday's run is still going, so today's was skipped"},
 	{"paused-report", "cronjobs", "", false, "", "suspended"},
-	{"compute-quota", "resourcequotas", "", false, "", "limits.memory used up (4Gi of 4Gi)"},
-	{"pods-quota", "resourcequotas", "", false, "", "19 of 20 pods"},
+	{"compute-quota", "resourcequotas", "Quota used up", false, "", "limits.memory used up (4Gi of 4Gi)"},
+	{"pods-quota", "resourcequotas", "Quota almost used up", false, "", "19 of 20 pods"},
 	{"tls-expiring", "secrets", "", false, "", "TLS certificate expires in 10 days"},
 	{"tls-expired", "secrets", "", false, "", "TLS certificate expired 2 days ago"},
 	{"node-down", "nodes", "Node not ready", false, "", "a node NotReady for 25 minutes"},
@@ -316,12 +316,24 @@ func SeedIncidents(s *Server, now time.Time) {
 		"involvedObject": Object{"kind": "CronJob", "namespace": ns, "name": "hourly-sync", "uid": "uid-cron-incident-hourly-sync", "apiVersion": "batch/v1"},
 		"type":           "Warning", "reason": "TooManyMissedTimes", "message": "too many missed start times: 101. Set or decrease .spec.startingDeadlineSeconds or check clock skew", "count": 4,
 		"firstTimestamp": ts(4 * time.Hour), "lastTimestamp": ts(10 * time.Minute), "source": Object{"component": "cronjob-controller"}})
-	cron("nightly-etl", "0 2 * * *", Object{"concurrencyPolicy": "Forbid"}, Object{"lastScheduleTime": ts(9 * time.Hour),
+	// nightly-etl: Forbid, and yesterday's 02:00 run is still going, so today's 02:00 run was skipped.
+	today := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 2, 0, 0, 0, time.UTC)
+	if today.After(now) {
+		today = today.Add(-24 * time.Hour)
+	}
+	started := today.Add(-24 * time.Hour)
+	since := now.Sub(started)
+	cron("nightly-etl", "0 2 * * *", Object{"concurrencyPolicy": "Forbid"}, Object{"lastScheduleTime": ts(since), "lastSuccessfulTime": ts(since + 24*time.Hour - 40*time.Minute),
 		"active": []any{Object{"apiVersion": "batch/v1", "kind": "Job", "name": "nightly-etl-29010120", "namespace": ns, "uid": "uid-job-incident-nightly-etl-29010120"}}})
-	s.seed(Object{"apiVersion": "batch/v1", "kind": "Job", "metadata": Object{"name": "nightly-etl-29010120", "namespace": ns, "uid": "uid-job-incident-nightly-etl-29010120", "creationTimestamp": ts(9 * time.Hour),
+	s.seed(Object{"apiVersion": "batch/v1", "kind": "Job", "metadata": Object{"name": "nightly-etl-29010120", "namespace": ns, "uid": "uid-job-incident-nightly-etl-29010120", "creationTimestamp": ts(since),
 		"ownerReferences": []any{Object{"apiVersion": "batch/v1", "kind": "CronJob", "name": "nightly-etl", "uid": "uid-cron-incident-nightly-etl", "controller": true}}},
 		"spec":   Object{"backoffLimit": 2, "template": Object{"spec": Object{"restartPolicy": "Never", "containers": []any{Object{"name": "etl", "image": "registry.example/etl:3.4"}}}}},
-		"status": Object{"active": 1, "startTime": ts(9 * time.Hour)}})
+		"status": Object{"active": 1, "startTime": ts(since)}})
+	seq++
+	s.seed(Object{"apiVersion": "v1", "kind": "Event", "metadata": Object{"name": fmt.Sprintf("nightly-etl.%x", 0x2c00000+seq), "namespace": ns, "uid": fmt.Sprintf("uid-event-incident-%d", seq)},
+		"involvedObject": Object{"kind": "CronJob", "namespace": ns, "name": "nightly-etl", "uid": "uid-cron-incident-nightly-etl", "apiVersion": "batch/v1"},
+		"type":           "Normal", "reason": "JobAlreadyActive", "message": "Not starting job because prior execution is running and concurrency policy is Forbid", "count": 1,
+		"firstTimestamp": ts(now.Sub(today)), "lastTimestamp": ts(now.Sub(today)), "source": Object{"component": "cronjob-controller"}})
 	cron("paused-report", "30 6 * * 1-5", Object{"suspend": true}, Object{"lastScheduleTime": ts(6 * 24 * time.Hour)})
 
 	// Quotas: one used up (it refuses quota-refused's pods), one nearly.
