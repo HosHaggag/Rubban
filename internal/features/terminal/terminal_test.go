@@ -1,4 +1,4 @@
-package server
+package terminal
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 	"github.com/coder/websocket"
 )
 
@@ -147,18 +149,18 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 // termBackend builds a backend whose kubectl calls (config view, delete pod) go to a recording runner.
 type termBackend struct {
 	t       *testing.T
-	b       *Backend
-	conn    Connection
+	b       *server.Backend
+	conn    server.Connection
 	spawner *fakeSpawner
 	mu      sync.Mutex
 	calls   [][]string
-	handler func(args []string) Result
+	handler func(args []string) server.Result
 }
 
 func newTermBackend(t *testing.T) *termBackend {
 	t.Helper()
 	tb := &termBackend{t: t, spawner: &fakeSpawner{}}
-	runner := func(_ context.Context, _ string, args []string, _ RunOptions) (Result, error) {
+	runner := func(_ context.Context, _ string, args []string, _ server.RunOptions) (server.Result, error) {
 		tb.mu.Lock()
 		tb.calls = append(tb.calls, args)
 		h := tb.handler
@@ -166,10 +168,10 @@ func newTermBackend(t *testing.T) *termBackend {
 		if h != nil {
 			return h(args), nil
 		}
-		return Result{}, nil
+		return server.Result{}, nil
 	}
-	tb.b = New(Options{DataDir: filepath.Join(t.TempDir(), "data"), Runner: runner})
-	tb.b.term.start = tb.spawner.start
+	tb.b = server.New(server.Options{DataDir: filepath.Join(t.TempDir(), "data"), Runner: runner})
+	stateOf(tb.b).start = tb.spawner.start
 	conn, err := tb.b.Start(0)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +196,7 @@ type termClient struct {
 	status websocket.StatusCode
 }
 
-func dialTerm(t *testing.T, c Connection, q url.Values) *termClient {
+func dialTerm(t *testing.T, c server.Connection, q url.Values) *termClient {
 	t.Helper()
 	if q == nil {
 		q = url.Values{}
@@ -536,8 +538,8 @@ func TestTerminalScopedKubeconfigForLocalShell(t *testing.T) {
 	t.Setenv("RUBBAN_DISABLE_PTY", "")
 	t.Setenv("SHELL", "/bin/bash")
 	tb := newTermBackend(t)
-	tb.handler = func(args []string) Result {
-		return out(map[string]any{"apiVersion": "v1", "kind": "Config", "current-context": "dev", "contexts": []any{map[string]any{"name": "dev", "context": map[string]any{"cluster": "c", "user": "u"}}}}, 0)
+	tb.handler = func(args []string) server.Result {
+		return servertest.Out(map[string]any{"apiVersion": "v1", "kind": "Config", "current-context": "dev", "contexts": []any{map[string]any{"name": "dev", "context": map[string]any{"cluster": "c", "user": "u"}}}}, 0)
 	}
 	tc := dialTerm(t, tb.conn, url.Values{"context": {"dev"}, "namespace": {"apps"}})
 	if st := tc.awaitType("status"); st["message"] != "Interactive local terminal" {
@@ -557,7 +559,7 @@ func TestTerminalScopedKubeconfigForLocalShell(t *testing.T) {
 			file = v
 		}
 	}
-	if file == "" || filepath.Dir(file) != filepath.Join(tb.b.dataDir, "terminals") || !strings.HasSuffix(file, ".kubeconfig") {
+	if file == "" || filepath.Dir(file) != filepath.Join(tb.b.DataDir(), "terminals") || !strings.HasSuffix(file, ".kubeconfig") {
 		t.Fatalf("KUBECONFIG %q", file)
 	}
 	if !containsArg(spec.Env, "RUBBAN_CONTEXT=dev") {
@@ -586,7 +588,7 @@ func TestTerminalScopedKubeconfigForLocalShell(t *testing.T) {
 func TestTerminalScopedKubeconfigFailureFailsClosed(t *testing.T) {
 	t.Setenv("RUBBAN_DISABLE_PTY", "")
 	tb := newTermBackend(t)
-	tb.handler = func([]string) Result { return Result{Stderr: "error: context \"dev\" does not exist", Code: 1} }
+	tb.handler = func([]string) server.Result { return server.Result{Stderr: "error: context \"dev\" does not exist", Code: 1} }
 	tc := dialTerm(t, tb.conn, url.Values{"context": {"dev"}})
 	msg := tc.awaitType("error")
 	if !strings.HasPrefix(msg["error"].(string), "Could not prepare a kubeconfig for dev: ") || !strings.Contains(msg["error"].(string), "does not exist") {
@@ -599,7 +601,7 @@ func TestTerminalScopedKubeconfigFailureFailsClosed(t *testing.T) {
 		t.Fatal("no shell may start without its kubeconfig")
 	}
 	// Invalid JSON is a failure too.
-	tb.handler = func([]string) Result { return Result{Stdout: "not json"} }
+	tb.handler = func([]string) server.Result { return server.Result{Stdout: "not json"} }
 	tc = dialTerm(t, tb.conn, url.Values{"context": {"dev"}})
 	tc.awaitType("error")
 	if code := tc.awaitClose(); code != websocket.StatusPolicyViolation {
@@ -636,7 +638,7 @@ func TestTerminalDirectoryIsWipedAtStartAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(stale, []byte("{}"), 0o600)
-	b := New(Options{DataDir: dir, Runner: func(context.Context, string, []string, RunOptions) (Result, error) { return Result{}, nil }})
+	b := server.New(server.Options{DataDir: dir, Runner: func(context.Context, string, []string, server.RunOptions) (server.Result, error) { return server.Result{}, nil }})
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatal("stale kubeconfig survived start")
 	}
@@ -722,9 +724,9 @@ func needSh(t *testing.T) {
 	}
 }
 
-func realTerminalBackend(t *testing.T) (*Backend, Connection) {
+func realTerminalBackend(t *testing.T) (*server.Backend, server.Connection) {
 	t.Helper()
-	b := New(Options{DataDir: filepath.Join(t.TempDir(), "data")})
+	b := server.New(server.Options{DataDir: filepath.Join(t.TempDir(), "data")})
 	conn, err := b.Start(0)
 	if err != nil {
 		t.Fatal(err)
@@ -839,11 +841,11 @@ func TestTerminalPTYUnavailableFallsBackToRealPipes(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	// A broken PTY layer is simulated by failing only the PTY start; pipes spawn a real shell.
 	b, conn := realTerminalBackend(t)
-	b.term.start = func(spec terminalSpec) (terminalProcess, error) {
+	stateOf(b).start = func(spec terminalSpec) (terminalProcess, error) {
 		if spec.PTY {
 			return nil, errors.New("simulated")
 		}
-		return startPipeProcess(spec, b.procs.track)
+		return startPipeProcess(spec, b.TrackProcess)
 	}
 	tc := dialTerm(t, conn, nil)
 	tc.await("both statuses", func(m []map[string]any) bool { return countType(m, "status") == 2 })
@@ -862,7 +864,7 @@ func TestTerminalSpawnsThroughRegistryAndFakeKubectl(t *testing.T) {
 	if err := os.WriteFile(kubectl, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b := New(Options{DataDir: filepath.Join(dir, "data"), KubectlPath: kubectl})
+	b := server.New(server.Options{DataDir: filepath.Join(dir, "data"), KubectlPath: kubectl})
 	conn, err := b.Start(0)
 	if err != nil {
 		t.Fatal(err)
@@ -879,4 +881,62 @@ func TestTerminalSpawnsThroughRegistryAndFakeKubectl(t *testing.T) {
 	if !strings.Contains(string(data), "--context=dev --namespace=kube-system debug node/n1 --stdin=true --image=busybox:1.36 --profile=sysadmin -- chroot /host /bin/sh -c") {
 		t.Fatalf("%s", data)
 	}
+}
+
+func TestTerminalSignInPresets(t *testing.T) {
+	t.Setenv("RUBBAN_DISABLE_PTY", "")
+	t.Cleanup(server.OverrideLookPath(func(name string) (string, error) { return "/opt/bin/" + name, nil }))
+	tb := newTermBackend(t)
+	tb.handler = func(args []string) server.Result {
+		if len(args) > 1 && args[0] == "config" && args[1] == "view" && len(args) == 3 {
+			return servertest.Out(map[string]any{
+				"contexts": []any{map[string]any{"name": "prod", "context": map[string]any{"cluster": "c", "user": "u"}}, map[string]any{"name": "other", "context": map[string]any{"cluster": "c", "user": "v"}}},
+				"users": []any{
+					map[string]any{"name": "u", "user": map[string]any{"exec": map[string]any{"command": "aws", "args": []any{"eks", "get-token"}, "env": []any{map[string]any{"name": "AWS_PROFILE", "value": "prod-sso"}}}}},
+					map[string]any{"name": "v", "user": map[string]any{"token": "x"}},
+				},
+			}, 0)
+		}
+		return servertest.Out(map[string]any{"apiVersion": "v1", "kind": "Config", "contexts": []any{map[string]any{"name": "prod", "context": map[string]any{"cluster": "c", "user": "u"}}}}, 0)
+	}
+	started := func(q url.Values) terminalSpec {
+		tc := dialTerm(t, tb.conn, q)
+		tc.awaitType("status")
+		return tb.spawner.spec(t, len(tb.spawner.specs)-1)
+	}
+	spec := started(url.Values{"context": {"prod"}, "run": {"gcloud-login"}})
+	if spec.Command != "/opt/bin/gcloud" || !reflect.DeepEqual(spec.Args, args("auth", "login")) || !containsArg(spec.Env, "RUBBAN_CONTEXT=prod") {
+		t.Fatalf("%+v", spec)
+	}
+	spec = started(url.Values{"context": {"prod"}, "run": {"az-login"}})
+	if spec.Command != "/opt/bin/az" || !reflect.DeepEqual(spec.Args, args("login")) {
+		t.Fatalf("%+v", spec)
+	}
+	// The profile comes from the server-side remedy, whatever the client sends.
+	spec = started(url.Values{"context": {"prod"}, "run": {"aws-sso-login"}, "profile": {"evil"}})
+	if spec.Command != "/opt/bin/aws" || !reflect.DeepEqual(spec.Args, args("sso", "login", "--profile", "prod-sso")) {
+		t.Fatalf("%+v", spec)
+	}
+	rejected := func(q url.Values, want string) {
+		t.Helper()
+		before := len(tb.spawner.specs)
+		tc := dialTerm(t, tb.conn, q)
+		msg := tc.awaitType("error")
+		if !strings.Contains(msg["error"].(string), want) {
+			t.Fatalf("%v, want %q", msg, want)
+		}
+		if code := tc.awaitClose(); code != websocket.StatusPolicyViolation {
+			t.Fatalf("close %d", code)
+		}
+		if len(tb.spawner.specs) != before {
+			t.Fatal("nothing may start")
+		}
+	}
+	rejected(url.Values{"context": {"prod"}, "run": {"rm -rf /"}}, "Unknown sign-in command")
+	rejected(url.Values{"context": {"prod"}, "run": {"gcloud-login ; id"}}, "Unknown sign-in command")
+	rejected(url.Values{"run": {"gcloud-login"}}, "needs a cluster context")
+	rejected(url.Values{"context": {"other"}, "run": {"aws-sso-login"}}, "does not sign in with AWS")
+	rejected(url.Values{"context": {"prod"}, "pod": {"p"}, "run": {"gcloud-login"}}, "cannot run inside")
+	server.OverrideLookPath(func(string) (string, error) { return "", errors.New("not found") })
+	rejected(url.Values{"context": {"prod"}, "run": {"gcloud-login"}}, "was not found on your PATH")
 }

@@ -79,7 +79,6 @@ type Backend struct {
 	procs           processes
 	logger          *logging.Logger
 	kubecfgs        *kubeconfigStore
-	term            terminalState
 	live            *live.Live // nil when the live layer is off
 	auth            authBook
 	childSpawn      ChildSpawner              // replaces process spawning for log readers (tests)

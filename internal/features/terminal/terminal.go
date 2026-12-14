@@ -1,4 +1,7 @@
-package server
+// Package terminal serves /api/terminal: a local shell (optionally scoped to one context), kubectl
+// exec and attach into a pod, and a node shell through a short-lived debug pod, each over a PTY when
+// one is available and command pipes otherwise.
+package terminal
 
 import (
 	"context"
@@ -8,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -22,6 +26,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/procutil"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -52,7 +57,18 @@ type terminalSpec struct {
 	PTY        bool
 }
 
-// terminalState is the Backend's terminal bookkeeping.
+// Backend is what this package needs from the server.
+type Backend interface {
+	server.WebSockets
+	server.Lifecycle
+	server.Kubectl
+	server.Tools
+	server.Credentials
+	server.Processes
+	server.Host
+}
+
+// terminalState is a Backend's terminal bookkeeping, found through stateOf.
 type terminalState struct {
 	// start replaces process spawning (tests). Nil spawns real processes through the registry.
 	start func(spec terminalSpec) (terminalProcess, error)
@@ -88,28 +104,42 @@ func (t *terminalState) cancelAll() {
 	}
 }
 
-func init() {
-	RegisterHooks(Hooks{New: (*Backend).wipeTerminals, Close: (*Backend).closeTerminals})
-	RegisterStream("/api/terminal", (*Backend).serveTerminal)
+var states sync.Map // Backend (the *server.Backend) -> *terminalState
+
+// stateOf returns the backend's terminal state, creating it on first use.
+func stateOf(b Backend) *terminalState {
+	if v, ok := states.Load(b); ok {
+		return v.(*terminalState)
+	}
+	v, _ := states.LoadOrStore(b, &terminalState{})
+	return v.(*terminalState)
 }
 
-func (b *Backend) terminalsDir() string { return filepath.Join(b.dataDir, "terminals") }
+func init() {
+	server.RegisterHooks(server.Hooks{
+		New:   func(b *server.Backend) { wipeTerminals(b) },
+		Close: func(b *server.Backend) { closeTerminals(b) },
+	})
+	server.RegisterStream("/api/terminal", func(b *server.Backend, w http.ResponseWriter, r *http.Request) { serveTerminal(b, w, r) })
+}
+
+func terminalsDir(b Backend) string { return filepath.Join(b.DataDir(), "terminals") }
 
 // wipeTerminals removes scoped kubeconfigs left by a crash, a forced quit or a finished session.
-func (b *Backend) wipeTerminals() { _ = os.RemoveAll(b.terminalsDir()) }
+func wipeTerminals(b Backend) { _ = os.RemoveAll(terminalsDir(b)) }
 
 // closeTerminals ends every open terminal session and removes their kubeconfigs.
-func (b *Backend) closeTerminals() {
-	b.term.cancelAll()
-	b.wipeTerminals()
+func closeTerminals(b Backend) {
+	stateOf(b).cancelAll()
+	wipeTerminals(b)
 }
 
-func (b *Backend) startTerminalProcess(spec terminalSpec) (terminalProcess, error) {
+func startTerminalProcess(b Backend, spec terminalSpec) (terminalProcess, error) {
 	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
 	}
-	if b.term.start != nil {
-		return b.term.start(spec)
+	if start := stateOf(b).start; start != nil {
+		return start(spec)
 	}
 	if spec.PTY {
 		return startPTYProcess(spec, b.TrackProcess)
@@ -174,12 +204,12 @@ func fileExists(p string) bool {
 
 // scopedKubeconfig writes a minified kubeconfig for one context (and the selected namespace) so
 // kubectl and helm in a local shell target the cluster on screen.
-func (b *Backend) scopedKubeconfig(ctx context.Context, kubeContext, namespace string) (string, error) {
+func scopedKubeconfig(b Backend, ctx context.Context, kubeContext, namespace string) (string, error) {
 	name, err := validate.Text(kubeContext, "context")
 	if err != nil {
 		return "", err
 	}
-	res, err := b.Kube(ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + name, "--output=json"}, RunOptions{Timeout: 20 * time.Second})
+	res, err := b.Kube(ctx, []string{"config", "view", "--raw", "--minify", "--flatten", "--context=" + name, "--output=json"}, server.RunOptions{Timeout: 20 * time.Second})
 	if err != nil {
 		return "", err
 	}
@@ -204,7 +234,7 @@ func (b *Backend) scopedKubeconfig(ctx context.Context, kubeContext, namespace s
 	if err != nil {
 		return "", err
 	}
-	dir := b.terminalsDir()
+	dir := terminalsDir(b)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -246,7 +276,7 @@ type terminalPlan struct {
 	kubeCtx    string // context a debug pod belongs to
 }
 
-func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*terminalPlan, error) {
+func planTerminal(b Backend, ctx context.Context, query map[string]string) (*terminalPlan, error) {
 	get := func(k string) any {
 		if v, ok := query[k]; ok {
 			return v
@@ -356,7 +386,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 		plan.args = func(bool) []string { return append([]string{}, args...) }
 		if scoped {
 			// Fail closed: never open a "cluster" shell that would silently use another context.
-			file, err := b.scopedKubeconfig(ctx, query["context"], query["namespace"])
+			file, err := scopedKubeconfig(b, ctx, query["context"], query["namespace"])
 			if err != nil {
 				return nil, apierr.New(fmt.Sprintf("Could not prepare a kubeconfig for %s: %s", query["context"], apierr.ShortError(err)), 502)
 			}
@@ -368,8 +398,8 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 	switch {
 	case plan.mode == "local" && home != "" && fileExists(home):
 		plan.dir = home
-	case fileExists(b.dataDir):
-		plan.dir = b.dataDir
+	case fileExists(b.DataDir()):
+		plan.dir = b.DataDir()
 	default:
 		plan.dir = home
 	}
@@ -377,7 +407,7 @@ func (b *Backend) planTerminal(ctx context.Context, query map[string]string) (*t
 }
 
 // terminalEnv is the process environment plus TERM and the scoped kubeconfig.
-func (b *Backend) terminalEnv(plan *terminalPlan, kubeContext string) []string {
+func terminalEnv(b Backend, plan *terminalPlan, kubeContext string) []string {
 	env := b.KubeEnv()
 	if env == nil {
 		env = os.Environ()

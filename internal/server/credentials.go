@@ -308,6 +308,14 @@ func (b *Backend) SignInPlan(ctx context.Context, preset, kubeContext string) (s
 // lookPath is replaced in tests.
 var lookPath = exec.LookPath
 
+// OverrideLookPath replaces the PATH lookup of the sign-in tools (gcloud, az, aws) and returns the
+// function that restores the real one. It is for tests of the features that start a sign-in.
+func OverrideLookPath(look func(name string) (string, error)) (restore func()) {
+	old := lookPath
+	lookPath = look
+	return func() { lookPath = old }
+}
+
 func lookSignInTool(name string, args ...string) (string, []string, error) {
 	p, err := lookPath(name)
 	if err != nil {

@@ -1,4 +1,4 @@
-package server
+package terminal
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 	"github.com/coder/websocket"
 )
@@ -23,7 +24,7 @@ const (
 
 // terminalSession is one /api/terminal socket and the command behind it.
 type terminalSession struct {
-	b      *Backend
+	b      Backend
 	conn   *websocket.Conn
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -40,18 +41,18 @@ type terminalSession struct {
 	debugPod string
 }
 
-func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
+func serveTerminal(b Backend, w http.ResponseWriter, r *http.Request) {
 	conn, err := b.AcceptWS(w, r)
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	s := &terminalSession{b: b, conn: conn, ctx: ctx, cancel: cancel, pumpDone: make(chan struct{}), input: make(chan []byte, 256)}
-	b.term.add(s)
+	stateOf(b).add(s)
 	defer func() {
 		cancel()
 		s.cleanup()
-		b.term.remove(s)
+		stateOf(b).remove(s)
 	}()
 	if b.IsClosed() {
 		s.fail(websocket.StatusInternalError, "Terminal failed", apierr.New("Backend is closed", 503))
@@ -74,7 +75,7 @@ func (b *Backend) serveTerminal(w http.ResponseWriter, r *http.Request) {
 	s.interact()
 }
 
-func (s *terminalSession) send(v any) { _ = SendWS(s.ctx, s.conn, v) }
+func (s *terminalSession) send(v any) { _ = server.SendWS(s.ctx, s.conn, v) }
 
 func (s *terminalSession) fail(code websocket.StatusCode, reason string, err error) {
 	s.send(map[string]any{"type": "error", "error": apierr.ShortError(err)})
@@ -91,15 +92,15 @@ func (s *terminalSession) open(query map[string]string) (websocket.StatusCode, e
 	if err != nil {
 		return websocket.StatusPolicyViolation, err
 	}
-	plan, err := s.b.planTerminal(s.ctx, query)
+	plan, err := planTerminal(s.b, s.ctx, query)
 	if err != nil {
 		return websocket.StatusPolicyViolation, err
 	}
 	s.plan = plan
-	spec := terminalSpec{Command: plan.command, Env: s.b.terminalEnv(plan, query["context"]), Dir: plan.dir, Cols: int(cols), Rows: int(rows)}
+	spec := terminalSpec{Command: plan.command, Env: terminalEnv(s.b, plan, query["context"]), Dir: plan.dir, Cols: int(cols), Rows: int(rows)}
 	if os.Getenv("RUBBAN_DISABLE_PTY") != "1" {
 		spec.PTY, spec.Args = true, plan.args(true)
-		proc, err := s.b.startTerminalProcess(spec)
+		proc, err := startTerminalProcess(s.b, spec)
 		if err == nil {
 			s.proc = proc
 			s.send(map[string]any{"type": "status", "mode": "pty", "message": plan.statusMessage()})
@@ -108,7 +109,7 @@ func (s *terminalSession) open(query map[string]string) (websocket.StatusCode, e
 		s.send(map[string]any{"type": "status", "mode": "pipes", "message": "PTY unavailable; using command pipes without terminal resize: " + apierr.ShortError(err)})
 	}
 	spec.PTY, spec.Args = false, plan.args(false)
-	proc, err := s.b.startTerminalProcess(spec)
+	proc, err := startTerminalProcess(s.b, spec)
 	if err != nil {
 		return websocket.StatusInternalError, err
 	}
@@ -170,7 +171,7 @@ func (s *terminalSession) emit(text string) {
 	if s.plan.mode == "node" {
 		s.watchOutput(text)
 	}
-	if err := SendWS(s.ctx, s.conn, map[string]any{"type": "data", "data": text}); err != nil {
+	if err := server.SendWS(s.ctx, s.conn, map[string]any{"type": "data", "data": text}); err != nil {
 		s.cancel()
 	}
 }
@@ -320,5 +321,5 @@ func (s *terminalSession) removeDebugPod() {
 		return
 	}
 	args = append(args, "--namespace=kube-system", "delete", "pod", pod, "--wait=false", "--ignore-not-found=true")
-	_, _ = s.b.Kube(context.Background(), args, RunOptions{Timeout: 30 * time.Second})
+	_, _ = s.b.Kube(context.Background(), args, server.RunOptions{Timeout: 30 * time.Second})
 }

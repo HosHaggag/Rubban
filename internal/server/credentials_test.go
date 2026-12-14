@@ -3,14 +3,12 @@ package server
 import (
 	"context"
 	"errors"
-	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
-	"github.com/coder/websocket"
 )
 
 func TestClassifyAuthFailure(t *testing.T) {
@@ -167,62 +165,3 @@ func TestTagCredentialsKeepsExistingCodeAndIgnoresOtherErrors(t *testing.T) {
 	}
 }
 
-func TestTerminalSignInPresets(t *testing.T) {
-	t.Setenv("RUBBAN_DISABLE_PTY", "")
-	old := lookPath
-	lookPath = func(name string) (string, error) { return "/opt/bin/" + name, nil }
-	t.Cleanup(func() { lookPath = old })
-	tb := newTermBackend(t)
-	tb.handler = func(args []string) Result {
-		if len(args) > 1 && args[0] == "config" && args[1] == "view" && len(args) == 3 {
-			return out(map[string]any{
-				"contexts": []any{map[string]any{"name": "prod", "context": map[string]any{"cluster": "c", "user": "u"}}, map[string]any{"name": "other", "context": map[string]any{"cluster": "c", "user": "v"}}},
-				"users": []any{
-					map[string]any{"name": "u", "user": map[string]any{"exec": map[string]any{"command": "aws", "args": []any{"eks", "get-token"}, "env": []any{map[string]any{"name": "AWS_PROFILE", "value": "prod-sso"}}}}},
-					map[string]any{"name": "v", "user": map[string]any{"token": "x"}},
-				},
-			}, 0)
-		}
-		return out(map[string]any{"apiVersion": "v1", "kind": "Config", "contexts": []any{map[string]any{"name": "prod", "context": map[string]any{"cluster": "c", "user": "u"}}}}, 0)
-	}
-	started := func(q url.Values) terminalSpec {
-		tc := dialTerm(t, tb.conn, q)
-		tc.awaitType("status")
-		return tb.spawner.spec(t, len(tb.spawner.specs)-1)
-	}
-	spec := started(url.Values{"context": {"prod"}, "run": {"gcloud-login"}})
-	if spec.Command != "/opt/bin/gcloud" || !reflect.DeepEqual(spec.Args, args("auth", "login")) || !containsArg(spec.Env, "RUBBAN_CONTEXT=prod") {
-		t.Fatalf("%+v", spec)
-	}
-	spec = started(url.Values{"context": {"prod"}, "run": {"az-login"}})
-	if spec.Command != "/opt/bin/az" || !reflect.DeepEqual(spec.Args, args("login")) {
-		t.Fatalf("%+v", spec)
-	}
-	// The profile comes from the server-side remedy, whatever the client sends.
-	spec = started(url.Values{"context": {"prod"}, "run": {"aws-sso-login"}, "profile": {"evil"}})
-	if spec.Command != "/opt/bin/aws" || !reflect.DeepEqual(spec.Args, args("sso", "login", "--profile", "prod-sso")) {
-		t.Fatalf("%+v", spec)
-	}
-	rejected := func(q url.Values, want string) {
-		t.Helper()
-		before := len(tb.spawner.specs)
-		tc := dialTerm(t, tb.conn, q)
-		msg := tc.awaitType("error")
-		if !strings.Contains(msg["error"].(string), want) {
-			t.Fatalf("%v, want %q", msg, want)
-		}
-		if code := tc.awaitClose(); code != websocket.StatusPolicyViolation {
-			t.Fatalf("close %d", code)
-		}
-		if len(tb.spawner.specs) != before {
-			t.Fatal("nothing may start")
-		}
-	}
-	rejected(url.Values{"context": {"prod"}, "run": {"rm -rf /"}}, "Unknown sign-in command")
-	rejected(url.Values{"context": {"prod"}, "run": {"gcloud-login ; id"}}, "Unknown sign-in command")
-	rejected(url.Values{"run": {"gcloud-login"}}, "needs a cluster context")
-	rejected(url.Values{"context": {"other"}, "run": {"aws-sso-login"}}, "does not sign in with AWS")
-	rejected(url.Values{"context": {"prod"}, "pod": {"p"}, "run": {"gcloud-login"}}, "cannot run inside")
-	lookPath = func(string) (string, error) { return "", errors.New("not found") }
-	rejected(url.Values{"context": {"prod"}, "run": {"gcloud-login"}}, "was not found on your PATH")
-}
