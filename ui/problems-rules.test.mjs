@@ -215,3 +215,11 @@ test('a Pending claim that waits for its first pod (WaitForFirstConsumer) is not
   assert.equal(evaluate('persistentvolumeclaims', [pvc], ctx()).length, 1);
   assert.deepEqual(evaluate('persistentvolumeclaims', [pvc], ctx({ waitsForFirstConsumer: () => true })), []);
 });
+
+test('autoscalers: cannot read metrics, target missing, at maximum; resting at minimum is fine', () => {
+  const hpa = conditions => ({ metadata: { name: 'web', namespace: 'shop' }, spec: { maxReplicas: 10 }, status: { conditions } });
+  assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingActive', status: 'False', message: 'the HPA was unable to compute the replica count: failed to get cpu utilization: missing request for cpu in container app of Pod web-1' }])], ctx())[0].title, 'Autoscaler cannot read metrics');
+  assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'AbleToScale', status: 'False', message: 'deployments/scale.apps "web" not found' }])], ctx())[0].title, 'Autoscaler target missing');
+  assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas' }])], ctx())[0].detail, 'Wants more than maxReplicas (10)');
+  assert.deepEqual(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooFewReplicas' }])], ctx()), []);
+});

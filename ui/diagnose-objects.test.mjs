@@ -86,3 +86,21 @@ test('claims: WaitForFirstConsumer without a pod is normal; failed or slow provi
   const slow = diagnosePendingClaim(claim({ storageClassName: 'gp3' }), { storageClasses: [sc('gp3')], events: [{ reason: 'ExternalProvisioning', type: 'Normal', message: 'Waiting for a volume to be created either by the external provisioner \'ebs.csi.aws.com\' or manually by the system administrator. If volume creation is delayed, please verify that the provisioner is running and correctly registered.', lastTimestamp: ago(1) }, { reason: 'ExternalProvisioning', type: 'Normal', message: 'waiting for a volume to be created, either by external provisioner "ebs.csi.aws.com" or manually created by system administrator', lastTimestamp: ago(2) }], now: NOW })[0];
   assert.equal(slow.code, 'pvc-provisioner'); assert.equal(slow.tone, 'bad'); assert.match(slow.title, /ebs\.csi\.aws\.com/);
 });
+
+import { diagnoseHPA } from './diagnose-objects.js';
+
+const hpa = conditions => ({ metadata: { name: 'web', namespace: 'shop' }, spec: { scaleTargetRef: { kind: 'Deployment', name: 'web' }, minReplicas: 2, maxReplicas: 10 }, status: { conditions } });
+
+test('autoscalers: missing target, missing request, no metrics API, pinned at max', () => {
+  const [target] = diagnoseHPA(hpa([{ type: 'AbleToScale', status: 'False', reason: 'FailedGetScale', message: 'the HPA controller was unable to get the target\'s current scale: deployments/scale.apps "web" not found' }]));
+  assert.equal(target.code, 'hpa-no-target'); assert.match(target.hints[0], /Deployment `web` is not in this namespace/);
+  const [request] = diagnoseHPA(hpa([{ type: 'AbleToScale', status: 'True' }, { type: 'ScalingActive', status: 'False', reason: 'FailedGetResourceMetric', message: 'the HPA was unable to compute the replica count: failed to get cpu utilization: missing request for cpu in container app of Pod web-5d8f7c9b8-x7k2p' }]));
+  assert.equal(request.code, 'hpa-no-metrics'); assert.equal(request.hints[0], 'Set a cpu request on container `app`: utilization is measured as a share of the request.');
+  const [api] = diagnoseHPA(hpa([{ type: 'ScalingActive', status: 'False', reason: 'FailedGetResourceMetric', message: 'the HPA was unable to compute the replica count: failed to get memory utilization: unable to get metrics for resource memory: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)' }]));
+  assert.match(api.hints[0], /metrics-server\) is not installed/);
+  const max = diagnoseHPA(hpa([{ type: 'AbleToScale', status: 'True' }, { type: 'ScalingActive', status: 'True' }, { type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas', message: 'the desired replica count is more than the maximum replica count' }]));
+  assert.deepEqual(max.map(f => f.code), ['hpa-at-max']); assert.equal(max[0].title, 'Pinned at its maximum (10 replicas)');
+  assert.deepEqual(diagnoseHPA(hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooFewReplicas', message: 'the desired replica count is less than the minimum replica count' }])), [], 'resting at the minimum is normal');
+  const fromEvent = diagnoseHPA({ ...hpa(undefined), status: {} }, { events: [{ reason: 'FailedGetResourceMetric', type: 'Warning', message: 'failed to get cpu utilization: unable to get metrics for resource cpu: no metrics returned from resource metrics API', lastTimestamp: ago(1) }] });
+  assert.match(fromEvent[0].hints[0], /no samples for its pods yet/);
+});

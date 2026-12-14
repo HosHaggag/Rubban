@@ -166,3 +166,33 @@ export function diagnosePendingClaim(pvc, { storageClasses = [], events = [], po
   }
   return findings;
 }
+
+// Why an autoscaler does not scale: its target is missing, it cannot read metrics (and why), or it
+// is pinned at its maximum. From status.conditions, with its events as a fallback.
+export function hpaMetricHint(message = '') {
+  const request = message.match(/missing request for (\w+)(?: in container (\S+))?/);
+  if (request) return `Set a ${request[1]} request${request[2] ? ` on container \`${request[2]}\`` : ''}: utilization is measured as a share of the request.`;
+  if (/could not find the requested resource \(get pods\.metrics\.k8s\.io\)|metrics\.k8s\.io.*(not found|unavailable)|the server is currently unable to handle the request/i.test(message)) return 'The resource metrics API (metrics-server) is not installed or not serving.';
+  if (/no metrics returned from resource metrics API|did not receive metrics for targeted pods/i.test(message)) return 'metrics-server has no samples for its pods yet: they may have just started, or metrics-server cannot reach their nodes.';
+  if (/external metric|custom metric|custom\.metrics\.k8s\.io|external\.metrics\.k8s\.io/i.test(message)) return 'The custom or external metrics adapter does not serve this metric: check the adapter and the metric name.';
+  return 'The message says which metric failed and why.';
+}
+
+export function diagnoseHPA(hpa, { events = [] } = {}) {
+  const findings = [];
+  const target = hpa?.spec?.scaleTargetRef || {};
+  const able = condition(hpa, 'AbleToScale'); const active = condition(hpa, 'ScalingActive'); const limited = condition(hpa, 'ScalingLimited');
+  if (able?.status === 'False') {
+    const missing = /not found/i.test(able.message || '');
+    findings.push({ tone: 'bad', code: missing ? 'hpa-no-target' : 'hpa-cannot-scale', title: missing ? 'Its target does not exist' : 'It cannot change the replica count', text: able.message || able.reason, hints: [missing ? `${target.kind || 'The target'} \`${target.name}\` is not in this namespace: create it, or fix scaleTargetRef.` : 'The controller could not read or update the target\'s scale; the message says why.'], actions: ['events', 'yaml'] });
+  }
+  const metricEvent = events.filter(e => /^FailedGet(Resource|External|Object|Pods)Metric$|^FailedComputeMetricsReplicas$/.test(e.reason || '')).sort((a, b) => time(b.lastTimestamp || b.eventTime) - time(a.lastTimestamp || a.eventTime))[0];
+  if (active?.status === 'False' && able?.status !== 'False') {
+    const message = active.message || metricEvent?.message || active.reason;
+    findings.push({ tone: 'bad', code: 'hpa-no-metrics', title: 'It cannot read its metrics', text: message, hints: [hpaMetricHint(message)], actions: ['events', 'yaml'] });
+  } else if (!active && metricEvent) {
+    findings.push({ tone: 'bad', code: 'hpa-no-metrics', title: 'It cannot read its metrics', text: metricEvent.message, hints: [hpaMetricHint(metricEvent.message)], actions: ['events'] });
+  }
+  if (limited?.status === 'True' && limited.reason === 'TooManyReplicas') findings.push({ tone: 'warn', code: 'hpa-at-max', title: `Pinned at its maximum (${hpa.spec?.maxReplicas} replicas)`, text: limited.message || 'the desired replica count is more than the maximum replica count', hints: ['It would add replicas if it could: raise maxReplicas, or find out why load is this high.'], actions: ['events', 'yaml'] });
+  return findings;
+}

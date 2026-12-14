@@ -3,7 +3,7 @@
 import { el, button, get, toast, hooks } from './kit.js';
 import { diagnosePod, diagnosePods, diagnoseWorkload, diagnoseDeletion } from './diagnose.js';
 import { diagnoseCronJob } from './cronjobs-core.js';
-import { diagnoseNode, diagnoseService, diagnoseIngress, diagnosePendingClaim } from './diagnose-objects.js';
+import { diagnoseNode, diagnoseService, diagnoseIngress, diagnosePendingClaim, diagnoseHPA } from './diagnose-objects.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
 import { logsFor, rollback } from './ops.js';
@@ -111,6 +111,7 @@ const OBJECT_DIAGNOSES = {
   nodes: { when: item => healthTone('nodes', item) !== 'good', run: async selected => diagnoseNode(selected.item, { pods: await listOf(selected, 'pods', '*') }) },
   services: { when: item => Boolean(item.spec?.selector) && item.spec?.type !== 'ExternalName', run: async selected => diagnoseService(selected.item, { pods: await listOf(selected, 'pods', selected.item.metadata.namespace) }) },
   persistentvolumeclaims: { when: item => item.status?.phase === 'Pending', run: async selected => { const ns = selected.item.metadata.namespace; const [storageClasses, events, pods] = await Promise.all([listOf(selected, 'storageclasses'), podEvents(selected, selected.item.metadata?.uid), listOf(selected, 'pods', ns)]); return diagnosePendingClaim(selected.item, { storageClasses, events, pods }); } },
+  horizontalpodautoscalers: { when: () => true, run: async selected => diagnoseHPA(selected.item, { events: await podEvents(selected, selected.item.metadata?.uid) }) },
   ingresses: { when: () => true, run: async selected => { const ns = selected.item.metadata.namespace; const [services, secrets] = await Promise.all([listOf(selected, 'services', ns), (selected.item.spec?.tls || []).length ? listOf(selected, 'secrets', ns) : []]); return diagnoseIngress(selected.item, { services, secrets }); } },
 };
 
