@@ -159,6 +159,8 @@ test('volume usage is read once a minute per open cluster and feeds the claim ru
   feeds.find(f => f.resource === 'persistentvolumeclaims').onData([{ metadata: { name: 'data', namespace: 'db', creationTimestamp: '2026-05-01T10:00:00Z' }, status: { phase: 'Bound' } }]);
   for (const timer of [...timers]) if (timer.live && timer.ms === 1000) { timer.live = false; timer.fn(); }
   assert.equal(store.all()[0].title, 'Volume almost full');
+  assert.equal(store.volume('prod', 'db', 'data').usedBytes, 97, 'the details of a prod claim can read it');
+  assert.equal(store.volume('staging', 'db', 'data'), null);
   const poll = timers.find(t => t.live && t.ms === 60_000);
   assert.ok(poll, 'the next read is a minute away');
   store.sync([]);

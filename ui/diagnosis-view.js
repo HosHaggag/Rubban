@@ -114,13 +114,13 @@ function asyncCard(selected, diagnose) {
 }
 const listOf = (selected, resource, namespace) => get('/api/resources', { context: selected.context, resource, ...(namespace ? { namespace } : {}) }).then(r => r.items || []);
 // A bound claim at 85 % or more, from the volume usage the list has read.
-const fillingUp = pvc => (pvc.status?.phase === 'Bound' ? volumeProblem(hooks.volumes?.get(pvc.metadata?.namespace, pvc.metadata?.name)) : null);
+const fillingUp = (pvc, context) => (pvc.status?.phase === 'Bound' ? volumeProblem(hooks.volumeOf?.(context, pvc.metadata?.namespace, pvc.metadata?.name)) : null);
 // Diagnoses of objects other than pods and workloads, by resource. Each runs only when it may find something.
 const OBJECT_DIAGNOSES = {
   nodes: { when: item => healthTone('nodes', item) !== 'good', run: async selected => diagnoseNode(selected.item, { pods: await listOf(selected, 'pods', '*') }) },
   services: { when: item => Boolean(item.spec?.selector) && item.spec?.type !== 'ExternalName', run: async selected => diagnoseService(selected.item, { pods: await listOf(selected, 'pods', selected.item.metadata.namespace) }) },
-  persistentvolumeclaims: { when: item => item.status?.phase === 'Pending' || Boolean(fillingUp(item)), run: async selected => {
-    const full = fillingUp(selected.item);
+  persistentvolumeclaims: { when: (item, selected) => item.status?.phase === 'Pending' || Boolean(fillingUp(item, selected.context)), run: async selected => {
+    const full = fillingUp(selected.item, selected.context);
     if (full) return [{ tone: full.severity === 'critical' ? 'bad' : 'warn', code: 'pvc-full', title: full.title, text: full.detail, hints: ['Expand it when its StorageClass allows that, or free space in the volume.'], actions: ['expand'] }]; const ns = selected.item.metadata.namespace; const [storageClasses, events, pods] = await Promise.all([listOf(selected, 'storageclasses'), podEvents(selected, selected.item.metadata?.uid), listOf(selected, 'pods', ns)]); return diagnosePendingClaim(selected.item, { storageClasses, events, pods }); } },
   horizontalpodautoscalers: { when: () => true, run: async selected => diagnoseHPA(selected.item, { events: await podEvents(selected, selected.item.metadata?.uid) }) },
   ingresses: { when: () => true, run: async selected => { const ns = selected.item.metadata.namespace; const [services, secrets] = await Promise.all([listOf(selected, 'services', ns), (selected.item.spec?.tls || []).length ? listOf(selected, 'secrets', ns) : []]); return diagnoseIngress(selected.item, { services, secrets }); } },
@@ -129,7 +129,7 @@ const OBJECT_DIAGNOSES = {
 export function diagnosisCard(selected) {
   const item = selected.item; const resource = selected.resource;
   const objectDiagnosis = OBJECT_DIAGNOSES[resource];
-  if (objectDiagnosis && !item?.metadata?.deletionTimestamp) return objectDiagnosis.when(item) ? asyncCard(selected, () => objectDiagnosis.run(selected)) : null;
+  if (objectDiagnosis && !item?.metadata?.deletionTimestamp) return objectDiagnosis.when(item, selected) ? asyncCard(selected, () => objectDiagnosis.run(selected)) : null;
   if (resource === 'cronjobs' && !item?.metadata?.deletionTimestamp) return cronJobCard(selected);
   if (item?.metadata?.deletionTimestamp && ['pods', 'namespaces', 'persistentvolumeclaims'].includes(resource)) return deletionCard(selected);
   const isPod = resource === 'pods';

@@ -665,7 +665,7 @@ function pvcOverview(selected) {
       ['Status', badge(...statusOf(pvc))],
       ['Storage class', spec.storageClassName ? refLink('StorageClass', spec.storageClassName) : 'Default / none'],
       ['Requested', memText(spec.resources?.requests?.storage)], ['Capacity', pvc.status?.capacity?.storage ? memText(pvc.status.capacity.storage) : ''],
-      ['Used', hooks.volumes?.get(pvc.metadata?.namespace, pvc.metadata?.name) ? volumeCell(hooks.volumes.get(pvc.metadata.namespace, pvc.metadata.name)) : ''],
+      ['Used', hooks.volumeOf?.(selected.context, pvc.metadata?.namespace, pvc.metadata?.name) ? volumeCell(hooks.volumeOf(selected.context, pvc.metadata.namespace, pvc.metadata.name)) : ''],
       ['Resize', resizeStatus(pvc) ? el('span', { class: 'warn-text', text: resizeStatus(pvc) }) : ''],
       ['Access modes', (spec.accessModes || []).join(', ')], ['Volume mode', spec.volumeMode || 'Filesystem'],
       ['Volume', spec.volumeName ? refLink('PersistentVolume', spec.volumeName) : el('span', { class: 'warn-text', text: 'Not bound yet' })],

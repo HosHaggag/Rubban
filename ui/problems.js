@@ -144,6 +144,8 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     countsFor(context) { return counts(groupProblems(visible(entries.get(context)?.problems || []))); },
     totals() { return counts(groupProblems(api.all())); },
     contexts() { return [...entries.keys()]; },
+    // The last usage read for a claim of an open cluster, or null.
+    volume(context, namespace, name) { return entries.get(context)?.volumes?.get(`${namespace}/${name}`) || null; },
     snooze(id) {
       const map = snoozed();
       for (const key of Object.keys(map)) if (map[key] <= now()) delete map[key];

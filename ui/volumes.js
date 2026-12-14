@@ -47,7 +47,9 @@ export function createVolumeUsage({ api, timers = globalThis }) {
       signal?.addEventListener('abort', () => { watchers = Math.max(0, watchers - 1); if (!watchers) stop(); }, { once: true });
     },
     onChange(listener, signal) { if (signal?.aborted) return; listeners.add(listener); signal?.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
-    get(namespace, name) { return byClaim.get(`${namespace}/${name}`) || null; },
+    // A claim's usage; null when `forContext` is given and is not the cluster these numbers are from
+    // (they stay after the last view stops watching, and another cluster's claim can have the same name).
+    get(namespace, name, forContext) { return forContext && forContext !== context ? null : byClaim.get(`${namespace}/${name}`) || null; },
     get version() { return version; },
     get permitted() { return permitted; },
     get message() { return message; },

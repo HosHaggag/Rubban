@@ -46,7 +46,8 @@ import { openExpand } from './volume-expand.js';
 const usage = createUsage({ api });
 hooks.usage = usage;
 const volumes = createVolumeUsage({ api });
-hooks.volumes = volumes;
+// A claim's usage in its own cluster: the list's numbers when they are that cluster's, else what Problems read.
+hooks.volumeOf = (context, namespace, name) => volumes.get(namespace, name, context) || problemsStore.volume(context, namespace, name);
 startRightsizingSampler(usage);
 const activeTab = () => state.tabs.find(tab => tab.id === state.active) || state.tabs[0];
 // Tabs work like a browser's: each one remembers its cluster, namespace and view, so two clusters

@@ -39,3 +39,14 @@ test('a refused cluster is remembered as not permitted, and another context star
   assert.equal(store.permitted, false);
   assert.match(store.message, /nodes\/proxy/);
 });
+
+test("a claim's usage is not given for another cluster's claim of the same name", async () => {
+  const timers = fakeTimers();
+  const store = createVolumeUsage({ timers, api: async () => ({ permitted: true, items: [{ namespace: 'db', name: 'data', usedBytes: 96, capacityBytes: 100 }] }) });
+  const view = new AbortController();
+  store.watch('staging', view.signal); await tick();
+  view.abort();
+  assert.ok(store.get('db', 'data', 'staging'), 'the numbers stay for their own cluster');
+  assert.equal(store.get('db', 'data', 'prod'), null, 'a prod claim db/data is not shown staging numbers');
+  assert.ok(store.get('db', 'data'), 'callers that name no cluster read the watched one');
+});
