@@ -8,6 +8,7 @@ import { formatDuration, parseQuantity, formatCPU, formatBytes } from './format.
 import { volumeProblem } from './volumes-core.js';
 import { missedRun } from './cronjobs-core.js';
 import { secretCertProblem, certificateProblem } from './certs-core.js';
+import { workloadOf } from './diagnose-objects.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -23,7 +24,10 @@ const condition = (item, type) => (item.status?.conditions || []).find(c => c.ty
 function make(ctx, resource, item, rule, severity, title, detail = '', since = null) {
   const m = meta(item);
   const namespace = m.namespace || '';
-  return { id: [ctx.context, resource, namespace, m.name, rule].join('|'), context: ctx.context, resource, namespace, name: m.name, severity, title, detail, since };
+  const record = { id: [ctx.context, resource, namespace, m.name, rule].join('|'), context: ctx.context, resource, namespace, name: m.name, severity, title, detail, since };
+  // Pods carry their workload (null without an owner) so Problems groups them by it, not by name.
+  if (resource === 'pods') { const w = workloadOf(item); record.workload = w ? { kind: w.kind, name: w.name } : null; }
+  return record;
 }
 // The time a condition began, or when we first saw it when the object does not say.
 const startedAt = (ctx, id, hint) => (Number.isFinite(hint) ? hint : ctx.firstSeen ? ctx.firstSeen(id) : ctx.now);

@@ -18,8 +18,12 @@ export function groupProblems(problems) {
   const kept = problems.filter(p => !(p.resource === 'pods' && p.severity !== 'critical' && critical.has(`${p.context}|${p.namespace}|${p.name}`)));
   const groups = new Map();
   for (const problem of kept) {
-    const owner = problem.resource === 'pods' ? workloadOfPod(problem.name) : problem.name;
-    const key = [problem.context, problem.resource, problem.namespace, owner, problem.severity, sameFailure(problem.title)].join('|');
+    // A pod's row is its real owner when the record says (workload: { kind, name }, or null for a pod
+    // without one); the name pattern is only a fallback for records that do not say.
+    const workload = problem.resource === 'pods' ? problem.workload : undefined;
+    const owner = problem.resource !== 'pods' ? problem.name : workload ? workload.name : workload === null ? problem.name : workloadOfPod(problem.name);
+    const ownerKey = workload ? `${workload.kind}/${workload.name}` : workload === null ? `pod/${problem.name}` : owner;
+    const key = [problem.context, problem.resource, problem.namespace, ownerKey, problem.severity, sameFailure(problem.title)].join('|');
     const group = groups.get(key);
     if (!group) { groups.set(key, { ...problem, owner, members: [problem] }); continue; }
     group.members.push(problem);
