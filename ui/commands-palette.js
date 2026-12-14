@@ -25,7 +25,7 @@ const replaceLast = (text, query, name) => {
 export function createCommandBar(host) {
   const node = el('div', { class: 'command-actions', role: 'group', 'aria-label': 'Command' });
   let timer = null; let abort = null;
-  let active = null; let explicit = false;
+  let active = null; let explicit = false; let optionIds = 0;
   let recall = -1; let recalling = false;
   const box = () => $('#command-search');
   const results = () => $('#command-results');
@@ -62,11 +62,26 @@ export function createCommandBar(host) {
   }
   function mark(target, scroll = false) {
     active = target;
-    for (const item of rows()) { const on = item === target; item.classList.toggle('command-active', on); item.setAttribute('aria-selected', String(on)); }
+    // The box is a combobox over the results listbox: each row is an option, and the box points at
+    // the highlighted one, so a screen reader reads it as the arrows move while focus stays in the box.
+    for (const item of rows()) { const on = item === target; item.classList.toggle('command-active', on); item.setAttribute('role', 'option'); item.id ||= `command-option-${++optionIds}`; item.setAttribute('aria-selected', String(on)); }
+    if (target) box().setAttribute('aria-activedescendant', target.id); else box().removeAttribute('aria-activedescendant');
     if (scroll) target?.scrollIntoView({ block: 'nearest' });
   }
   // Async results (resource search, resolution) keep the highlight on the default row until the user moves it.
-  new MutationObserver(() => { if (!explicit || !active?.isConnected) { explicit = false; mark(defaultRow()); } }).observe(results(), { childList: true, subtree: true });
+  new MutationObserver(() => { if (!explicit || !active?.isConnected) { explicit = false; mark(defaultRow()); } announce(); }).observe(results(), { childList: true, subtree: true });
+  // What a sighted user takes in at a glance, said once the results settle: how many, or the note
+  // that stands in for them ("No matching views.", "Searching…", an error).
+  let announceTimer = null;
+  function announce() {
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => {
+      const status = $('#command-status'); if (!status) return;
+      const count = rows().length;
+      const notes = [...results().querySelectorAll('.command-note, .list-note')].map(note => note.textContent.trim()).filter(Boolean);
+      status.textContent = count ? `${count} result${count === 1 ? '' : 's'}` : notes.join(' ') || 'No results';
+    }, 400);
+  }
 
   function setInput(value, { fromRecall = false } = {}) {
     const input = box();

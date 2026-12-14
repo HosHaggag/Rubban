@@ -1740,11 +1740,12 @@ function scheduleResourceSearch(query) {
 }
 function runResourceSearch(query) {
   const abort = new AbortController(); searchAbort = abort;
-  const sections = searchContexts(state.tabs).map(context => {
+  const sections = searchContexts(state.tabs).map((context, index) => {
     const meta = infoFor(context);
     const mark = el('span', { class: 'tab-cluster', style: `color:${meta.color}` }, clusterIcon(meta.icon));
     const body = el('div', {}, el('div', { class: 'command-note', text: 'Searching…' }));
-    return { context, body, node: el('div', { class: 'command-cluster' }, el('div', { class: 'command-group' }, mark, el('span', { text: meta.label })), body) };
+    const titleId = `command-cluster-${index}`;
+    return { context, body, node: el('div', { class: 'command-cluster', role: 'group', 'aria-labelledby': titleId }, el('div', { class: 'command-group', id: titleId }, mark, el('span', { text: meta.label })), body) };
   });
   searchHolder.replaceChildren(...sections.map(section => section.node));
   for (const section of sections) {

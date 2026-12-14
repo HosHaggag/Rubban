@@ -89,9 +89,9 @@ export function openSwitcher({ newTab = false } = {}) {
   const row = context => {
     const meta = infoFor(context.name);
     const pinned = favorites().includes(context.name);
-    const main = el('button', { type: 'button', class: 'switcher-main', onclick: () => choose(context.name) }, iconBox(context.name), el('span', { class: 'switcher-text' }, el('strong', { text: meta.label }), el('small', { text: meta.label === context.name ? context.cluster || '' : context.name })), envBadge(meta.env), context.source && context.source !== 'default' ? badge('imported') : null);
+    const main = el('button', { type: 'button', class: 'switcher-main', 'aria-current': context.name === state.context ? 'true' : null, onclick: () => choose(context.name) }, iconBox(context.name), el('span', { class: 'switcher-text' }, el('strong', { text: meta.label }), el('small', { text: meta.label === context.name ? context.cluster || '' : context.name })), envBadge(meta.env), context.source && context.source !== 'default' ? badge('imported') : null);
     const pin = el('button', { type: 'button', class: 'switcher-pin', title: pinned ? 'Unpin' : 'Pin', 'aria-label': pinned ? `Unpin ${meta.label}` : `Pin ${meta.label}`, text: pinned ? '★' : '☆', onclick: task(async () => { await toggleFavoriteName(context.name); draw(); }) });
-    return { node: el('div', { class: `switcher-row${context.name === state.context ? ' current' : ''}`, role: 'option' }, main, pin), main };
+    return { node: el('div', { class: `switcher-row${context.name === state.context ? ' current' : ''}`, role: 'listitem' }, main, pin), main };
   };
   const draw = () => {
     const query = search.value.trim().toLowerCase();
@@ -99,10 +99,13 @@ export function openSwitcher({ newTab = false } = {}) {
     const pinned = favorites().map(name => matching.find(context => context.name === name)).filter(Boolean);
     const others = matching.filter(context => !pinned.includes(context));
     rows = []; const nodes = [];
-    for (const [title, group] of [['Pinned', pinned], ['All clusters', others]]) {
+    // Each group is a list named by its heading: a row holds two buttons (switch, pin), so the rows
+    // are list items, not listbox options (an option cannot contain buttons).
+    for (const [id, title, group] of [['switcher-pinned', 'Pinned', pinned], ['switcher-all', 'All clusters', others]]) {
       if (!group.length) continue;
-      nodes.push(el('div', { class: 'switcher-group', text: title }));
-      for (const context of group) { const made = row(context); rows.push(made); nodes.push(made.node); }
+      const list = el('div', { role: 'list', 'aria-labelledby': id });
+      for (const context of group) { const made = row(context); rows.push(made); list.append(made.node); }
+      nodes.push(el('div', { class: 'switcher-group', id, text: title }), list);
     }
     if (!rows.length) nodes.push(el('p', { class: 'list-note', style: 'padding:12px', text: state.contexts.length ? 'No matching clusters.' : 'No clusters yet. Import a kubeconfig from Manage clusters.' }));
     listNode.replaceChildren(...nodes);
