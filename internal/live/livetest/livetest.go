@@ -143,6 +143,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
+	case "/version":
+		// helm and `kubectl version` ask for this before anything else.
+		send(w, 200, Object{"major": "1", "minor": "34", "gitVersion": "v1.34.0-fake", "platform": "linux/amd64"})
+		return
 	case "/api":
 		if legacy {
 			send(w, 200, Object{"kind": "APIVersions", "versions": []any{"v1"}})

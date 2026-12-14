@@ -61,7 +61,7 @@ func routeHelmList(h server.Helm, q *server.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...)
+	args := server.HelmListArgs(kubeContext, nsArgs)
 	r := server.Settle(
 		func() (server.Result, error) { return h.Helm(q.Ctx, args, server.RunOptions{}) },
 		func() (server.Result, error) {

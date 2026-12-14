@@ -225,6 +225,13 @@ func (b *Backend) Helm(ctx context.Context, args []string, opts RunOptions) (Res
 	return b.Run(ctx, tool, args, opts)
 }
 
+// HelmListArgs is `helm list` for every release in every state, as JSON. Helm 3 calls that
+// --all, which Helm 4 removed; the six state flags select the same releases on both.
+func HelmListArgs(kubeContext string, nsArgs []string) []string {
+	args := []string{"list", "--deployed", "--failed", "--pending", "--superseded", "--uninstalled", "--uninstalling", "--output=json", "--kube-context=" + kubeContext}
+	return append(args, nsArgs...)
+}
+
 // Start listens on 127.0.0.1:port (0 picks a free port).
 func (b *Backend) Start(port int) (Connection, error) {
 	if b.IsClosed() {

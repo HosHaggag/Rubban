@@ -32,6 +32,15 @@ func TestHelmListUsesAllNamespacesAndToleratesAnEmptyRepositoryList(t *testing.T
 	if len(list) != 1 || !servertest.HasArg(list[0].Args, "--all-namespaces") || !servertest.HasArg(list[0].Args, "--kube-context=dev") || list[0].Command != "test-helm" {
 		t.Fatalf("list call %v", list)
 	}
+	// Helm 4 removed `list --all`; the six state flags select the same releases on Helm 3 and 4.
+	if servertest.HasArg(list[0].Args, "--all") {
+		t.Fatalf("list passes --all, which Helm 4 rejects: %v", list[0].Args)
+	}
+	for _, state := range []string{"--deployed", "--failed", "--pending", "--superseded", "--uninstalled", "--uninstalling"} {
+		if !servertest.HasArg(list[0].Args, state) {
+			t.Fatalf("list misses %s: %v", state, list[0].Args)
+		}
+	}
 	one := x.Get("/api/helm?context=dev&namespace=apps")
 	if one.Status != 200 || !servertest.HasArg(helmCalls(x, "list")[1].Args, "--namespace=apps") {
 		t.Fatalf("namespace list %d %v", one.Status, helmCalls(x, "list"))

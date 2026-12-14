@@ -145,6 +145,9 @@ func TestTimelineHelmReadsTheHistoryOfEveryReleaseInScope(t *testing.T) {
 	if len(list) != 1 || !servertest.HasArg(list[0].Args, "--all-namespaces") || !servertest.HasArg(list[0].Args, "--kube-context=prod") {
 		t.Fatalf("list %v", list)
 	}
+	if servertest.HasArg(list[0].Args, "--all") || !servertest.HasArg(list[0].Args, "--uninstalling") || !servertest.HasArg(list[0].Args, "--superseded") {
+		t.Fatalf("list must use the state flags Helm 3 and 4 share, not --all: %v", list[0].Args)
+	}
 	for _, h := range helmCalls(x, "history") {
 		if !servertest.HasArg(h.Args, "--max=10") || !servertest.HasArg(h.Args, "--output=json") || !servertest.HasArg(h.Args, "--kube-context=prod") {
 			t.Fatalf("history args %v", h.Args)

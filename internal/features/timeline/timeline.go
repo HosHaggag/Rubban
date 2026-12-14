@@ -191,7 +191,7 @@ func routeTimelineHelm(b backend, q *server.Request) (any, error) {
 	if _, err := b.RequireTool("helm"); err != nil {
 		return empty("Helm is not installed, so Helm releases are not on the timeline."), nil
 	}
-	res, err := b.Helm(q.Ctx, append([]string{"list", "--all", "--output=json", "--kube-context=" + kubeContext}, nsArgs...), server.RunOptions{})
+	res, err := b.Helm(q.Ctx, server.HelmListArgs(kubeContext, nsArgs), server.RunOptions{})
 	if err != nil {
 		return empty("Helm releases: " + apierr.ShortError(err)), nil
 	}
