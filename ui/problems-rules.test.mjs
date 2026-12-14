@@ -182,3 +182,17 @@ test('a CronJob that missed its last run is a warning; on time or suspended it i
   assert.deepEqual(evaluate('cronjobs', [cron({ lastScheduleTime: '2026-05-01T12:00:05Z' })], late), []);
   assert.deepEqual(evaluate('cronjobs', [cron({ lastScheduleTime: '2026-05-01T11:00:00Z' }, { suspend: true })], late), []);
 });
+
+test('a ResourceQuota at 90 % warns with what is left; at 100 % new pods will be refused', () => {
+  const quota = (hard, used) => ({ metadata: { name: 'compute-quota', namespace: 'shop' }, spec: { hard }, status: { hard, used } });
+  const [warn] = evaluate('resourcequotas', [quota({ 'limits.memory': '4Gi', 'requests.cpu': '8' }, { 'limits.memory': '3700Mi', 'requests.cpu': '2' })], ctx());
+  assert.equal(warn.severity, 'warning'); assert.equal(warn.title, 'Quota almost used up');
+  assert.match(warn.detail, /^limits\.memory: 90% used, 396 MiB left/);
+  const [full] = evaluate('resourcequotas', [quota({ pods: '10', 'requests.cpu': '8' }, { pods: '10', 'requests.cpu': '7500m' })], ctx());
+  assert.equal(full.severity, 'critical'); assert.equal(full.title, 'Quota used up');
+  assert.match(full.detail, /^pods: 10 of 10 used: new pods will be refused/);
+  assert.match(full.detail, /requests\.cpu: 93% used, 500m left/);
+  const [claims] = evaluate('resourcequotas', [quota({ 'requests.storage': '100Gi' }, { 'requests.storage': '100Gi' })], ctx());
+  assert.match(claims.detail, /new volume claims will be refused/);
+  assert.deepEqual(evaluate('resourcequotas', [quota({ pods: '10' }, { pods: '8' })], ctx()), []);
+});

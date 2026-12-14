@@ -4,7 +4,7 @@
 // A problem is { id, context, resource, namespace, name, severity: 'critical'|'warning'|'info', title,
 // detail, since } with id = context|resource|namespace|name|rule, stable while the problem lasts.
 
-import { formatDuration } from './format.js';
+import { formatDuration, parseQuantity, formatCPU, formatBytes } from './format.js';
 import { volumeProblem } from './volumes-core.js';
 import { missedRun } from './cronjobs-core.js';
 
@@ -101,6 +101,27 @@ function cronJobProblems(cronJob, ctx) {
   return [make(ctx, 'cronjobs', cronJob, 'missed', 'warning', 'Missed its last run', `A run was due ${formatDuration(missed.late)} ago${missed.last ? `; the last one started ${formatDuration(ctx.now - missed.last.getTime())} ago` : '; it has never run'}`, missed.expected.toISOString())];
 }
 
+// What a quota resource limits, for "new … will be refused".
+function quotaRefuses(key) {
+  if (/^(count\/)?pods$|^(requests|limits)\.(cpu|memory|ephemeral-storage)|^(cpu|memory|ephemeral-storage)$/.test(key)) return 'pods';
+  if (/storage|persistentvolumeclaims/.test(key)) return 'volume claims';
+  if (/^(count\/)?services/.test(key)) return 'Services';
+  const counted = key.match(/^count\/([a-z0-9-]+)/);
+  return counted ? counted[1] : 'objects';
+}
+const quotaAmount = (key, value) => (/cpu/.test(key) ? formatCPU(value) : /memory|storage/.test(key) ? formatBytes(value) : String(Math.round(value)));
+function quotaProblems(quota, ctx) {
+  const hard = quota.status?.hard || quota.spec?.hard || {}; const used = quota.status?.used || {};
+  const rows = Object.keys(hard).map(key => { const h = parseQuantity(hard[key]); const u = parseQuantity(used[key] ?? 0); return { key, h, u, fraction: h > 0 ? u / h : 0 }; })
+    .filter(row => row.h > 0 && row.fraction >= 0.9).sort((a, b) => b.fraction - a.fraction);
+  if (!rows.length) return [];
+  const text = row => (row.fraction >= 1
+    ? `${row.key}: ${quotaAmount(row.key, row.u)} of ${quotaAmount(row.key, row.h)} used: new ${quotaRefuses(row.key)} will be refused`
+    : `${row.key}: ${Math.floor(row.fraction * 100)}% used, ${quotaAmount(row.key, row.h - row.u)} left`);
+  const full = rows[0].fraction >= 1;
+  return [make(ctx, 'resourcequotas', quota, 'quota', full ? 'critical' : 'warning', full ? 'Quota used up' : 'Quota almost used up', rows.map(text).join(' · ').slice(0, 400))];
+}
+
 function namespaceProblems(ns, ctx) {
   const since = time(meta(ns).deletionTimestamp);
   if (!(ctx.now - since > GRACE)) return [];
@@ -148,7 +169,7 @@ function argoProblems(app, ctx) {
 
 const RULES = {
   pods: podProblems, deployments: (i, c) => workloadProblems('deployments', i, c), statefulsets: (i, c) => workloadProblems('statefulsets', i, c),
-  daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems, cronjobs: cronJobProblems,
+  daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems, cronjobs: cronJobProblems, resourcequotas: quotaProblems,
   'applications.argoproj.io': argoProblems,
 };
 export const RESOURCES = Object.keys(RULES);

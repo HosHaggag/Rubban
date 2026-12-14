@@ -224,7 +224,8 @@ export function diagnoseWorkload(resource, item, { events = [], now = Date.now()
   const newest = mine.sort((a, b) => new Date(b.lastTimestamp || b.eventTime || 0) - new Date(a.lastTimestamp || a.eventTime || 0))[0];
   if (newest?.reason === 'FailedCreate') {
     const message = newest.message || '';
-    findings.push({ tone: 'bad', code: 'failed-create', title: 'Pods cannot be created', text: `${newest.involvedObject?.kind === 'ReplicaSet' ? `ReplicaSet ${newest.involvedObject.name}: ` : ''}${message}${newest.lastTimestamp ? ` (${ago(newest.lastTimestamp, now)})` : ''}`, hints: [failedCreateHint(message)], actions: ['events', 'yaml'] });
+    const quota = message.match(/exceeded quota: ([^,\s]+)/)?.[1];
+    findings.push({ ...(quota ? { quota } : {}), tone: 'bad', code: 'failed-create', title: 'Pods cannot be created', text: `${newest.involvedObject?.kind === 'ReplicaSet' ? `ReplicaSet ${newest.involvedObject.name}: ` : ''}${message}${newest.lastTimestamp ? ` (${ago(newest.lastTimestamp, now)})` : ''}`, hints: [failedCreateHint(message)], actions: ['events', 'yaml'] });
   }
   return findings;
 }

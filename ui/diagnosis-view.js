@@ -123,6 +123,12 @@ export function diagnosisCard(selected) {
         for (const event of all) { const name = event.involvedObject?.name; if (names.has(name)) { if (!eventsByPod.has(name)) eventsByPod.set(name, []); eventsByPod.get(name).push(event); } }
         findings = [...findings, ...diagnosePods(unhealthy, { eventsByPod, nodes: await nodesFor(selected, unhealthy) })];
       }
+      // A refusal by a ResourceQuota gets a button to that quota.
+      for (const finding of findings.filter(f => f.quota && !f.open)) {
+        const quotas = (await get('/api/resources', { context: selected.context, resource: 'resourcequotas', namespace: item.metadata.namespace }).catch(() => ({ items: [] }))).items || [];
+        const quota = quotas.find(q => q.metadata?.name === finding.quota);
+        if (quota) finding.open = { resource: 'resourcequotas', item: quota, label: `Open ResourceQuota ${finding.quota}` };
+      }
       if (!findings.length && state && state.tone !== 'good') findings = [{ tone: state.tone, code: 'state', title: state.label, text: state.detail || '', hints: state.label === 'Rollout stuck' ? ['The rollout passed its progress deadline. Look at the newest pods, or roll back.'] : [], actions: ['events', ...(resource === 'deployments' ? ['rollback'] : [])] }];
       if (findings.length) host.replaceChildren(card(findings, selected, { podsByName: new Map(pods.map(pod => [pod.metadata.name, pod])), headline: state ? `${state.label} · ${replicaCounts(resource, item).ready}/${replicaCounts(resource, item).desired} ready` : '' }));
     } catch (error) {

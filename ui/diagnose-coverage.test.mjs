@@ -112,7 +112,7 @@ const rsEvent = (reason, message, s = 20) => ({ type: reason === 'FailedCreate' 
 
 test('workloads: a used-up ResourceQuota that refuses the pods is named', () => {
   const [f] = diagnoseWorkload('deployments', deployment, { events: [rsEvent('FailedCreate', 'Error creating: pods "web-5d8f7c9b8-x7k2p" is forbidden: exceeded quota: compute-quota, requested: limits.memory=1Gi, used: limits.memory=4Gi, limited: limits.memory=4Gi')], now: NOW });
-  assert.equal(f.code, 'failed-create'); assert.equal(f.tone, 'bad');
+  assert.equal(f.code, 'failed-create'); assert.equal(f.tone, 'bad'); assert.equal(f.quota, 'compute-quota', 'the view links to it');
   assert.match(f.title, /Pods cannot be created/);
   assert.match(f.hints[0], /ResourceQuota `compute-quota` is used up: requested limits\.memory=1Gi, used limits\.memory=4Gi, limited limits\.memory=4Gi/);
 });
