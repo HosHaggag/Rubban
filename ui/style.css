@@ -360,7 +360,9 @@ dialog::backdrop{background:var(--scrim)}
 .command-input input{background:none;border:0;box-shadow:none;flex:1;font-size:14px;padding:5px 0}
 #command-results{max-height:50vh;overflow:auto;padding:6px}
 .command-option{display:flex;gap:10px;align-items:center;justify-content:flex-start;width:100%;text-align:left;background:none;border:0;color:var(--cell);padding:8px 10px;font-weight:400}
-.command-option:hover,.command-option:focus{background:var(--hover);color:var(--strong)}
+/* The mouse only tints a row lightly: the row Enter runs (accent edge, commands.css) stays the one that stands out. */
+.command-option:hover{background:var(--panel-2);color:var(--strong)}
+.command-option:focus{background:var(--hover);color:var(--strong)}
 .command-option small{margin-left:auto;color:var(--dim);font-size:10.5px;white-space:nowrap}
 .command-svg{width:15px;height:15px;stroke:var(--accent);stroke-width:1.45}
 .command-footer{font-size:10.5px;color:var(--dim);border-top:1px solid var(--line);padding:8px 14px}
