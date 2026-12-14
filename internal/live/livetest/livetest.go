@@ -69,7 +69,9 @@ type Server struct {
 	store    map[string]Object
 	watchers map[*watcher]struct{}
 	history  []event
-	requests []string
+	requests []string   // path?query of the newest maxRequests requests
+	reqLog   []Recorded // the same requests with their method and sequence number
+	reqSeq   int
 	posts    []string
 	rv       int
 
@@ -148,8 +150,18 @@ func discoveryResource(name, kind, scope string, verbs []any, group string) Obje
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == RecordedPath {
+		s.serveRecorded(w, r)
+		return
+	}
 	s.mu.Lock()
+	s.reqSeq++
 	s.requests = append(s.requests, r.URL.Path+rawSuffix(r))
+	s.reqLog = append(s.reqLog, Recorded{N: s.reqSeq, Method: r.Method, Path: r.URL.Path + rawSuffix(r)})
+	if len(s.requests) > maxRequests { // bounded, so a server that runs all night stays small
+		s.requests = append([]string(nil), s.requests[len(s.requests)-maxRequests/2:]...)
+		s.reqLog = append([]Recorded(nil), s.reqLog[len(s.reqLog)-maxRequests/2:]...)
+	}
 	legacy := s.legacy
 	s.mu.Unlock()
 	path := r.URL.Path

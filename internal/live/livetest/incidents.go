@@ -311,7 +311,10 @@ func SeedIncidents(s *Server, now time.Time) {
 		s.seed(Object{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": Object{"name": name, "namespace": ns, "uid": "uid-cron-incident-" + name, "creationTimestamp": ts(30 * 24 * time.Hour)},
 			"spec": cs, "status": status})
 	}
-	cron("hourly-sync", "0 * * * *", Object{"startingDeadlineSeconds": 120}, Object{"lastScheduleTime": ts(5 * time.Hour), "lastSuccessfulTime": ts(5*time.Hour - 3*time.Minute)})
+	// Hourly at the minute half an hour before seeding, so its last expected run is always well past
+	// the five-minute allowance while a test runs (at "0 * * * *" it was not, just after the hour).
+	hourly := fmt.Sprintf("%d * * * *", now.Add(-30*time.Minute).UTC().Minute())
+	cron("hourly-sync", hourly, Object{"startingDeadlineSeconds": 120}, Object{"lastScheduleTime": ts(5 * time.Hour), "lastSuccessfulTime": ts(5*time.Hour - 3*time.Minute)})
 	seq++
 	s.seed(Object{"apiVersion": "v1", "kind": "Event", "metadata": Object{"name": fmt.Sprintf("hourly-sync.%x", 0x2c00000+seq), "namespace": ns, "uid": fmt.Sprintf("uid-event-incident-%d", seq)},
 		"involvedObject": Object{"kind": "CronJob", "namespace": ns, "name": "hourly-sync", "uid": "uid-cron-incident-hourly-sync", "apiVersion": "batch/v1"},

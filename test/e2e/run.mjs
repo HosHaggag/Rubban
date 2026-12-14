@@ -13,6 +13,7 @@ import { smokeViews } from './views.mjs';
 import { smokeIncidents } from './incidents.mjs';
 import { checkRefusal } from './refusal.mjs';
 import { smokeClusters } from './clusters.mjs';
+import { smokeCrossCluster } from './crosscluster.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -80,6 +81,17 @@ try {
       await sleep(500);
       const failures = await smokeClusters(page, { apiUrls: stack.apiUrls });
       for (const problem of page.problems().exceptions) failures.push(`[clusters] exception ${problem.text.split('\n')[0]}`);
+      // A fresh browser (no tabs yet) for the request-level cross-cluster checks.
+      const b2 = await launch({ theme: 'light', browser });
+      try {
+        const page2 = await b2.newPage();
+        await page2.goto(stack.url); await page2.waitFor('#context-switcher', { visible: false }); await sleep(1500);
+        if (await page2.count('.tour-card')) await page2.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
+        await sleep(500);
+        const cross = await smokeCrossCluster(page2, { apiUrls: stack.apiUrls });
+        failures.push(...cross.failures);
+        console.log(`cross-cluster: ${cross.done.length} actions checked at request level`);
+      } finally { await b2.close(); }
       console.log(`two clusters: ${failures.length} failure(s)`);
       for (const f of failures) console.log('  ' + f);
       if (failures.length) code = 1;
