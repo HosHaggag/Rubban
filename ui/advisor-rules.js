@@ -5,7 +5,8 @@
 // A finding is { id, rule, category, severity, title, why, fix, resource, kind, namespace, name, detail,
 // containers, patch?, manifest? } with id = rule|resource|namespace|name, stable while the cause lasts.
 // `patch` is a strategic-merge patch for the object itself; `manifest` is a new object to create.
-import { parseCPU, parseMemory, formatCPU, formatBytes, matchesSelector } from './format.js';
+import { parseCPU, parseMemory, formatCPU, formatBytes, formatDuration, matchesSelector } from './format.js';
+import { missedRun } from './cronjobs-core.js';
 
 export const CATEGORIES = ['Reliability', 'Security', 'Efficiency', 'Hygiene'];
 export const SEVERITIES = ['critical', 'warning', 'info'];
@@ -13,7 +14,10 @@ export const WEIGHTS = { critical: 10, warning: 3, info: 1 };
 export const PSS_LEVELS = ['privileged', 'baseline', 'restricted'];
 
 // Everything the page subscribes to. Cluster-scoped kinds are always watched across the cluster.
-export const RESOURCES = ['deployments', 'statefulsets', 'daemonsets', 'jobs', 'cronjobs', 'pods', 'services', 'ingresses', 'poddisruptionbudgets', 'horizontalpodautoscalers', 'resourcequotas', 'limitranges', 'serviceaccounts', 'namespaces', 'nodes'];
+export const RESOURCES = ['deployments', 'statefulsets', 'daemonsets', 'jobs', 'cronjobs', 'pods', 'services', 'ingresses', 'poddisruptionbudgets', 'horizontalpodautoscalers', 'resourcequotas', 'limitranges', 'serviceaccounts', 'namespaces', 'nodes', 'secrets'];
+// Feed options per resource: of the Secrets only the TLS ones, which arrive with their certificate's
+// fields (tlsCertificate) and never their data.
+export const RESOURCE_OPTIONS = { secrets: { fieldSelector: 'type=kubernetes.io/tls' } };
 export const CLUSTER_SCOPED = new Set(['namespaces', 'nodes']);
 const KINDS = { deployments: 'Deployment', statefulsets: 'StatefulSet', daemonsets: 'DaemonSet', jobs: 'Job', cronjobs: 'CronJob', pods: 'Pod', services: 'Service', ingresses: 'Ingress', poddisruptionbudgets: 'PodDisruptionBudget', horizontalpodautoscalers: 'HorizontalPodAutoscaler', namespaces: 'Namespace' };
 export const kindOf = resource => KINDS[resource] || resource;
@@ -27,6 +31,25 @@ const list = value => (Array.isArray(value) ? value : []);
 const plural = (count, word, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 const names = containers => containers.map(c => c.name).join(', ');
 const LONG_RUNNING = new Set(['deployments', 'statefulsets', 'daemonsets']);
+// The resources an autoscaler scales on as a utilization (a share of the request): v2 metrics and v1's
+// targetCPUUtilizationPercentage.
+const utilizationResources = hpa => [...new Set([
+  ...list(hpa.spec?.metrics).filter(m => m.type === 'Resource' && m.resource?.target?.type === 'Utilization').map(m => m.resource.name),
+  ...list(hpa.spec?.metrics).filter(m => m.type === 'ContainerResource' && m.containerResource?.target?.type === 'Utilization').map(m => m.containerResource.name),
+  ...(hpa.spec?.targetCPUUtilizationPercentage !== undefined ? ['cpu'] : []),
+].filter(name => name === 'cpu' || name === 'memory'))];
+// Does the certificate name the host? An exact name, or a wildcard for exactly one leading label.
+function certCovers(cert, host) {
+  const want = String(host).toLowerCase();
+  return list(cert.dnsNames).some(name => {
+    const have = String(name).toLowerCase();
+    if (have === want) return true;
+    if (!have.startsWith('*.')) return false;
+    const suffix = have.slice(1); // ".example.com"
+    const label = want.endsWith(suffix) ? want.slice(0, -suffix.length) : '';
+    return label !== '' && !label.includes('.');
+  });
+}
 
 // The pod template inside each kind, and the path to it for patches.
 const POD_PATH = { deployments: ['spec', 'template'], statefulsets: ['spec', 'template'], daemonsets: ['spec', 'template'], jobs: ['spec', 'template'], cronjobs: ['spec', 'jobTemplate', 'spec', 'template'] };
@@ -226,6 +249,36 @@ export const RULES = [
     fix: 'Set concurrencyPolicy to Forbid (skip the new run) or Replace (stop the old one).',
     applies: s => s.resource === 'cronjobs',
     check: s => ((s.item.spec?.concurrencyPolicy || 'Allow') === 'Allow' ? { detail: 'concurrencyPolicy: Allow', patch: { spec: { concurrencyPolicy: 'Forbid' } } } : null) },
+  { id: 'cronjob-missed-no-deadline', category: 'Reliability', severity: 'warning', title: 'CronJob missed its last run and has no starting deadline', scope: 'workload',
+    why: 'Without startingDeadlineSeconds the controller counts every schedule missed since the last run, however long ago: after an outage it reports too many missed start times, and a run that starts hours late can do work that is no longer wanted.',
+    fix: 'Open the CronJob: its Diagnosis says why the run did not start. Then set startingDeadlineSeconds (the suggested patch uses 300 s), so a run that cannot start within that time is skipped and the next schedule is kept.',
+    applies: (s, ctx) => s.resource === 'cronjobs' && !s.item.spec?.suspend && Number.isFinite(ctx.now), // needs the time, which the caller passes
+    check: (s, ctx) => {
+      if (s.item.spec?.startingDeadlineSeconds) return null;
+      const missed = missedRun(s.item, ctx.now);
+      return missed ? { detail: `A run was due ${formatDuration(missed.late)} ago`, patch: { spec: { startingDeadlineSeconds: 300 } } } : null;
+    } },
+  { id: 'ingress-cert-wrong-host', category: 'Reliability', severity: 'critical', title: 'Ingress certificate does not name its host', scope: 'ingress', needs: ['secrets'],
+    why: 'Browsers and clients refuse the connection for a host the certificate does not name: the site shows a certificate error although the certificate is valid.',
+    fix: 'Issue the certificate for every host in the Ingress tls section (or a wildcard that covers them), or point the tls entry at a Secret that has one.',
+    applies: ingress => list(ingress.spec?.tls).some(tls => tls.secretName && list(tls.hosts).length),
+    check: (ingress, ctx) => {
+      const wrong = [];
+      for (const tls of list(ingress.spec?.tls)) {
+        const cert = ctx.tlsSecrets.get(`${meta(ingress).namespace}/${tls.secretName}`)?.tlsCertificate;
+        if (!cert || cert.error) continue;
+        for (const host of list(tls.hosts)) if (!certCovers(cert, host)) wrong.push(`${host} (Secret ${tls.secretName}: ${list(cert.dnsNames).slice(0, 3).join(', ') || cert.subject || 'no names'})`);
+      }
+      return wrong.length ? { detail: `Not named: ${wrong.join('; ')}` } : null;
+    } },
+  { id: 'ingress-cert-self-signed', category: 'Security', severity: 'warning', title: 'Ingress serves a self-signed certificate in production', scope: 'ingress', needs: ['secrets'],
+    why: 'Nothing vouches for a self-signed certificate: browsers warn, clients that check certificates refuse it, and users learn to click through warnings.',
+    fix: 'Use a certificate from a trusted issuer (for example cert-manager with ACME or the company CA) for this Ingress.',
+    applies: (ingress, ctx) => ctx.production && list(ingress.spec?.tls).some(tls => tls.secretName),
+    check: (ingress, ctx) => {
+      const self = list(ingress.spec?.tls).filter(tls => ctx.tlsSecrets.get(`${meta(ingress).namespace}/${tls.secretName}`)?.tlsCertificate?.selfSigned === true).map(tls => tls.secretName);
+      return self.length ? { detail: `Self-signed: ${[...new Set(self)].join(', ')}` } : null;
+    } },
   { id: 'requests-exceed-nodes', category: 'Reliability', severity: 'critical', title: 'Requests more than any node can offer', scope: 'workload', needs: ['nodes'],
     why: 'The scheduler can never place this pod: it stays Pending until the requests shrink or a larger node joins.',
     fix: 'Lower the CPU or memory request to what the application needs, or add a node pool with larger machines.',
@@ -379,6 +432,18 @@ export const RULES = [
       const min = hpa.spec?.minReplicas ?? 1; const max = hpa.spec?.maxReplicas;
       return max !== undefined && min >= max ? { detail: `minReplicas ${min}, maxReplicas ${max}`, patch: { spec: { maxReplicas: Math.max(min * 2, min + 1) } } } : null;
     } },
+  { id: 'hpa-request-missing', category: 'Reliability', severity: 'warning', title: 'Autoscaler scales on usage its target does not request', scope: 'hpa', needs: ['deployments', 'statefulsets'],
+    why: 'CPU and memory utilization are measured as a share of the request. A container without that request gives the autoscaler nothing to divide by: it reports that it cannot compute the utilization and does not scale.',
+    fix: 'Set the request (CPU or memory, as the autoscaler names) on every container of the target, or scale on an average value instead of a utilization.',
+    applies: hpa => ['Deployment', 'StatefulSet'].includes(hpa.spec?.scaleTargetRef?.kind),
+    check: (hpa, ctx) => {
+      const ref = hpa.spec.scaleTargetRef;
+      const target = ctx.workloads.get(`${meta(hpa).namespace}/${ref.kind}/${ref.name}`);
+      if (!target) return null;
+      const containers = list(target.spec?.template?.spec?.containers);
+      const missing = utilizationResources(hpa).flatMap(resource => containers.filter(c => !c.resources?.requests?.[resource]).map(c => `${c.name} (${resource})`));
+      return missing.length ? { detail: `${ref.kind} ${ref.name}: no request in ${missing.join(', ')}` } : null;
+    } },
   { id: 'namespace-no-quota', category: 'Efficiency', severity: 'info', title: 'Namespace has no ResourceQuota', scope: 'namespace', needs: ['resourcequotas'],
     why: 'Without a quota one team or one runaway deployment can take the whole cluster\'s capacity.',
     fix: 'Create a ResourceQuota with the CPU, memory and object counts this namespace is allowed.',
@@ -427,7 +492,7 @@ export const RULE_BY_ID = new Map(RULES.map(rule => [rule.id, rule]));
 // objects: { [resource]: items[] } — a missing key means that feed is unavailable and its rules are skipped.
 // options: { context, namespace ('*' or a name), production, includeSystem }.
 // Returns { findings, checks: [{ id, rule, namespace, category, severity, failed }], pss: [...], skipped: [rule ids] }.
-export function analyze(objects = {}, { namespace = '*', production = false, includeSystem = false } = {}) {
+export function analyze(objects = {}, { namespace = '*', production = false, includeSystem = false, now = null } = {}) {
   const inScope = ns => (namespace === '*' ? includeSystem || !isSystemNamespace(ns) : ns === namespace);
   const scoped = resource => list(objects[resource]).filter(item => inScope(meta(item).namespace || ''));
   const available = resource => Array.isArray(objects[resource]);
@@ -441,6 +506,9 @@ export function analyze(objects = {}, { namespace = '*', production = false, inc
     hpaTargets: new Set(list(objects.horizontalpodautoscalers).map(hpa => `${meta(hpa).namespace}/${hpa.spec?.scaleTargetRef?.kind}/${hpa.spec?.scaleTargetRef?.name}`)),
     serviceNames: new Set(list(objects.services).map(svc => `${meta(svc).namespace}/${meta(svc).name}`)),
     workloadNames: new Set([...list(objects.deployments).map(item => `${meta(item).namespace}/Deployment/${meta(item).name}`), ...list(objects.statefulsets).map(item => `${meta(item).namespace}/StatefulSet/${meta(item).name}`)]),
+    workloads: new Map([...list(objects.deployments).map(item => [`${meta(item).namespace}/Deployment/${meta(item).name}`, item]), ...list(objects.statefulsets).map(item => [`${meta(item).namespace}/StatefulSet/${meta(item).name}`, item])]),
+    tlsSecrets: new Map(list(objects.secrets).map(item => [`${meta(item).namespace}/${meta(item).name}`, item])),
+    now,
     quotaNamespaces: new Set(list(objects.resourcequotas).map(item => meta(item).namespace)),
     limitNamespaces: new Set(list(objects.limitranges).map(item => meta(item).namespace)),
     defaultSANoToken: new Set(list(objects.serviceaccounts).filter(sa => meta(sa).name === 'default' && sa.automountServiceAccountToken === false).map(sa => meta(sa).namespace)),

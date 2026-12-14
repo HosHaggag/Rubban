@@ -4,7 +4,7 @@
 import { $, state, hooks, el, button, badge, info, loading, empty, page, section, task, get, readStore, writeStore, modal, copyButton, link } from './kit.js';
 import { reviewBar } from './review.js';
 import { labelFor, envFor } from './clusterui.js';
-import { RESOURCES, CLUSTER_SCOPED, CATEGORIES, SEVERITIES, SCORE_FORMULA, PSS_LEVELS, analyze, scoreOf, objectSummary, pssCounts, filterFindings, groupFindings, fixDocument, patchText, managedBy, toYAML } from './advisor-rules.js';
+import { RESOURCES, RESOURCE_OPTIONS, CLUSTER_SCOPED, CATEGORIES, SEVERITIES, SCORE_FORMULA, PSS_LEVELS, analyze, scoreOf, objectSummary, pssCounts, filterFindings, groupFindings, fixDocument, patchText, managedBy, toYAML } from './advisor-rules.js';
 
 const SUPPRESS_KEY = 'rubban.advisor.suppressed';
 const VIEW_KEY = 'rubban.advisor.view';
@@ -138,7 +138,7 @@ export function advisorPage({ liveList, showResource }) {
     if (signal.aborted) return;
     const objects = {};
     for (const resource of RESOURCES) if (Array.isArray(data[resource])) objects[resource] = data[resource];
-    result = analyze(objects, { namespace, production, includeSystem: view.includeSystem });
+    result = analyze(objects, { namespace, production, includeSystem: view.includeSystem, now: Date.now() });
     lastResults.set(context, result);
     draw();
   };
@@ -149,7 +149,7 @@ export function advisorPage({ liveList, showResource }) {
   signal.addEventListener('abort', () => { clearTimeout(settleTimer); clearTimeout(timer); if (lastResults.get(context) === result) lastResults.delete(context); }, { once: true });
 
   for (const resource of RESOURCES) {
-    liveList({ resource, context, namespace: CLUSTER_SCOPED.has(resource) ? '*' : namespace, signal,
+    liveList({ resource, context, namespace: CLUSTER_SCOPED.has(resource) ? '*' : namespace, ...(RESOURCE_OPTIONS[resource] || {}), signal,
       onData: items => { data[resource] = items; delete errors[resource]; answered.add(resource); if (answered.size === RESOURCES.length) settle(); schedule(); },
       onError: error => { delete data[resource]; errors[resource] = error?.message || 'unavailable'; answered.add(resource); if (answered.size === RESOURCES.length) settle(); schedule(); } });
   }

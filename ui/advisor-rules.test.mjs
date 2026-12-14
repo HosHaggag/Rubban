@@ -385,3 +385,57 @@ test('YAML writer round-trips through a real YAML parser', () => {
   assert.equal(toYAML([]), '[]\n');
   assert.equal(toYAML('true'), '"true"\n');
 });
+
+// ---- Checks on tonight's modules: autoscaler requests, CronJob deadlines, Ingress certificates ----
+const NOW = Date.parse('2026-12-15T12:20:00Z');
+const hpaOn = (target, metrics, extra = {}) => ({ metadata: { name: `${target}-hpa`, namespace: 'shop' }, spec: { scaleTargetRef: { kind: 'Deployment', name: target }, minReplicas: 2, maxReplicas: 6, metrics, ...extra } });
+const cpuUtil = [{ type: 'Resource', resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 70 } } }];
+
+test('an autoscaler that scales on CPU utilization needs a CPU request on every container of its target', () => {
+  const bare = goodPod({ containers: [goodContainer('app', { resources: { limits: { memory: '128Mi' } } }), goodContainer('sidecar')] });
+  const result = analyze(baseObjects({ deployments: [deployment('api', { pod: bare }), deployment('web')], horizontalpodautoscalers: [hpaOn('api', cpuUtil), hpaOn('web', cpuUtil)] }));
+  assert.equal(findingOf(result, 'hpa-request-missing').name, 'api-hpa');
+  assert.equal(findingOf(result, 'hpa-request-missing').detail, 'Deployment api: no request in app (cpu)');
+  assert.equal(result.findings.filter(f => f.rule === 'hpa-request-missing').length, 1, 'web has its requests');
+  // v1's targetCPUUtilizationPercentage counts too; an average value does not divide by the request.
+  const v1 = analyze(baseObjects({ deployments: [deployment('api', { pod: bare })], horizontalpodautoscalers: [hpaOn('api', undefined, { targetCPUUtilizationPercentage: 80 })] }));
+  assert.ok(findingOf(v1, 'hpa-request-missing'));
+  const average = [{ type: 'Resource', resource: { name: 'cpu', target: { type: 'AverageValue', averageValue: '200m' } } }];
+  assert.equal(findingOf(analyze(baseObjects({ deployments: [deployment('api', { pod: bare })], horizontalpodautoscalers: [hpaOn('api', average)] })), 'hpa-request-missing'), undefined);
+  // A missing target is hpa-target-missing's finding, not this one.
+  assert.equal(findingOf(analyze(baseObjects({ horizontalpodautoscalers: [hpaOn('ghost', cpuUtil)] })), 'hpa-request-missing'), undefined);
+});
+
+test('a CronJob that missed its last run without startingDeadlineSeconds gets a deadline; the clock comes from the caller', () => {
+  const cron = (name, spec = {}, status = {}) => ({ metadata: { name, namespace: 'shop', creationTimestamp: '2026-11-01T00:00:00Z' }, spec: { schedule: '0 * * * *', concurrencyPolicy: 'Forbid', successfulJobsHistoryLimit: 3, failedJobsHistoryLimit: 1, jobTemplate: { spec: { template: { spec: goodPod({ restartPolicy: 'OnFailure' }) } } }, ...spec }, status });
+  const late = { lastScheduleTime: '2026-12-15T09:00:00Z' }; // the 10:00, 11:00 and 12:00 runs did not start
+  const objects = baseObjects({ cronjobs: [cron('late', {}, late), cron('ontime', {}, { lastScheduleTime: '2026-12-15T12:00:00Z' }), cron('bounded', { startingDeadlineSeconds: 120 }, late), cron('paused', { suspend: true }, late)] });
+  const result = analyze(objects, { now: NOW });
+  assert.deepEqual(result.findings.filter(f => f.rule === 'cronjob-missed-no-deadline').map(f => f.name), ['late']);
+  assert.deepEqual(findingOf(result, 'cronjob-missed-no-deadline').patch, { spec: { startingDeadlineSeconds: 300 } });
+  assert.equal(findingOf(analyze(objects), 'cronjob-missed-no-deadline'), undefined, 'without a time it does not apply');
+});
+
+const tlsSecret = (name, cert) => ({ metadata: { name, namespace: 'shop' }, type: 'kubernetes.io/tls', dataKeys: ['tls.crt', 'tls.key'], tlsCertificate: { notAfter: '2027-06-01T00:00:00Z', subject: `CN=${name}`, issuer: 'CN=Example CA', dnsNames: [], selfSigned: false, ...cert } });
+const tlsIngress = (name, tls) => ({ metadata: { name, namespace: 'shop' }, spec: { tls, rules: [] } });
+
+test('an Ingress whose certificate does not name one of its hosts is critical; wildcards cover one label', () => {
+  const secrets = [tlsSecret('shop-tls', { dnsNames: ['shop.example.com', '*.api.example.com'] })];
+  const ingresses = [
+    tlsIngress('good', [{ hosts: ['shop.example.com', 'v1.api.example.com', 'SHOP.example.com'], secretName: 'shop-tls' }]),
+    tlsIngress('bad', [{ hosts: ['www.example.com', 'a.b.api.example.com', 'api.example.com'], secretName: 'shop-tls' }]),
+    tlsIngress('unknown-secret', [{ hosts: ['x.example.com'], secretName: 'missing' }]),
+  ];
+  const result = analyze(baseObjects({ secrets, ingresses }));
+  assert.deepEqual(result.findings.filter(f => f.rule === 'ingress-cert-wrong-host').map(f => f.name), ['bad']);
+  assert.match(findingOf(result, 'ingress-cert-wrong-host').detail, /^Not named: www\.example\.com \(Secret shop-tls: shop\.example\.com, \*\.api\.example\.com\); a\.b\.api\.example\.com .*; api\.example\.com /);
+  assert.ok(result.skipped.length === 0 || !result.skipped.includes('ingress-cert-wrong-host'));
+  assert.ok(analyze(baseObjects({ ingresses })).skipped.includes('ingress-cert-wrong-host'), 'without the Secrets list (RBAC) it is skipped, not passed');
+});
+
+test('a self-signed Ingress certificate is a finding on production clusters only', () => {
+  const objects = baseObjects({ secrets: [tlsSecret('self', { dnsNames: ['shop.example.com'], selfSigned: true }), tlsSecret('ca', { dnsNames: ['shop.example.com'] })],
+    ingresses: [tlsIngress('selfie', [{ hosts: ['shop.example.com'], secretName: 'self' }]), tlsIngress('trusted', [{ hosts: ['shop.example.com'], secretName: 'ca' }])] });
+  assert.deepEqual(analyze(objects, { production: true }).findings.filter(f => f.rule === 'ingress-cert-self-signed').map(f => [f.name, f.detail]), [['selfie', 'Self-signed: self']]);
+  assert.equal(findingOf(analyze(objects), 'ingress-cert-self-signed'), undefined);
+});
