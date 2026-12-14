@@ -215,3 +215,24 @@ test('Since takes a duration, a time today or an instant; Go to time finds the f
   assert.deepEqual(findLineAt(text, new Date('2026-12-15T08:00:00Z')), { newest: '2026-12-15T07:06:00Z' });
   assert.deepEqual(findLineAt('plain\n', new Date()), { newest: '' });
 });
+
+test('hostile log lines: unfinished sequences keep the newline, deep JSON shows as written, the memo stays bounded', async () => {
+  const { parseAnsi, splitLines, readableJson, renderLines, parseFilter, jsonOf, jsonMemoSize } = await import('./logs-util.js');
+  // A hyperlink or title that never ends, and a colour cut short, at the end of a line: the line still ends.
+  assert.equal(parseAnsi('a\u001b]8;;https://example.com\n').text, 'a\n');
+  assert.equal(parseAnsi('a\u001b[3\n').text, 'a\n');
+  assert.deepEqual(splitLines('', 'x\u001b]0;title\nnext\n').lines, ['x\n', 'next\n']);
+  assert.equal(renderLines(splitLines('', 'one\u001b]0;t\ntwo\n').lines, {}).text, 'one\ntwo\n');
+  // JSON.parse takes 20,000 levels; JSON.stringify of them throws. Neither the readable view nor a field
+  // filter may throw: the line shows as written and matches as text.
+  const deep = `{"msg":"hi","a":${'['.repeat(20000)}${']'.repeat(20000)}}\n`;
+  assert.equal(readableJson(deep), null);
+  assert.equal(renderLines([deep], { include: parseFilter('a=x') }).text, '');
+  assert.equal(renderLines([deep], { include: parseFilter('msg=hi') }).text, deep);
+  // Markup is text: nothing in the readable form is interpreted.
+  assert.equal(readableJson('{"msg":"<img src=x onerror=alert(1)>"}\n').text, '<img src=x onerror=alert(1)>\n');
+  // 200 KB lines that leave the buffer do not pile up in the memo.
+  const filler = 'x'.repeat(200_000);
+  for (let i = 0; i < 200; i++) jsonOf(`{"n":${i},"f":"${filler}"}`);
+  assert.ok(jsonMemoSize().chars <= 16 * 1024 * 1024, `${jsonMemoSize().chars} chars held`);
+});

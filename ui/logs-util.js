@@ -50,7 +50,8 @@ export function createPodColors(size = 8) {
 // dock shows plain text: the codes are removed before search, filters and Download see the line, and
 // the colours come back as highlights over that text (parseAnsi).
 const ANSI = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
-const DANGLING = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*)?$/;
+// An unfinished sequence at the end of a line (before its newline, which stays).
+const DANGLING = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b\n]*)?(?=\n?$)/;
 export const stripAnsi = line => (line.includes('\u001b') ? line.replace(ANSI, '').replace(DANGLING, '') : line);
 
 // The 8 basic colours (bright ones share them: on a light background a brighter colour is a weaker
@@ -165,6 +166,9 @@ export function kubectlLogsCommand({ context, namespace, pod, selector, containe
 // kept in a bounded memo; anything else is rejected by its first character without parsing.
 const KUBECTL_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) /;
 const jsonMemo = new Map();
+const JSON_MEMO_CHARS = 16 * 1024 * 1024;
+let jsonMemoChars = 0;
+export const jsonMemoSize = () => ({ lines: jsonMemo.size, chars: jsonMemoChars });
 export function jsonOf(line) {
   const pod = podOf(line);
   let at = pod ? pod.prefix + 1 : 0;
@@ -177,12 +181,17 @@ export function jsonOf(line) {
     const fields = JSON.parse(line.slice(at));
     if (fields && typeof fields === 'object' && !Array.isArray(fields)) result = { head: line.slice(0, at), fields };
   } catch { /* Not JSON after all. */ }
-  if (jsonMemo.size >= 50000) jsonMemo.clear();
-  jsonMemo.set(line, result);
+  // Bounded by count and by the text it holds: lines that left the buffer stay here until a clear, and
+  // 50,000 lines of 200 KB would be gigabytes.
+  if (jsonMemo.size >= 50000 || jsonMemoChars + line.length > JSON_MEMO_CHARS) { jsonMemo.clear(); jsonMemoChars = 0; }
+  jsonMemo.set(line, result); jsonMemoChars += line.length;
   return result;
 }
 const fieldAt = (fields, path) => (Object.hasOwn(fields, path) ? fields[path] : path.split('.').reduce((value, key) => (value && typeof value === 'object' ? value[key] : undefined), fields));
-const fieldText = value => (value === undefined ? undefined : typeof value === 'object' && value !== null ? JSON.stringify(value).toLowerCase() : String(value).toLowerCase());
+// JSON.stringify recurses: a value nested thousands deep (JSON.parse takes it) throws, and a log line
+// must never break the dock, so it then matches nothing and shows as written.
+const stringified = value => { try { return JSON.stringify(value); } catch { return undefined; } };
+const fieldText = value => (value === undefined ? undefined : typeof value === 'object' && value !== null ? stringified(value)?.toLowerCase() : String(value).toLowerCase());
 
 const TIME_KEYS = ['ts', 'time', 'timestamp', '@timestamp'];
 const LEVEL_KEYS = ['level', 'lvl', 'severity', 'levelname'];
@@ -199,7 +208,7 @@ function timeText(value, today) {
   // timestamps beside it say Z too.
   return today && text.startsWith(today) && /^[T ]/.test(text.slice(10, 11)) ? text.slice(11) : text;
 }
-const valueText = value => (typeof value === 'string' ? (/^[^\s"=]+$/.test(value) ? value : JSON.stringify(value)) : typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
+const valueText = value => (typeof value === 'string' ? (/^[^\s"=]+$/.test(value) ? value : JSON.stringify(value)) : typeof value === 'object' && value !== null ? stringified(value) : String(value));
 // A JSON line as "time LEVEL message key=value …" with the level's colour as a span, or null when the
 // line is not a JSON object. `today` (YYYY-MM-DD) shortens a time written on that day to the clock.
 export function readableJson(line, today = '') {
@@ -217,7 +226,12 @@ export function readableJson(line, today = '') {
     parts.push(level);
   }
   if (messageKey) parts.push(String(fields[messageKey]));
-  for (const [key, value] of Object.entries(fields)) if (key !== timeKey && key !== levelKey && key !== messageKey) parts.push(`${key}=${valueText(value)}`);
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === timeKey || key === levelKey || key === messageKey) continue;
+    const text = valueText(value);
+    if (text === undefined) return null;
+    parts.push(`${key}=${text}`);
+  }
   return { text: `${head}${parts.join(' ')}\n`, spans };
 }
 
