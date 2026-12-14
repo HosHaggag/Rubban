@@ -935,14 +935,23 @@ async function overview() {
       if (usage.available === false) usagePanel.append(info(`Live usage is unavailable: ${usage.message}. Install metrics-server to see consumption; requests and limits are still shown.`));
       else if (partial) usagePanel.append(info(`No usage for ${t.unmeasured.length} of ${shown.length} nodes (${t.unmeasured.slice(0, 3).join(', ')}${t.unmeasured.length > 3 ? ', …' : ''}): ${usage.nodeMissing(t.unmeasured[0]) || 'metrics-server has no sample for them'}. Usage totals cover the other nodes.`, 'warn'));
       renderHistory(shown);
+    } else if (pods && errors.has('nodes')) {
+      // Without the node list (often a namespace-scoped identity) there is nothing to measure
+      // against: say so instead of "Loading…"; the pod tables and issues below still work.
+      setCard('cpu', null, 'Needs the node list, which could not be read');
+      setCard('memory', null, 'Needs the node list, which could not be read');
+      usagePanel.replaceChildren(Object.assign(info('Cluster usage is measured against the nodes, and the node list could not be read (see the note above). The pod tables below still show usage per pod.'), { className: 'callout info metrics-fallback' }));
+      if (historyKey !== 'no-nodes') { historyKey = 'no-nodes'; historyHost.replaceChildren(el('p', { class: 'list-note', text: 'Usage over time also needs the node list.' })); }
+    }
+    if (pods && (nodes || errors.has('nodes'))) {
       const measuredPods = pods.filter(p => usage.pod(p));
       topCtx.setPods(pods);
       topCPU.update([...measuredPods].sort((a, b) => usage.pod(b).cpu - usage.pod(a).cpu).slice(0, 10));
       topMemory.update([...measuredPods].sort((a, b) => usage.pod(b).memory - usage.pod(a).memory).slice(0, 10));
       namespacesView.update(namespaceRows(pods));
     }
-    if (nodes && pods && events) {
-      const issues = clusterIssues(nodes, pods, events);
+    if ((nodes || errors.has('nodes')) && pods && events) {
+      const issues = clusterIssues(nodes || [], pods, events);
       setCard('issues', issues.length, `${issues.filter(i => i.level === 'bad').length} critical · ${events.filter(e => e.type === 'Warning').length} warning events`);
       issuesView.update(issues);
     } else if (errors.has('events')) setCard('issues', null, 'Events unavailable');
