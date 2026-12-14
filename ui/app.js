@@ -418,7 +418,19 @@ function problemsPage() {
       actionsNode);
     const open = () => { if (problem.resource === 'cluster') { if (problem.context !== state.context) task(() => selectContext(problem.context, { namespace: '*' }))(); } else task(() => openProblem(problem))(); };
     node.addEventListener('click', open);
-    node.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target === node) open(); });
+    node.addEventListener('keydown', event => {
+      if (event.target !== node) return;
+      if (event.key === 'Enter') { open(); return; }
+      // The same keys as in the other lists: ↑ ↓ a row, PageUp PageDown a screen, Home End the ends.
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const rows = [...list.querySelectorAll('.problem-row')]; const at = rows.indexOf(node);
+      const page = Math.max(1, Math.floor((list.closest('#main')?.clientHeight || 600) / (node.offsetHeight || 48)) - 1);
+      const next = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + page, PageUp: at - page, Home: 0, End: rows.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      const target = rows[Math.max(0, Math.min(rows.length - 1, next))];
+      target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest' });
+    });
     return node;
   }
   function draw() {
@@ -443,7 +455,16 @@ function problemsPage() {
       nodes.push(el('div', { class: 'problem-cluster' }, el('span', { class: 'tab-cluster', style: `color:${meta.color}` }, clusterIcon(meta.icon)), el('strong', { text: meta.label }), meta.env ? el('span', { class: `context-env env-${meta.env}`, text: meta.env }) : null, el('span', { class: 'muted', text: `${mine.length} item${mine.length === 1 ? '' : 's'}` })));
       nodes.push(...mine.map(row));
     }
+    // Live updates redraw the list about once a second: keep the keyboard on the same row (or the same
+    // button in it), found again by the row's key.
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    const focusedRow = focused?.closest('.problem-row'); const focusedKey = focusedRow?.dataset.key;
+    const buttonIndex = focusedRow && focused !== focusedRow ? [...focusedRow.querySelectorAll('button')].indexOf(focused) : -1;
     list.replaceChildren(...nodes);
+    if (focusedKey) {
+      const again = [...list.querySelectorAll('.problem-row')].find(node => node.dataset.key === focusedKey);
+      (buttonIndex >= 0 ? again?.querySelectorAll('button')[buttonIndex] : again)?.focus({ preventScroll: true });
+    }
   }
   draw();
   problemsPageRefresh = draw;
