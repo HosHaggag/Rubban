@@ -391,12 +391,12 @@ function chooserPage({ liveList, liveBadge, consumeResync, refreshView }) {
   let rows = []; let names = [];
   const card = row => {
     const total = row.health.good + row.health.warn + row.health.bad;
-    const words = row.worst === 'bad' ? `${row.health.bad} failing` : row.worst === 'warn' ? `${row.health.warn} degraded` : row.workloads ? 'all healthy' : 'no workloads';
+    const words = row.worst === 'bad' ? `${row.health.bad} failing` : row.worst === 'warn' ? `${row.health.warn} degraded` : row.workloads ? 'all healthy' : '';
     const node = button([
       el('span', { class: 'card-label' }, el('span', { class: 'topo-ns-name' }, el('i', { class: `topo-ns-dot ${row.worst}` }), el('span', { text: row.namespace })), el('span', { class: 'card-icon', text: '→' })),
       el('span', { class: 'card-value', text: String(row.workloads) }),
       el('span', { class: 'health-bar' }, total ? ['good', 'warn', 'bad'].filter(key => row.health[key]).map(key => el('span', { class: `segment ${key}`, style: `flex:${row.health[key]}` })) : null),
-      el('span', { class: 'card-detail', text: `${row.workloads === 1 ? 'workload' : 'workloads'} · ${row.pods} pod${row.pods === 1 ? '' : 's'} · ${words}` }),
+      el('span', { class: 'card-detail', text: [row.workloads === 1 ? 'workload' : 'workloads', `${row.pods} pod${row.pods === 1 ? '' : 's'}`, words].filter(Boolean).join(' · ') }),
     ], () => chooseNamespace(row.namespace), `card workload-card topo-ns-card health-${row.worst}`);
     node.title = `Map namespace ${row.namespace}`;
     return node;
