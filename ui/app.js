@@ -367,6 +367,7 @@ async function whatChanged(problem) {
   const namespace = problem.namespace || '*';
   if (problem.context !== state.context) await selectContext(problem.context, { namespace });
   else if (state.namespace !== namespace) { state.namespace = namespace; $('#namespace').value = namespace; }
+  if (!opensIn(problem.context, state.context)) return;
   focusTimeline(problem);
   openView('timeline', undefined, 'Timeline', { newTab: true });
 }
