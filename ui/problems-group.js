@@ -12,7 +12,7 @@ export function workloadOfPod(name = '') {
 
 const RANK = { critical: 0, warning: 1, info: 2 };
 // Kubernetes alternates between these names for one failure; group them as one.
-const sameFailure = title => String(title || '').replace(/^ErrImagePull$/, 'ImagePullBackOff').replace(/^(RunContainerError|Error)$/, CRASH_LOOP).replace(/^CrashLoopBackOff$/, CRASH_LOOP);
+export const sameFailure = title => String(title || '').replace(/^ErrImagePull$/, 'ImagePullBackOff').replace(/^(RunContainerError|Error)$/, CRASH_LOOP).replace(/^CrashLoopBackOff$/, CRASH_LOOP);
 
 export function groupProblems(problems) {
   // A pod that is already reported critical needs no separate warning ("N restarts", "Pending", "Not ready").
@@ -46,9 +46,13 @@ export function workloadProblemId(problem) {
   return resource ? [problem.context, resource, problem.namespace || '', problem.workload.name, 'unavailable'].join('|') : '';
 }
 
+// The id of one cause of a workload's "N/M available" row: the workload's id and the failure, so it
+// stays while pods are replaced and two causes of one workload are snoozed apart.
+export const causeId = (workloadId, title) => `${workloadId}|cause:${sameFailure(title)}`;
+
 // A workload row that says only "N/M available" takes the rows of its failing pods: one row per cause,
-// with the workload's id (stable while pods are replaced), the cause as the title and the count kept as
-// the second fact. A workload whose cause is its own ("Pods cannot be created") is left as it is.
+// with an id per cause (causeId), the cause as the title and the count kept as the second fact. A
+// workload whose cause is its own ("Pods cannot be created") is left as it is.
 function foldIntoWorkloads(rows) {
   const symptoms = new Map();
   for (const row of rows) if (row.resource !== 'pods' && row.id.endsWith('|unavailable') && row.title === FEWER_REPLICAS && AVAILABLE.test(row.detail)) symptoms.set(row.id, row);
@@ -64,8 +68,9 @@ function foldIntoWorkloads(rows) {
     const pods = causes.get(row.id);
     if (!row.id || !pods || row.resource === 'pods') { out.push(row); continue; }
     for (const group of pods) {
-      out.push({ ...row, title: group.title, detail: [row.detail, group.detail].filter(Boolean).join(' · '), owner: row.name, since: earliest(row.since, group.since),
-        members: [row], pods: group.members });
+      const id = causeId(row.id, group.title);
+      out.push({ ...row, id, title: group.title, detail: [row.detail, group.detail].filter(Boolean).join(' · '), owner: row.name, since: earliest(row.since, group.since),
+        members: [{ ...row, id }], pods: group.members });
     }
   }
   return out;

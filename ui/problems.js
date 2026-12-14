@@ -1,8 +1,8 @@
 // The problems inbox: one set of live feeds per cluster that has a tab open, judged by problems-rules.js.
 // No DOM here; app.js passes liveList in and draws the result.
-import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts } from './problems-rules.js';
+import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts, FEWER_REPLICAS } from './problems-rules.js';
 import { waitsForFirstConsumer, claimsInUse, workloadOf } from './diagnose-objects.js';
-import { groupProblems, workloadProblemId } from './problems-group.js';
+import { groupProblems, workloadProblemId, causeId } from './problems-group.js';
 
 // Problems follow the feeds within a second; recomputing every pod more often costs a busy cluster dearly.
 const DEBOUNCE_MS = 1000;
@@ -122,7 +122,25 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
   // A snoozed problem is hidden; so is a pod whose workload's "N/M available" row is snoozed, since that
   // row is where the pod is shown (its replacements get new names, the workload keeps its id).
   // The snoozes are read once per list, not once per problem.
-  const visible = list => { const map = snoozed(); const at = now(); const off = id => (map[id] || 0) > at; return list.filter(problem => !off(problem.id) && !(problem.resource === 'pods' && off(workloadProblemId(problem)))); };
+  // A snooze of one cause of a workload's row (causeId) hides the pods failing that way; when every
+  // failing pod of the workload is hidden like that, its bare "N/M available" row goes too.
+  const visible = list => {
+    const map = snoozed(); const at = now(); const off = id => (map[id] || 0) > at;
+    const podKey = problem => `${problem.context}|${problem.namespace}|${problem.name}`;
+    // Pods whose critical failure is a snoozed cause: their lesser warnings (Pending, Not ready) go with it,
+    // as Problems folds them into that failure anyway.
+    const quietPods = new Set(list.filter(problem => problem.resource === 'pods' && problem.severity === 'critical' && workloadProblemId(problem) && off(causeId(workloadProblemId(problem), problem.title))).map(podKey));
+    const shown = new Set(); const snoozedCause = new Set();
+    const kept = list.filter(problem => {
+      if (off(problem.id)) return false;
+      const workload = problem.resource === 'pods' ? workloadProblemId(problem) : '';
+      if (!workload) return true;
+      if (off(workload)) return false;
+      if (off(causeId(workload, problem.title)) || (problem.severity !== 'critical' && quietPods.has(podKey(problem)))) { snoozedCause.add(workload); return false; }
+      shown.add(workload); return true;
+    });
+    return snoozedCause.size ? kept.filter(problem => !(snoozedCause.has(problem.id) && !shown.has(problem.id) && problem.title === FEWER_REPLICAS)) : kept;
+  };
 
   const api = {
     // Called whenever tabs change: subscribe for new clusters (once rendered), drop the ones no tab shows.

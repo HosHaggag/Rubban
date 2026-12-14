@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProblemStore } from './problems.js';
+import { groupProblems } from './problems-group.js';
 
 const MIN = 60_000;
 function harness({ argo = false } = {}) {
@@ -218,4 +219,25 @@ test('a refusal that pods were created after no longer names the cause of a work
   assert.equal(title(), 'Fewer replicas than requested', 'the quota let a pod through at 11:30, so the 11:10 refusal is over');
   h.feedFor('prod', 'events').onData([refusal('2026-05-01T11:50:00Z')]); h.flush();
   assert.equal(title(), 'Pods cannot be created', 'a refusal after the newest pod still counts');
+});
+
+test('two causes of one workload are snoozed apart; snoozing every cause hides the workload row too', () => {
+  const h = harness();
+  h.store.sync(['prod']); h.store.contextRendered('prod');
+  const deployment = { metadata: { name: 'api', namespace: 'shop', creationTimestamp: '2026-05-01T10:00:00Z' }, spec: { replicas: 3 }, status: { replicas: 3, availableReplicas: 1, conditions: [{ type: 'Available', status: 'False', lastTransitionTime: '2026-05-01T10:00:00Z' }] } };
+  const owned = (name, reason) => ({ metadata: { name, namespace: 'shop', creationTimestamp: '2026-05-01T10:00:00Z', ownerReferences: [{ kind: 'ReplicaSet', name: 'api-7c66c444db', controller: true }], labels: { 'pod-template-hash': '7c66c444db' } },
+    spec: { containers: [{ name: 'app', image: 'api:1' }] }, status: { phase: 'Pending', containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { waiting: { reason, message: 'x' } } }] } });
+  h.feedFor('prod', 'deployments').onData([deployment]);
+  h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-00000', 'ImagePullBackOff'), owned('api-7c66c444db-00001', 'CreateContainerConfigError')]); h.flush();
+  const rows = groupProblems(h.store.all());
+  assert.equal(rows.length, 2, 'one row per cause');
+  assert.notEqual(rows[0].id, rows[1].id, 'each cause has its own id');
+  for (const member of rows[0].members) h.store.snooze(member.id);
+  const left = groupProblems(h.store.all());
+  assert.deepEqual(left.map(row => row.title), [rows[1].title], 'the other cause stays');
+  for (const member of left[0].members) h.store.snooze(member.id);
+  assert.deepEqual(groupProblems(h.store.all()), [], 'no bare "N/M available" row comes back');
+  // A replacement pod failing a snoozed way stays hidden.
+  h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-22222', 'ImagePullBackOff')]); h.flush();
+  assert.deepEqual(groupProblems(h.store.all()), []);
 });

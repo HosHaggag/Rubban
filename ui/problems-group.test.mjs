@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupProblems, workloadOfPod, totalsOf, workloadProblemId } from './problems-group.js';
+import { groupProblems, workloadOfPod, totalsOf, workloadProblemId, causeId } from './problems-group.js';
 
 const p = (name, title, severity = 'critical', extra = {}) => ({ id: `${name}|${title}`, context: 'prod', resource: 'pods', namespace: 'shop', name, severity, title, ...extra });
 
@@ -56,9 +56,9 @@ test('a workload row takes its failing pods in: titled by the cause, the count k
   assert.equal(row.name, 'api');
   assert.equal(row.title, 'Out of memory, restarting');
   assert.match(row.detail, /^1\/2 available · CrashLoopBackOff/);
-  assert.equal(row.id, 'prod|deployments|shop|api|unavailable');
+  assert.equal(row.id, 'prod|deployments|shop|api|unavailable|cause:Out of memory, restarting', 'an id per cause');
   assert.deepEqual(row.pods.map(m => m.name), ['api-7c66c444db-00000'], 'Logs reaches the failing pod');
-  assert.deepEqual(row.members.map(m => m.id), [row.id], 'Snooze snoozes the workload row');
+  assert.deepEqual(row.members.map(m => m.id), [row.id], 'Snooze snoozes this cause of the workload');
   assert.equal(totalsOf(groups).critical, 1, 'the counts are of incidents');
 });
 
@@ -66,7 +66,7 @@ test('the row keeps its id when the pods are replaced', () => {
   const before = groupProblems([deploy('api'), pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
   const after = groupProblems([deploy('api'), pod('api-7c66c444db-99999', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
   assert.equal(after[0].id, before[0].id);
-  assert.equal(workloadProblemId(pod('api-x', { kind: 'Deployment', name: 'api' }, 'x')), before[0].id, 'a pod names the row that shows it');
+  assert.equal(causeId(workloadProblemId(pod('api-x', { kind: 'Deployment', name: 'api' }, 'x')), 'Out of memory, restarting'), before[0].id, 'a pod names the row that shows it');
   assert.equal(workloadProblemId(pod('job-x', { kind: 'Job', name: 'nightly' }, 'x')), '');
 });
 
