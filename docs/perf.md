@@ -21,6 +21,21 @@ user). `-pods-only` serves the pods alone, as before. Pod logs are served too
 logs two thousand long lines with Arabic text). Not served: Helm releases, Argo CD,
 RabbitMQ, Prometheus and exec, so those views show their "not available" states.
 
+### Two clusters
+
+`-context NAME` names the context, cluster and user the server writes into its kubeconfig, so two
+servers can sit in one kubeconfig (merge the files, or list both in `KUBECONFIG`). `-variant
+staging` gives the second one the drift a staging twin has against a server seeded the same way:
+image tag 1.5.0 for app-0, app-5, app-10, …, one replica fewer for app-3, no app-36 at all, and
+app-1-config with `LOG_LEVEL: debug` and an extra key. Context names `prod` and `staging` make
+Rubban tag them production and staging.
+
+```bash
+go run ./cmd/fakeapi -addr 127.0.0.1:18080 -context prod -incidents -kubeconfig /tmp/prod.kubeconfig
+go run ./cmd/fakeapi -addr 127.0.0.1:18081 -context staging -variant staging -kubeconfig /tmp/staging.kubeconfig
+KUBECONFIG=/tmp/prod.kubeconfig:/tmp/staging.kubeconfig go run ./cmd/rubban web
+```
+
 ### The incidents scenario
 
 `-incidents` adds a namespace, `incidents`, with one object for every failure Rubban detects or

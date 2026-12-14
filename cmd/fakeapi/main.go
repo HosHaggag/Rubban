@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 
@@ -26,9 +27,15 @@ func main() {
 	churn := flag.Int("churn", 50, "pod modifications per second delivered to watches (0 = none)")
 	kubeconfig := flag.String("kubeconfig", "", "write a kubeconfig with a context 'fakeapi' pointing at this server")
 	incidents := flag.Bool("incidents", false, "also serve the incidents namespace: one workload for every failure Rubban explains (a demo cluster)")
+	ctxName := flag.String("context", "fakeapi", "name of the context (and its cluster and user) in the kubeconfig; two servers with different names can share one KUBECONFIG list")
+	variant := flag.String("variant", "", "\"staging\": the drift a staging twin has against a server seeded the same way (image tags, replicas, a missing app, a ConfigMap)")
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
 	flag.Parse()
+	if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`).MatchString(*ctxName) {
+		fmt.Fprintln(os.Stderr, "-context: lowercase letters, digits and dashes only")
+		os.Exit(2)
+	}
 	if *printIncidents {
 		out, _ := json.MarshalIndent(livetest.Incidents, "", "  ")
 		fmt.Println(string(out))
@@ -49,6 +56,15 @@ func main() {
 		what = "nothing else"
 	} else {
 		livetest.SeedCluster(server, time.Now())
+		switch *variant {
+		case "":
+		case "staging":
+			livetest.ApplyStagingDrift(server)
+			what += ", with staging drift"
+		default:
+			fmt.Fprintf(os.Stderr, "unknown -variant %q (want staging)\n", *variant)
+			os.Exit(2)
+		}
 		if *incidents {
 			livetest.SeedIncidents(server, time.Now())
 			what += fmt.Sprintf(", and %d incidents in namespace %s", len(livetest.Incidents), livetest.IncidentsNamespace)
@@ -59,20 +75,20 @@ func main() {
 	if *kubeconfig != "" {
 		content := fmt.Sprintf(`apiVersion: v1
 kind: Config
-current-context: fakeapi
+current-context: %[1]s
 clusters:
-- name: fakeapi
+- name: %[1]s
   cluster:
-    server: %s
+    server: %[2]s
 contexts:
-- name: fakeapi
+- name: %[1]s
   context:
-    cluster: fakeapi
-    user: fakeapi
+    cluster: %[1]s
+    user: %[1]s
 users:
-- name: fakeapi
+- name: %[1]s
   user: {}
-`, server.BaseURL())
+`, *ctxName, server.BaseURL())
 		path, _ := filepath.Abs(*kubeconfig)
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
