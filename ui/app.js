@@ -496,7 +496,7 @@ function comparePage(tab) {
   let last = null;
   async function load() {
     summary.textContent = 'Reading both sides…';
-    try { last = await post('/api/compare', { left: compare.left, right: compare.right, includeStatus: view.includeStatus }, { context: compare.left.context, signal }); draw(last); } catch (error) { if (error.name !== 'AbortError') { summary.textContent = ''; body.replaceChildren(displayError(error, 'Unable to compare')); } }
+    try { last = await post('/api/compare', { left: compare.left, right: compare.right, includeStatus: view.includeStatus }, { context: compare.left.context, signal }); draw(last); } catch (error) { if (error.name !== 'AbortError') { summary.textContent = ''; body.replaceChildren(displayError(error, 'Could not compare')); } }
   }
   hideBox.addEventListener('change', () => { view.hide = hideBox.checked; if (last) draw(last); });
   statusBox.addEventListener('change', () => { view.includeStatus = statusBox.checked; load(); });
@@ -922,9 +922,9 @@ async function overview() {
   function update() {
     const { nodes, pods, events } = data;
     if (nodes) { const ready = nodes.filter(n => n.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True')).length; setCard('nodes', nodes.length, `${ready} ready · ${nodes.length - ready} need attention · ${nodes.filter(isControlPlane).length} control plane`); }
-    else if (errors.has('nodes')) setCard('nodes', null, 'Node inventory unavailable');
+    else if (errors.has('nodes')) setCard('nodes', null, 'Could not read the node list');
     if (pods) setCard('pods', pods.length, `${pods.filter(p => p.status?.phase === 'Running').length} running · ${pods.filter(p => p.status?.phase === 'Pending').length} pending · ${pods.filter(p => statusOf(p)[1] === 'bad').length} failing`);
-    else if (errors.has('pods')) setCard('pods', null, 'Pod inventory unavailable');
+    else if (errors.has('pods')) setCard('pods', null, 'Could not read the pod list');
     if (nodes && pods) {
       const shown = selectedNodes();
       const t = sumUsage(shown, pods);
@@ -959,13 +959,13 @@ async function overview() {
       const issues = clusterIssues(nodes || [], pods, events);
       setCard('issues', issues.length, `${issues.filter(i => i.level === 'bad').length} critical · ${events.filter(e => e.type === 'Warning').length} warning events`);
       issuesView.update(issues);
-    } else if (errors.has('events')) setCard('issues', null, 'Events unavailable');
+    } else if (errors.has('events')) setCard('issues', null, 'Could not read the events');
     // A cluster that cannot be reached at all gets one clear explanation instead of half-empty panels.
     const fatal = !nodes && !pods ? errors.get('pods') || errors.get('nodes') : null;
     const down = fatal && clusterDown(explainError(fatal, { context: labelFor(state.context) }));
     root.classList.toggle('cluster-down', Boolean(down));
     if (down) { notes.replaceChildren(displayError(fatal, '', { context: labelFor(state.context) })); return; }
-    const messages = [...errors.entries()].map(([resource, error]) => `${resource}: ${explainError(error).title === 'Something went wrong' ? error.message : explainError(error, { context: labelFor(state.context) }).title}`);
+    const messages = [...errors.entries()].map(([resource, error]) => { const title = explainError(error, { context: labelFor(state.context) }).title; const why = title === 'Something went wrong' ? error.message : `${title[0].toLowerCase()}${title.slice(1)}`; return `Could not read ${resource}: ${why.replace(/\.$/, '')}.`; });
     notes.replaceChildren(...(messages.length ? [info(messages.join(' · '), 'warn')] : []));
   }
   let pending = null;
@@ -1414,7 +1414,7 @@ async function showResource(item, resource, options = {}) {
     selected.item = data;
     $('#drawer-kind').textContent = `${data.kind || resource} · ${data.metadata?.namespace || 'cluster scoped'}`;
     resourceDetails(selected);
-  } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Unable to load this resource')); }
+  } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Could not load this resource')); }
 }
 let drawerReturn = null;
 function closeDrawer({ restoreFocus = false } = {}) {
