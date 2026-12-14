@@ -132,11 +132,24 @@ const DEFAULT_CLASS = ['storageclass.kubernetes.io/is-default-class', 'storagecl
 export const defaultStorageClass = classes => (classes || []).find(c => DEFAULT_CLASS.some(a => c.metadata?.annotations?.[a] === 'true')) || null;
 export const claimInUse = (pvc, pods) => (pods || []).some(p => p.metadata?.namespace === pvc.metadata?.namespace && !['Succeeded', 'Failed'].includes(p.status?.phase) && (p.spec?.volumes || []).some(v => v.persistentVolumeClaim?.claimName === pvc.metadata?.name));
 
+// The claims that pods which have not finished use, as "namespace/name": one pass over the pods, for
+// a caller that asks about many claims (Problems), where claimInUse would go through every pod each time.
+export function claimsInUse(pods) {
+  const out = new Set();
+  for (const p of pods || []) {
+    if (['Succeeded', 'Failed'].includes(p.status?.phase)) continue;
+    for (const v of p.spec?.volumes || []) if (v.persistentVolumeClaim?.claimName) out.add(`${p.metadata?.namespace}/${v.persistentVolumeClaim.claimName}`);
+  }
+  return out;
+}
+
 // Is this Pending claim simply waiting for its first pod (WaitForFirstConsumer)? That is normal.
-export function waitsForFirstConsumer(pvc, classes, pods) {
+// inUse, when given, is claimsInUse(pods), so the pods are not read again for every claim.
+export function waitsForFirstConsumer(pvc, classes, pods, inUse = null) {
   const name = pvc?.spec?.storageClassName ?? defaultStorageClass(classes)?.metadata?.name;
   const cls = (classes || []).find(c => c.metadata?.name === name);
-  return cls?.volumeBindingMode === 'WaitForFirstConsumer' && !claimInUse(pvc, pods);
+  if (cls?.volumeBindingMode !== 'WaitForFirstConsumer') return false;
+  return !(inUse ? inUse.has(`${pvc.metadata?.namespace}/${pvc.metadata?.name}`) : claimInUse(pvc, pods));
 }
 
 // A claim that stays Pending: no default StorageClass, one that does not exist, a provisioner that

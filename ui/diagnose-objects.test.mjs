@@ -118,3 +118,13 @@ test('a ReplicaSet pod belongs to its Deployment even without the pod-template-h
   const bare = { metadata: { name: 'x', namespace: 'ns-00', ownerReferences: [{ kind: 'ReplicaSet', name: 'standalone', controller: true }] } };
   assert.deepEqual(workloadOf(bare), { kind: 'ReplicaSet', name: 'standalone', namespace: 'ns-00' }, 'a ReplicaSet name without a hash stays a ReplicaSet');
 });
+
+test('claimsInUse indexes the same claims claimInUse finds', async () => {
+  const { claimsInUse, claimInUse } = await import('./diagnose-objects.js');
+  const pod = (ns, claim, phase = 'Running') => ({ metadata: { namespace: ns }, status: { phase }, spec: { volumes: [{ name: 'v', persistentVolumeClaim: { claimName: claim } }, { name: 'c', configMap: { name: 'x' } }] } });
+  const pods = [pod('a', 'one'), pod('b', 'two'), pod('a', 'done', 'Succeeded'), pod('a', 'gone', 'Failed')];
+  const set = claimsInUse(pods);
+  for (const [ns, name] of [['a', 'one'], ['b', 'two'], ['a', 'two'], ['a', 'done'], ['a', 'gone']]) {
+    assert.equal(set.has(`${ns}/${name}`), claimInUse({ metadata: { namespace: ns, name } }, pods), `${ns}/${name}`);
+  }
+});

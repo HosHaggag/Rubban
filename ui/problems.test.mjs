@@ -186,3 +186,19 @@ test('a workload and the pods that explain it count as one incident, and a snooz
   h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-11111')]); h.flush();
   assert.deepEqual(h.store.all(), [], 'the replacement pod stays under the snoozed row');
 });
+
+test('idle WaitForFirstConsumer claims read the pods once per recompute, not once per claim (D-004)', () => {
+  const h = harness();
+  h.store.sync(['prod']); h.store.contextRendered('prod');
+  let reads = 0;
+  const pod = { metadata: { name: 'db-0', namespace: 'shop', creationTimestamp: '2026-05-01T10:00:00Z' }, status: { phase: 'Running' } };
+  const podSpec = { volumes: [{ name: 'data', persistentVolumeClaim: { claimName: 'used' } }], containers: [{ name: 'db' }] };
+  Object.defineProperty(pod, 'spec', { get: () => { reads++; return podSpec; }, enumerable: true });
+  const claim = name => ({ metadata: { name, namespace: 'shop', creationTimestamp: '2026-05-01T10:00:00Z' }, spec: { storageClassName: 'wffc' }, status: { phase: 'Pending' } });
+  h.feedFor('prod', 'storageclasses').onData([{ metadata: { name: 'wffc' }, volumeBindingMode: 'WaitForFirstConsumer' }]);
+  h.feedFor('prod', 'pods').onData([pod]);
+  h.feedFor('prod', 'persistentvolumeclaims').onData([claim('idle-1'), claim('idle-2'), claim('idle-3'), claim('idle-4'), claim('used')]);
+  reads = 0; h.flush();
+  assert.deepEqual(h.store.all().map(p => p.name), ['used'], 'a claim a pod uses and that is still Pending is listed; the idle ones are normal');
+  assert.ok(reads <= 2, `the pod's spec was read ${reads} times for five claims`);
+});
