@@ -65,6 +65,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
 input,select,textarea{background:var(--input);border:1px solid var(--line-strong);border-radius:var(--radius);padding:7px 10px;outline:none;min-width:0;color:var(--text)}
 input::placeholder,textarea::placeholder{color:var(--muted)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:none}
+/* A text field shows focus with its accent border; the global outline on top of it drew a double ring. */
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):focus-visible,select:focus-visible,textarea:focus-visible{outline:none}
 select{cursor:pointer}
 select option{background:var(--raised);color:var(--strong)}
 input[type=checkbox]{appearance:none;-webkit-appearance:none;width:13px;height:13px;margin:0;padding:0;border:1px solid var(--cell);border-radius:2px;background:transparent;cursor:pointer;flex:none;vertical-align:middle}
