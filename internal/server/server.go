@@ -322,6 +322,11 @@ func (b *Backend) authorize(r *http.Request, websocket bool) error {
 			return apierr.New("Invalid local Origin", 403)
 		}
 	}
+	// Requests a page of another site makes without an Origin header (a script or image tag, a
+	// no-cors fetch) are refused too: nothing here is for other sites, not even the static files.
+	if CrossSite(r) {
+		return apierr.New("Cross-site request refused", 403)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		var supplied string
 		if websocket {
@@ -339,6 +344,19 @@ func (b *Backend) authorize(r *http.Request, websocket bool) error {
 		}
 	}
 	return nil
+}
+
+// CrossSite reports a request that a page of another site made from inside it: a script, image or
+// stylesheet tag, a fetch, a form post. A plain navigation to the page (a link followed, an iframe) is
+// not one; what a frame may show is up to frame-ancestors. Browsers that send no Sec-Fetch-Site
+// headers are let through, and the Host, Origin and token checks still apply to them.
+func CrossSite(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "cross-site" {
+		return false
+	}
+	dest := r.Header.Get("Sec-Fetch-Dest")
+	navigation := (dest == "document" || dest == "iframe") && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+	return !navigation
 }
 
 var (

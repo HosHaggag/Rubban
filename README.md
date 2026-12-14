@@ -500,7 +500,7 @@ The bridge offers four tools, all read-only: `list_contexts`, `list_resources` (
 
 ## 10. Security model
 
-- **Local only.** The backend listens only on `127.0.0.1`, behind a random 256-bit token, and checks `Host` and `Origin`. Each cluster gets its own `kubectl proxy`, also on `127.0.0.1`, under a random path.
+- **Local only.** The backend listens only on `127.0.0.1`, behind a random 256-bit token, and checks `Host` and `Origin`; requests that a page of another site makes from inside it (a script or image tag, a fetch) are refused even without an `Origin`, and so are they on the RabbitMQ console's port. Each cluster gets its own `kubectl proxy`, also on `127.0.0.1`, under a random path.
 - **Secrets.** Lists, watches and object reads never carry Secret values; you see key names only. Values are fetched one Secret at a time when you press **Reveal**.
 - **Actions.** Actions execute directly when selected or when their form is submitted, without confirmation prompts. kubectl and helm run without a shell, and their arguments are validated.
 - **Cluster terminals.** A cluster-scoped terminal gets a kubeconfig with only that context, deleted when the terminal closes.

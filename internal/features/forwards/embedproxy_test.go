@@ -147,6 +147,21 @@ func TestEmbedProxyHeadersBridgeRawPathsAndHost(t *testing.T) {
 		t.Fatalf("bridge %v", bridge.Header)
 	}
 
+	for _, path := range []string{"/__rubban/bridge.js", "/api/queues", "/"} {
+		res, text := embedTestGet(t, base+path, map[string]string{"Sec-Fetch-Site": "cross-site"})
+		if res.StatusCode != 403 || strings.Contains(text, "rubban:login") {
+			t.Fatalf("cross-site %s got %d %q", path, res.StatusCode, text)
+		}
+	}
+	if res, _ := embedTestGet(t, base+"/", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "iframe"}); res.StatusCode != 200 {
+		t.Fatalf("the console in a frame of Rubban opened as localhost got %d", res.StatusCode)
+	}
+	for _, site := range []string{"same-origin", "same-site", "none"} {
+		if res, _ := embedTestGet(t, base+"/__rubban/bridge.js", map[string]string{"Sec-Fetch-Site": site}); res.StatusCode != 200 {
+			t.Fatalf("%s bridge got %d", site, res.StatusCode)
+		}
+	}
+
 	req, _ := http.NewRequest("GET", base+"/", nil)
 	req.Host = fmt.Sprintf("attacker.example:%d", embedPortOf(t, base))
 	res, err := http.DefaultClient.Do(req)

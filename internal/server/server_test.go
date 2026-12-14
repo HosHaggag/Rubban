@@ -199,6 +199,30 @@ func TestAuthHostAndOrigin(t *testing.T) {
 	}
 }
 
+// A page of another site gets nothing, not even index.html (it holds the token) or a script, when
+// its request carries no Origin header; Rubban's own window and an address typed by hand do.
+func TestCrossSiteRequestsRefused(t *testing.T) {
+	f := newFixture(t, nil)
+	port := int(f.conn.Port)
+	host := fmt.Sprintf("127.0.0.1:%d", port)
+	for _, path := range []string{"/", "/app.js", "/api/health"} {
+		if status := rawGet(t, port, path, map[string]string{"Host": host, "Sec-Fetch-Site": "cross-site", "X-Rubban-Token": f.conn.Token}); status != 403 {
+			t.Fatalf("cross-site %s got %d", path, status)
+		}
+	}
+	for _, site := range []string{"same-origin", "none"} {
+		if status := rawGet(t, port, "/", map[string]string{"Host": host, "Sec-Fetch-Site": site}); status != 200 {
+			t.Fatalf("%s index got %d", site, status)
+		}
+	}
+	if status := rawGet(t, port, "/", map[string]string{"Host": host, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "document"}); status != 200 {
+		t.Fatalf("a link followed from another site got %d", status)
+	}
+	if status := rawGet(t, port, "/", map[string]string{"Host": host, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "script"}); status != 403 {
+		t.Fatalf("a script tag on another site got %d", status)
+	}
+}
+
 func TestServesUIWithTokenAndCSP(t *testing.T) {
 	f := newFixture(t, nil)
 	port := int(f.conn.Port)

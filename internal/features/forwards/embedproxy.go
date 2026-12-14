@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/server"
 )
 
 // A loopback reverse proxy in front of a port forward, so a web console (the RabbitMQ management
@@ -272,6 +274,16 @@ func (p *embedProxy) serve(rw http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.WriteHeader(403)
 		_, _ = w.Write([]byte("Invalid Host header"))
+		return
+	}
+	// A page of another site may not use the console through this proxy: not by including the bridge
+	// script (it carries the login token), not by sending requests to the console's API. Loading the
+	// console into a frame stays possible (Rubban opened as localhost frames 127.0.0.1, another site),
+	// and frame-ancestors admits only Rubban's window.
+	if server.CrossSite(r) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte("Cross-site request refused"))
 		return
 	}
 	switch r.RequestURI {
