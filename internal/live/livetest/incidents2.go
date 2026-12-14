@@ -22,7 +22,7 @@ var secondWave = []Incident{
 	{"svc-wrong-port", "services", "", true, "port", "targetPort names a port no container declares"},
 	{"ingress-missing-backend", "ingresses", "", true, "does not exist", "the backend Service does not exist"},
 	{"ingress-expired-tls", "ingresses", "", true, "expired", "its TLS Secret holds an expired certificate"},
-	{"pvc-no-class", "persistentvolumeclaims", "Claim pending", true, "", "Pending: the StorageClass does not exist"},
+	{"pvc-no-class", "persistentvolumeclaims", "Claim pending", true, "StorageClass", "Pending: the StorageClass does not exist"},
 	{"pvc-provisioning-failed", "persistentvolumeclaims", "Claim pending", true, "could not be created", "Pending: the provisioner fails (disk quota)"},
 	{"pvc-waiting-consumer", "persistentvolumeclaims", "", false, "", "Pending until a pod uses it (WaitForFirstConsumer); not a problem"},
 	{"hpa-no-metrics", "horizontalpodautoscalers", "Autoscaler cannot read metrics", true, "metrics", "cannot read CPU metrics"},

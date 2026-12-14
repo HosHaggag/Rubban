@@ -46,7 +46,7 @@ var Incidents = []Incident{
 	{"config-missing", "pods", "CreateContainerConfigError", true, "Configuration", "a Secret referenced by env does not exist"},
 	{"unschedulable", "pods", "Unschedulable", true, "scheduled", "no node has enough CPU"},
 	{"not-ready", "pods", "Not ready", true, "not ready", "running, but the readiness probe fails"},
-	{"preempted", "pods", "Failed", true, "higher-priority", "removed for a higher-priority pod"},
+	{"preempted", "pods", "higher-priority", true, "higher-priority", "removed for a higher-priority pod"},
 	{"quota-refused", "deployments", "0/2 available", true, "cannot be created", "FailedCreate: exceeded quota"},
 	{"pod-security-refused", "deployments", "0/2 available", true, "cannot be created", "FailedCreate: violates PodSecurity"},
 	{"webhook-refused", "deployments", "0/2 available", true, "cannot be created", "FailedCreate: an admission webhook denies the pods"},
