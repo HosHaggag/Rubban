@@ -175,18 +175,27 @@ func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 	pipe := func(rd io.Reader) {
 		defer wg.Done()
 		buf := make([]byte, 32*1024)
+		var carry textCarry
+		send := func(text string) bool {
+			if text == "" {
+				return true
+			}
+			wmu.Lock()
+			werr := conn.Write(ctx, websocket.MessageText, []byte(text))
+			wmu.Unlock()
+			if werr != nil {
+				cancel()
+				return false
+			}
+			return true
+		}
 		for {
 			n, err := rd.Read(buf)
-			if n > 0 {
-				wmu.Lock()
-				werr := conn.Write(ctx, websocket.MessageText, append([]byte(nil), buf[:n]...))
-				wmu.Unlock()
-				if werr != nil {
-					cancel()
-					return
-				}
+			if n > 0 && !send(carry.next(buf[:n])) {
+				return
 			}
 			if err != nil {
+				send(carry.flush())
 				return
 			}
 		}

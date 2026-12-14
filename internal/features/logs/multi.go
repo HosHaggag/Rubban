@@ -161,7 +161,7 @@ type multiLogSession struct {
 func (s *multiLogSession) writeText(text string) bool {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.conn.Write(s.ctx, websocket.MessageText, []byte(text)) == nil
+	return s.conn.Write(s.ctx, websocket.MessageText, []byte(validText([]byte(text)))) == nil
 }
 
 func (s *multiLogSession) control(v any) {
