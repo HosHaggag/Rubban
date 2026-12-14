@@ -32,7 +32,11 @@ never ready, a preempted pod, Deployments whose pods are refused (quota, Pod Sec
 webhook, a missing ServiceAccount, a LimitRange), Jobs past their backoff limit and deadline, claims
 nearly full (in the kubelet summary of node-01), things stuck deleting (a pod, a claim, a namespace),
 CronJobs that missed runs, run forever under Forbid or are suspended, quotas used up, TLS Secrets
-with real certificates near or past expiry, and a NotReady node. It doubles as a demo cluster.
+with real certificates near or past expiry, and a NotReady node; and beyond pods, a pod for each
+scheduler reason, a workload stranded on the NotReady node, Services whose selector matches nothing
+or only unready pods or whose targetPort nobody declares, Ingresses with a missing backend or an
+expired certificate, claims Pending for different reasons, and autoscalers that cannot read metrics
+or are pinned at their maximum. It doubles as a demo cluster.
 `-print-incidents` lists them with the Problems title each is expected to show
 (`livetest.Incidents`). Lists and watches honour `fieldSelector` and `labelSelector`.
 

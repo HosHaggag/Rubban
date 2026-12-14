@@ -23,7 +23,8 @@ func incidentServer(t *testing.T) *Server {
 func TestEveryIncidentIsServed(t *testing.T) {
 	s := incidentServer(t)
 	prefix := map[string]string{"pods": "/api/v1", "persistentvolumeclaims": "/api/v1", "secrets": "/api/v1", "resourcequotas": "/api/v1",
-		"deployments": "/apis/apps/v1", "jobs": "/apis/batch/v1", "cronjobs": "/apis/batch/v1"}
+		"deployments": "/apis/apps/v1", "jobs": "/apis/batch/v1", "cronjobs": "/apis/batch/v1",
+		"services": "/api/v1", "ingresses": "/apis/networking.k8s.io/v1", "horizontalpodautoscalers": "/apis/autoscaling/v2"}
 	seen := map[string]bool{}
 	for _, inc := range Incidents {
 		if seen[inc.Name] {
