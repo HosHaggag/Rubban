@@ -249,10 +249,11 @@ function certTooltip(info) {
   return [`Valid until ${new Date(info.notAfter).toLocaleString()}`, info.dnsNames?.length ? `Names: ${info.dnsNames.join(', ')}` : '', info.subject ? `Subject: ${info.subject}` : '', info.issuer ? `Issuer: ${info.issuer}${info.selfSigned ? ' (self-signed)' : ''}` : ''].filter(Boolean).join('\n');
 }
 const secretColumns = () => [nameColumn, namespaceColumn,
-  { id: 'labels', title: 'Labels', class: 'wrap', render: item => joinLimited(Object.entries(item.metadata?.labels || {}).map(([k, v]) => `${k}=${v}`), 2) || '—' },
+  { id: 'labels', title: 'Labels', class: 'wrap', give: 1, render: item => joinLimited(Object.entries(item.metadata?.labels || {}).map(([k, v]) => `${k}=${v}`), 2) || '—' },
   { id: 'keys', title: 'Keys', class: 'wrap', render: item => joinLimited(item.dataKeys || [], 4) || '—', sort: item => (item.dataKeys || []).length },
   { id: 'type', title: 'Type', render: item => item.type || 'Opaque', sort: item => item.type },
-  { id: 'expires', title: 'Expires', render: item => certCell(item.tlsCertificate), sort: item => certExpiry(item.tlsCertificate?.notAfter)?.at ?? NaN, tooltip: item => certTooltip(item.tlsCertificate) },
+  // The certificate's expiry is this list's status: it stays whole, and the labels give way first.
+  { id: 'expires', title: 'Expires', keep: true, render: item => certCell(item.tlsCertificate), sort: item => certExpiry(item.tlsCertificate?.notAfter)?.at ?? NaN, tooltip: item => certTooltip(item.tlsCertificate) },
   ageColumn];
 function quotaUsage(item) {
   const hard = item.status?.hard || item.spec?.hard || {}; const used = item.status?.used || {};
