@@ -41,8 +41,3 @@
 .snapshot-answer-head{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line-soft);font-size:12px}
 .snapshot-answer-head strong{color:var(--strong)}
 .snapshot-pick{max-width:420px}
-/* The Problems page gains a Snapshot button per row; on narrow windows the row actions wrap. */
-.problem-row{grid-template-columns:12px minmax(140px,1.3fr) minmax(70px,100px) minmax(160px,2.2fr) 44px auto}
-.problem-actions{flex-wrap:wrap;row-gap:2px}
-.problem-actions button{white-space:nowrap}
-@media (max-width:1280px){.problem-actions{max-width:200px}}

@@ -92,11 +92,3 @@
   .tl-entry{grid-template-columns:64px 22px minmax(0,1fr) minmax(100px,30%) 12px}
   .tl-detail{padding-left:12px}
 }
-
-/* The Problems page gains a "What changed?" action: rows stay aligned on wide windows, and on narrow
-   ones the action shrinks to its icon so the row still fits. */
-@media (min-width:1280px){ .problem-actions{min-width:320px;justify-content:flex-end} }
-@media (max-width:1279px){
-  .tl-problem-label{display:none}
-  .problem-row{grid-template-columns:12px minmax(130px,1.3fr) 90px minmax(160px,2fr) 40px auto}
-}
