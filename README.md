@@ -514,13 +514,23 @@ The bridge offers four tools, all read-only: `list_contexts`, `list_resources` (
 ```
 cmd/rubban/        The program: desktop app (no arguments), `web` server and `mcp` bridge
 cmd/buildtool/     Packaging, tool download, manifest, check-version and release commands (go run ./cmd/buildtool)
+cmd/fakeapi/       A fake Kubernetes API server for load tests, the browser test and demos (-incidents)
+cmd/benchproxy/    Measures kubectl proxy against a direct connection to one cluster (reads only)
 internal/app/      Desktop shell: window, menus, dialogs, theme and the updates bridge (Wails, built with -tags desktop)
-internal/server/   Local backend: Kubernetes reads and actions, metrics, Helm, Argo CD, RabbitMQ, logs and terminals
-internal/live/     kubectl proxy pool, API discovery and shared live watches
+internal/server/   Backend core: HTTP and WebSocket API, kubectl runner, cluster reads, actions and apply, credentials, preferences, live socket
+internal/features/ One package per feature, registered with the core: access check, Argo CD, compare, Prometheus queries and the AI
+                   assistant (extras), port forwards and consoles, Helm, logs, metrics and rightsizing (prometheus), RabbitMQ,
+                   search, snapshot, terminals, timeline, volume usage
+internal/live/     kubectl proxy pool, API discovery and shared live watches (livetest: the fake API server behind cmd/fakeapi)
+internal/apierr/, validate/, kobj/, textutil/, procutil/, yamlutil/, tlsinfo/, logging/, version/
+                   Leaf helpers with no server dependency: API errors, input validation, object access and Secret redaction,
+                   process start and stop, YAML output, TLS certificate fields, log files, the build version
 internal/updater/  In-app updater and its helper scripts
 internal/mcp/      MCP bridge
 ui/                The interface (plain ES modules, no build step) and its styles, embedded into the binary
-scripts/           Installers (Install-Rubban.ps1, Install-Rubban.command)
+scripts/           Installers (Install-Rubban.ps1, Install-Rubban.command), the UI benchmark, the regression and SAST scripts
+test/e2e/          The browser test (npm run test:e2e) against the fake API server
+docs/              Performance notes and measurements (perf.md)
 assets/            Icons (.ico for Windows, .icns for macOS, .svg/.png)
 ```
 
