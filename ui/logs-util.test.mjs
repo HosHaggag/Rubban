@@ -143,8 +143,8 @@ test('readable JSON lines: time, level, message, then the other fields', async (
   const { readableJson } = await import('./logs-util.js');
   const line = '{"ts":"2026-12-15T10:00:03.007Z","level":"warn","msg":"request served","path":"/api/orders/2","status":404,"duration_ms":5,"user":"ضيف","ctx":{"id":"a b"},"ok":true,"none":null}\n';
   const shown = readableJson(line, '2026-12-15');
-  assert.equal(shown.text, '10:00:03.007 WARN request served path=/api/orders/2 status=404 duration_ms=5 user=ضيف ctx={"id":"a b"} ok=true none=null\n');
-  assert.deepEqual(shown.spans, [{ style: '3', start: 13, end: 17 }]);
+  assert.equal(shown.text, '10:00:03.007Z WARN request served path=/api/orders/2 status=404 duration_ms=5 user=ضيف ctx={"id":"a b"} ok=true none=null\n');
+  assert.deepEqual(shown.spans, [{ style: '3', start: 14, end: 18 }]);
   // Another day keeps its date; a pod prefix and kubectl's timestamp stay in front.
   const prefixed = readableJson('[api-1/app] 2026-12-15T10:00:04.100000000Z {"time":"2026-12-14T23:59:59Z","severity":"ERROR","message":"disk full","note":"has space"}\n', '2026-12-15');
   assert.equal(prefixed.text, '[api-1/app] 2026-12-15T10:00:04.100000000Z 2026-12-14T23:59:59Z ERROR disk full note="has space"\n');
@@ -152,7 +152,7 @@ test('readable JSON lines: time, level, message, then the other fields', async (
   assert.equal(prefixed.spans[0].style, '1');
   // pino: numeric level and epoch milliseconds; debug is muted, info has no colour.
   const pino = readableJson('{"level":20,"time":1765792800000,"pid":7,"msg":"cache warm"}', '2025-12-15');
-  assert.equal(pino.text, '10:00:00.000 DEBUG cache warm pid=7\n');
+  assert.equal(pino.text, '10:00:00.000Z DEBUG cache warm pid=7\n');
   assert.equal(pino.spans[0].style, 'dim');
   assert.deepEqual(readableJson('{"level":"info","msg":"up"}').spans, []);
   // Not JSON objects: shown as they are.

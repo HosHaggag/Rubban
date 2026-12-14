@@ -194,7 +194,9 @@ const pick = (fields, keys) => keys.find(key => fields[key] !== undefined && fie
 function timeText(value, today) {
   if (typeof value === 'number') { const date = new Date(value > 1e12 ? value : value * 1000); return Number.isNaN(date.getTime()) ? String(value) : timeText(date.toISOString(), today); }
   const text = String(value);
-  return today && text.startsWith(today) && /^[T ]/.test(text.slice(10, 11)) ? text.slice(11).replace(/Z$/, '') : text;
+  // The Z (or offset) stays: the clock is UTC, not the reader's local time, and kubectl's own
+  // timestamps beside it say Z too.
+  return today && text.startsWith(today) && /^[T ]/.test(text.slice(10, 11)) ? text.slice(11) : text;
 }
 const valueText = value => (typeof value === 'string' ? (/^[^\s"=]+$/.test(value) ? value : JSON.stringify(value)) : typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
 // A JSON line as "time LEVEL message key=value …" with the level's colour as a span, or null when the
