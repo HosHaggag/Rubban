@@ -64,8 +64,9 @@ var Incidents = []Incident{
 	{"paused-report", "cronjobs", "", false, "", "suspended"},
 	{"compute-quota", "resourcequotas", "Quota used up", false, "", "limits.memory used up (4Gi of 4Gi)"},
 	{"pods-quota", "resourcequotas", "Quota almost used up", false, "", "19 of 20 pods"},
-	{"tls-expiring", "secrets", "", false, "", "TLS certificate expires in 10 days"},
-	{"tls-expired", "secrets", "", false, "", "TLS certificate expired 2 days ago"},
+	{"tls-expiring", "secrets", "Certificate expiring", false, "", "TLS certificate expires in 10 days"},
+	{"tls-hostile-names", "secrets", "Certificate expiring", false, "", "a certificate whose subject and names carry HTML and script (must show as text)"},
+	{"tls-expired", "secrets", "Certificate expired", false, "", "TLS certificate expired 2 days ago"},
 	{"node-down", "nodes", "Node not ready", false, "", "a node NotReady for 25 minutes"},
 }
 
@@ -353,6 +354,12 @@ func SeedIncidents(s *Server, now time.Time) {
 			"data": Object{"tls.crt": base64.StdEncoding.EncodeToString(crt), "tls.key": base64.StdEncoding.EncodeToString(key)}})
 	}
 
+	// A certificate whose names are markup: whatever shows them must treat them as text.
+	hostile := `<img src=x onerror=alert(1)>`
+	crt, key := selfSignedNames(hostile, []string{`"><script>alert(2)</script>`, "ok.incidents.example"}, now.Add(-time.Hour), now.Add(5*24*time.Hour))
+	s.seed(Object{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": Object{"name": "tls-hostile-names", "namespace": ns, "uid": "uid-secret-incident-tls-hostile-names", "creationTimestamp": ts(time.Hour)},
+		"data": Object{"tls.crt": base64.StdEncoding.EncodeToString(crt), "tls.key": base64.StdEncoding.EncodeToString(key)}})
+
 	// A node that stopped reporting.
 	s.seed(Object{"apiVersion": "v1", "kind": "Node", "metadata": Object{"name": "node-down", "uid": "uid-node-down", "creationTimestamp": ts(60 * 24 * time.Hour),
 		"labels": Object{"kubernetes.io/hostname": "node-down", "kubernetes.io/os": "linux", "topology.kubernetes.io/zone": "zone-b", "node.kubernetes.io/instance-type": "e2-standard-4"}},
@@ -424,13 +431,17 @@ func (s *Server) serveSummary(w http.ResponseWriter, r *http.Request, node strin
 
 // selfSigned makes a real ECDSA certificate and key in PEM, valid between the two times.
 func selfSigned(host string, notBefore, notAfter time.Time) (crt, key []byte) {
+	return selfSignedNames(host, []string{host, "www." + host}, notBefore, notAfter)
+}
+
+func selfSignedNames(cn string, names []string, notBefore, notAfter time.Time) (crt, key []byte) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		panic(err)
 	}
 	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host, Organization: []string{"Rubban fake cluster"}},
-		DNSNames: []string{host, "www." + host}, NotBefore: notBefore, NotAfter: notAfter,
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: cn, Organization: []string{"Rubban fake cluster"}},
+		DNSNames: names, NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
