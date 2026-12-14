@@ -229,3 +229,58 @@ export function diagnoseWorkload(resource, item, { events = [], now = Date.now()
   return findings;
 }
 
+
+// Why something that was deleted is still there, from its own fields only. pods: the pods of the
+// claim's namespace (for a claim); node: the pod's node (for a pod).
+const minutes = ms => `${Math.max(1, Math.round(ms / 60000))} min`;
+export function diagnoseDeletion(resource, item, { node = null, pods = [], now = Date.now() } = {}) {
+  const deletedAt = item?.metadata?.deletionTimestamp;
+  if (!deletedAt) return [];
+  const due = new Date(deletedAt).getTime();
+  const finalizers = item.metadata.finalizers || [];
+  const quoted = list => list.map(name => `\`${name}\``).join(', ');
+  if (resource === 'pods') {
+    const grace = item.metadata.deletionGracePeriodSeconds ?? item.spec?.terminationGracePeriodSeconds ?? 30;
+    const ready = (node?.status?.conditions || []).find(c => c.type === 'Ready');
+    if (node && ready?.status !== 'True') {
+      return [{ tone: 'bad', code: 'deleting-node', title: 'Deleting, but its node is not ready', text: `The pod was deleted, but its node ${node.metadata?.name} is not ready${ready?.message ? ` (${ready.message})` : ''}.`, hints: ['Only the node\'s kubelet confirms that the containers have stopped, so the pod stays listed until the node reports back, or until the Node object is deleted.'], actions: ['events'] }];
+    }
+    if (now < due) {
+      const running = (item.status?.containerStatuses || []).filter(cs => cs.state?.running).map(cs => cs.name);
+      return [{ tone: 'warn', code: 'deleting-grace', title: 'Stopping', text: `Deleted, and still inside its grace period of ${grace} s: ${Math.ceil((due - now) / 1000)} s left before the kubelet kills what is still running.`, hints: [running.length ? `${quoted(running)} ${running.length === 1 ? 'is' : 'are'} still running: a preStop hook or the app's own shutdown is taking its time.` : 'Its containers have stopped; the kubelet is cleaning up.'], actions: ['logs', 'events'] }];
+    }
+    if (finalizers.length) {
+      return [{ tone: 'bad', code: 'deleting-finalizers', title: 'Held by finalizers', text: `Its grace period ended ${minutes(now - due)} ago, but the pod has finalizers, so it is not removed.`, hints: [`${quoted(finalizers)}: the controller that added ${finalizers.length === 1 ? 'it has' : 'them has'} not released the pod. Check that controller; removing a finalizer by hand skips whatever it was guarding.`], actions: ['events', 'yaml'] }];
+    }
+    return [{ tone: 'warn', code: 'deleting-overdue', title: 'Deletion overdue', text: `Its grace period ended ${minutes(now - due)} ago and nothing holds it, but the kubelet${item.spec?.nodeName ? ` on ${item.spec.nodeName}` : ''} has not confirmed that it stopped.`, hints: ['The events of the pod and of its node usually say why (a container runtime that does not answer, a volume that will not unmount).'], actions: ['events'] }];
+  }
+  if (resource === 'namespaces') {
+    const since = `Terminating for ${minutes(now - due)}.`;
+    const condition = type => (item.status?.conditions || []).find(c => c.type === type && c.status === 'True');
+    const out = [];
+    const discovery = condition('NamespaceDeletionDiscoveryFailure');
+    if (discovery) {
+      const groups = [...(discovery.message || '').matchAll(/([a-z0-9.-]+\/v[0-9a-z]+): /g)].map(m => m[1]);
+      out.push({ tone: 'bad', code: 'ns-discovery', title: 'An API the cluster cannot reach blocks the deletion', text: `${since} ${discovery.message}`, hints: [`An APIService that does not answer${groups.length ? ` (${groups.map(g => `\`${g}\``).join(', ')})` : ''} blocks the deletion of every namespace, not just this one: the namespace controller cannot list what is left. Fix or remove that APIService (\`kubectl get apiservices\` shows which is not Available).`], actions: ['events'] });
+    }
+    const failure = condition('NamespaceDeletionContentFailure');
+    if (failure) out.push({ tone: 'bad', code: 'ns-failure', title: 'Some content could not be deleted', text: `${since} ${failure.message}`, hints: ['The message names the kinds that failed; their own events say why.'], actions: ['events'] });
+    const content = condition('NamespaceContentRemaining');
+    if (content) {
+      // "persistentvolumeclaims. has 1 resource instances": resource, then its API group (empty for core).
+      const kinds = [...(content.message || '').matchAll(/([a-z0-9-]+)\.([a-z0-9.-]*) has (\d+) resource instances/g)].map(m => `${m[1]}${m[2] ? `.${m[2]}` : ''}: ${m[3]}`);
+      out.push({ tone: 'warn', code: 'ns-content', title: 'Objects are still inside', text: `${since} ${kinds.length ? `Still there: ${kinds.join(', ')}.` : content.message}`, hints: ['They are being deleted; when they do not go, their own finalizers hold them (see below).'], actions: ['events'] });
+    }
+    const held = condition('NamespaceFinalizersRemaining');
+    if (held) out.push({ tone: 'warn', code: 'ns-finalizers', title: 'Finalizers hold objects inside', text: `${since} ${held.message}`, hints: ['Each finalizer belongs to a controller that has not finished; if that controller was uninstalled, nothing will ever remove it.'], actions: ['events'] });
+    if (!out.length) out.push({ tone: 'warn', code: 'ns-terminating', title: 'Terminating', text: `${since}${(item.spec?.finalizers || []).length ? ` Namespace finalizers: ${quoted(item.spec.finalizers)}.` : ''}`, hints: ['The namespace controller reports no reason yet; its events may say more.'], actions: ['events'] });
+    return out;
+  }
+  if (resource === 'persistentvolumeclaims') {
+    if (!finalizers.includes('kubernetes.io/pvc-protection')) return finalizers.length ? [{ tone: 'warn', code: 'pvc-finalizers', title: 'Held by finalizers', text: `Deleting for ${minutes(now - due)}.`, hints: [`${quoted(finalizers)} still hold the claim.`], actions: ['events', 'yaml'] }] : [];
+    const name = item.metadata.name;
+    const users = pods.filter(p => p.metadata?.namespace === item.metadata.namespace && (p.spec?.volumes || []).some(v => v.persistentVolumeClaim?.claimName === name)).map(p => p.metadata.name);
+    return [{ tone: 'warn', code: 'pvc-protection', title: 'Still in use', text: `Deleting for ${minutes(now - due)}. \`kubernetes.io/pvc-protection\` keeps a claim while a pod uses it, so its data is not pulled from under a running app.`, hints: [users.length ? `Mounted by ${quoted(users)}: the claim goes once ${users.length === 1 ? 'that pod is' : 'those pods are'} deleted.` : 'No pod mounts it now: the protection should be lifted within moments; if it stays, the events say why.'], actions: ['events'] }];
+  }
+  return [];
+}

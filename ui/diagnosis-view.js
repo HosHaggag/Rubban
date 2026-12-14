@@ -1,7 +1,7 @@
 // The "Diagnosis" card at the top of an unhealthy pod's or workload's details: what is wrong, why,
 // and the next step one click away. Fills in after the events (and nodes, when scheduling) arrive.
 import { el, button, get, toast } from './kit.js';
-import { diagnosePod, diagnosePods, diagnoseWorkload } from './diagnose.js';
+import { diagnosePod, diagnosePods, diagnoseWorkload, diagnoseDeletion } from './diagnose.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
 import { logsFor, rollback } from './ops.js';
@@ -51,8 +51,28 @@ function card(findings, selected, { podsByName = new Map(), headline = '' } = {}
       rest.map(finding => el('div', { class: `diagnosis-extra ${finding.tone}` }, el('b', {}, finding.title, finding.pods?.length ? ` · ${finding.pods.length} pod${finding.pods.length === 1 ? '' : 's'}` : ''), el('p', {}, rich(finding.text)), finding.hints?.length ? el('p', { class: 'muted' }, rich(finding.hints[0])) : null))) : null);
 }
 
+// Something deleted that is still there: why, from its own fields (and its node, or the pods that
+// mount a claim).
+function deletionCard(selected) {
+  const host = el('div', { class: 'diagnosis-slot' });
+  (async () => {
+    try {
+      const { item, resource } = selected;
+      let node = null; let pods = [];
+      if (resource === 'pods' && item.spec?.nodeName) node = ((await get('/api/resources', { context: selected.context, resource: 'nodes' })).items || []).find(n => n.metadata?.name === item.spec.nodeName) || null;
+      if (resource === 'persistentvolumeclaims') pods = (await get('/api/resources', { context: selected.context, resource: 'pods', namespace: item.metadata.namespace })).items || [];
+      const findings = diagnoseDeletion(resource, item, { node, pods });
+      if (findings.length) host.replaceChildren(card(findings, selected));
+    } catch (error) {
+      if (error?.name !== 'AbortError') host.replaceChildren(el('div', { class: 'callout warn', text: `Could not diagnose: ${error.message}` }));
+    }
+  })();
+  return host;
+}
+
 export function diagnosisCard(selected) {
   const item = selected.item; const resource = selected.resource;
+  if (item?.metadata?.deletionTimestamp && ['pods', 'namespaces', 'persistentvolumeclaims'].includes(resource)) return deletionCard(selected);
   const isPod = resource === 'pods';
   if (!isPod && !WORKLOADS.has(resource)) return null;
   const tone = healthTone(resource, item);
