@@ -49,7 +49,16 @@ var resources = map[string]resourceInfo{
 	"pods":        {"Pod", "/api/v1", ""},
 }
 
-var pathRE = regexp.MustCompile(`^(/api/v1|/apis/apps/v1)/(?:namespaces/([^/]+)/)?(configmaps|secrets|events|namespaces|deployments|pods)(?:/([^/]+))?$`)
+// registered is a kind added with Register: served, listed in aggregated discovery and watchable.
+type registered struct {
+	resourceInfo
+	version, scope string
+	verbs          []any
+	shortNames     []any
+}
+
+var pathRE = regexp.MustCompile(`^(/api/v1|/apis/[^/]+/[^/]+)/(?:namespaces/([^/]+)/)?([a-z0-9]+)(?:/([^/]+))?$`)
+var metricsRE = regexp.MustCompile(`^/apis/metrics\.k8s\.io/v1beta1/(?:namespaces/([^/]+)/)?(pods|nodes)$`)
 var evictRE = regexp.MustCompile(`^/api/v1/namespaces/([^/]+)/pods/([^/]+)/eviction$`)
 
 // Server is the fake API server.
@@ -71,6 +80,10 @@ type Server struct {
 	legacy          bool
 	evictStatus     int
 	pageSize        int
+	extra           map[string]registered // plural -> kind added with Register
+	historyLimit    int                   // 0 = keep every event
+	historyFloor    int                   // resourceVersion of the newest event dropped from history
+	metrics         bool                  // serve metrics.k8s.io (SeedCluster)
 }
 
 // New starts the server on a random loopback port.
@@ -95,7 +108,8 @@ func NewOn(addr string) (*Server, error) {
 
 func newServer() *Server {
 	return &Server{store: map[string]Object{}, watchers: map[*watcher]struct{}{}, rv: 100,
-		forbidden: map[string]bool{}, forbidWatch: map[string]bool{}, failNext: map[string]failure{}, pageSize: 2}
+		forbidden: map[string]bool{}, forbidWatch: map[string]bool{}, failNext: map[string]failure{}, pageSize: 2,
+		extra: map[string]registered{}}
 }
 
 // BaseURL is the API root (what the kubectl proxy's base URL would be).
@@ -142,6 +156,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		send(w, status, Object{"kind": "Status", "apiVersion": "v1", "status": "Success"})
 		return
 	}
+	s.mu.Lock()
+	metrics := s.metrics
+	s.mu.Unlock()
+	if m := metricsRE.FindStringSubmatch(path); m != nil && metrics {
+		s.serveMetrics(w, m[2], m[1])
+		return
+	}
 	switch path {
 	case "/version":
 		// helm and `kubectl version` ask for this before anything else.
@@ -153,13 +174,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		send(w, 200, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []any{
-			Object{"metadata": Object{}, "versions": []any{Object{"version": "v1", "resources": []any{
+			Object{"metadata": Object{}, "versions": []any{Object{"version": "v1", "resources": append([]any{
 				discoveryResource("configmaps", "ConfigMap", "Namespaced", verbs, ""),
 				discoveryResource("secrets", "Secret", "Namespaced", verbs, ""),
 				discoveryResource("events", "Event", "Namespaced", verbs, ""),
 				discoveryResource("namespaces", "Namespace", "Cluster", verbs, ""),
 				discoveryResource("pods", "Pod", "Namespaced", verbs, ""),
-			}}}}}})
+			}, s.extraDiscovery("")...)}}}}})
 		return
 	case "/apis":
 		if legacy {
@@ -171,10 +192,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		deployments := discoveryResource("deployments", "Deployment", "Namespaced", verbs, "apps")
 		deployments["shortNames"] = []any{"deploy"}
-		send(w, 200, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": []any{
-			Object{"metadata": Object{"name": "apps"}, "versions": []any{Object{"version": "v1", "resources": []any{deployments}}}},
+		items := []any{
+			Object{"metadata": Object{"name": "apps"}, "versions": []any{Object{"version": "v1", "resources": append([]any{deployments}, s.extraDiscovery("apps")...)}}},
 			Object{"metadata": Object{"name": "events.k8s.io"}, "versions": []any{Object{"version": "v1", "resources": []any{discoveryResource("events", "Event", "Namespaced", verbs, "events.k8s.io")}}}},
-		}})
+		}
+		send(w, 200, Object{"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": append(items, s.extraGroups()...)})
 		return
 	case "/api/v1":
 		if legacy {
@@ -199,8 +221,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix, namespace, plural, name := m[1], m[2], m[3], m[4]
-	info := resources[plural]
-	if info.prefix != prefix {
+	info, ok := resources[plural]
+	s.mu.Lock()
+	if reg, found := s.extra[plural]; found && (!ok || reg.prefix == prefix) {
+		info, ok = reg.resourceInfo, true
+	}
+	s.mu.Unlock()
+	if !ok || info.prefix != prefix {
 		send(w, 404, Object{"kind": "Status", "code": 404, "message": "the server could not find the requested resource"})
 		return
 	}
@@ -271,10 +298,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if end < len(matching) {
 		meta["continue"] = strconv.Itoa(end)
 	}
-	apiVersion := "v1"
-	if info.group != "" {
-		apiVersion = info.group + "/v1"
-	}
+	apiVersion := strings.TrimPrefix(strings.TrimPrefix(info.prefix, "/apis/"), "/api/")
 	send(w, 200, Object{"kind": info.kind + "List", "apiVersion": apiVersion, "metadata": meta, "items": items})
 }
 
@@ -303,6 +327,13 @@ func (s *Server) serveWatch(w http.ResponseWriter, r *http.Request, kind, namesp
 		return
 	}
 	from, _ := strconv.Atoi(r.URL.Query().Get("resourceVersion"))
+	if floor := s.historyFloor; from > 0 && from < floor {
+		// Like the API server after compaction: the client must list again.
+		s.mu.Unlock()
+		line, _ := json.Marshal(event{"ERROR", Object{"kind": "Status", "code": 410, "reason": "Expired", "message": fmt.Sprintf("too old resource version: %d (%d)", from, floor)}})
+		_, _ = w.Write(append(line, '\n'))
+		return
+	}
 	wt := &watcher{kind: kind, namespace: namespace, from: from, lines: make(chan []byte, 1024), drop: make(chan struct{})}
 	s.watchers[wt] = struct{}{}
 	// Like the API server, replay events newer than the requested resourceVersion.
@@ -364,6 +395,12 @@ func (s *Server) Put(typ string, object Object) Object {
 	}
 	e := event{typ, stored}
 	s.history = append(s.history, e)
+	if s.historyLimit > 0 && len(s.history) > s.historyLimit {
+		drop := len(s.history) - s.historyLimit
+		dropped, _ := s.history[drop-1].Object["metadata"].(Object)
+		s.historyFloor, _ = strconv.Atoi(fmt.Sprint(dropped["resourceVersion"]))
+		s.history = append([]event(nil), s.history[drop:]...)
+	}
 	line, _ := json.Marshal(e)
 	for wt := range s.watchers {
 		if matches(wt, stored) {

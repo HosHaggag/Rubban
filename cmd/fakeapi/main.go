@@ -1,6 +1,8 @@
 // fakeapi is a stand-alone fake Kubernetes API server for load tests: it serves N realistic pods
 // and a watch stream with configurable churn, so Rubban (or the live layer's benchmarks) can be
-// pointed at thousands of pods without a cluster. See docs/perf.md.
+// pointed at thousands of pods without a cluster. By default it also serves the rest of a small
+// cluster around them (nodes, Deployments, Services, events, metrics; see livetest.SeedCluster), so
+// every view has something to show; -pods-only serves the pods alone. See docs/perf.md.
 package main
 
 import (
@@ -11,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/HosHaggag/rubban/internal/live/livetest"
 )
@@ -21,6 +24,7 @@ func main() {
 	namespaces := flag.Int("namespaces", 20, "namespaces the pods are spread over")
 	churn := flag.Int("churn", 50, "pod modifications per second delivered to watches (0 = none)")
 	kubeconfig := flag.String("kubeconfig", "", "write a kubeconfig with a context 'fakeapi' pointing at this server")
+	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
 	flag.Parse()
 
 	server, err := livetest.NewOn(*addr)
@@ -29,8 +33,16 @@ func main() {
 		os.Exit(1)
 	}
 	server.SetPageSize(500)
+	// Keep the watch history bounded: churn would otherwise grow it by every change, all night.
+	server.SetHistoryLimit(1000)
 	livetest.SeedPods(server, *pods, *namespaces)
-	fmt.Printf("fake API server: %s (%d pods in %d namespaces, %d changes/s)\n", server.BaseURL(), *pods, *namespaces, *churn)
+	what := "the rest of a small cluster around them"
+	if *podsOnly {
+		what = "nothing else"
+	} else {
+		livetest.SeedCluster(server, time.Now())
+	}
+	fmt.Printf("fake API server: %s (%d pods in %d namespaces, %d changes/s; %s)\n", server.BaseURL(), *pods, *namespaces, *churn, what)
 
 	if *kubeconfig != "" {
 		content := fmt.Sprintf(`apiVersion: v1

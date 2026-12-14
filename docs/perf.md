@@ -10,6 +10,15 @@ cluster.
 init container, statuses, conditions, node, IP) and a watch stream that modifies pods at a chosen
 rate. The same server backs the Go benchmarks and tests (`internal/live/livetest`).
 
+Around the pods it serves the rest of a small cluster (`livetest.SeedCluster`), so every view has
+something real to show: every stock kind in discovery (most as empty lists), the namespaces, eight
+nodes (one tainted), a Deployment, ReplicaSet, Service, ConfigMap, TLS Secret and ServiceAccount per
+app and namespace, warning events for the crash-looping and pending pods, one Deployment below its
+replica count, a failed Job of a CronJob, a pending volume claim, and metrics-server usage for pods
+and nodes. `-pods-only` serves the pods alone, as before. Not served: Helm releases, Argo CD,
+RabbitMQ, Prometheus, access reviews (`selfsubjectaccessreviews`), logs, exec and writes other than
+eviction, so those views show their "not available" states.
+
 ```bash
 go run ./cmd/fakeapi -pods 2000 -namespaces 20 -churn 50 -kubeconfig /tmp/fakeapi.kubeconfig
 ```
@@ -18,6 +27,8 @@ go run ./cmd/fakeapi -pods 2000 -namespaces 20 -churn 50 -kubeconfig /tmp/fakeap
   `0` keeps the list still.
 - `-kubeconfig` writes a kubeconfig with one context, `fakeapi`, pointing at the server (no
   credentials: it answers everyone).
+- The watch history keeps the newest 1,000 changes; a watch from an older resourceVersion gets a
+  410 Expired, as from a real API server after compaction, so a long churn run stays small.
 
 Point the real backend at it from a second terminal:
 
