@@ -939,7 +939,7 @@ async function overview() {
   }
   function update() {
     const { nodes, pods, events } = data;
-    if (nodes) { const ready = nodes.filter(n => n.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True')).length; setCard('nodes', nodes.length, `${ready} ready · ${nodes.length - ready} need attention · ${nodes.filter(isControlPlane).length} control plane`); }
+    if (nodes) { const ready = nodes.filter(n => n.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True')).length; setCard('nodes', nodes.length, `${ready} ready · ${nodes.length - ready} ${nodes.length - ready === 1 ? 'needs' : 'need'} attention · ${nodes.filter(isControlPlane).length} control plane`); }
     else if (errors.has('nodes')) setCard('nodes', null, 'Could not read the node list');
     if (pods) setCard('pods', pods.length, `${pods.filter(p => p.status?.phase === 'Running').length} running · ${pods.filter(p => p.status?.phase === 'Pending').length} pending · ${pods.filter(p => statusOf(p)[1] === 'bad').length} failing`);
     else if (errors.has('pods')) setCard('pods', null, 'Could not read the pod list');
@@ -974,7 +974,9 @@ async function overview() {
     }
     if ((nodes || errors.has('nodes')) && pods && events) {
       const issues = clusterIssues(nodes || [], pods, events);
-      setCard('issues', issues.length, `${issues.filter(i => i.level === 'bad').length} critical · ${events.filter(e => e.type === 'Warning').length} warning events`);
+      // The three parts add up to the number on the tile.
+      const critical = issues.filter(i => i.level === 'bad').length; const warningEvents = issues.filter(i => i.resource === 'events').length;
+      setCard('issues', issues.length, `${critical} critical · ${issues.length - critical - warningEvents} ${issues.length - critical - warningEvents === 1 ? 'needs' : 'need'} attention · ${warningEvents} warning events`);
       issuesView.update(issues);
     } else if (errors.has('events')) setCard('issues', null, 'Could not read the events');
     // A cluster that cannot be reached at all gets one clear explanation instead of half-empty panels.
