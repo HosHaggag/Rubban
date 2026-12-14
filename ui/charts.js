@@ -37,7 +37,9 @@ export function lineChart(series, { format = v => String(v), height = 150, title
   const x = t => pad.l + ((t - minX) / (maxX - minX)) * (width - pad.l - pad.r);
   const y = v => pad.t + (1 - v / maxY) * (height - pad.t - pad.b);
   const spanSeconds = maxX - minX;
-  const timeLabel = t => { const d = new Date(t * 1000); return spanSeconds > 2 * 86400 ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  // Seconds when the chart spans a few minutes (a session that just started), or every label reads the same minute.
+  const clock = spanSeconds < 600 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' };
+  const timeLabel = t => { const d = new Date(t * 1000); return spanSeconds > 2 * 86400 ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], clock) : d.toLocaleTimeString([], clock); };
   function draw(nextWidth) {
     width = Math.max(240, Math.round(nextWidth));
     const next = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart-svg', role: 'img', 'aria-label': title || 'Metric chart' });
@@ -46,9 +48,9 @@ export function lineChart(series, { format = v => String(v), height = 150, title
       next.append(svgEl('line', { x1: pad.l, x2: width - pad.r, y1: py, y2: py, class: 'chart-grid' }));
       const label = svgEl('text', { x: pad.l - 6, y: py + 3, class: 'chart-axis', 'text-anchor': 'end' }); label.textContent = format(value); next.append(label);
     }
-    const ticks = width > 480 ? 5 : 3;
+    const ticks = !(Math.max(...xs) > minX) ? 1 : width > 480 ? 5 : 3; // one sample: one time
     for (let i = 0; i < ticks; i++) {
-      const t = minX + ((maxX - minX) * i) / (ticks - 1);
+      const t = ticks === 1 ? minX : minX + ((maxX - minX) * i) / (ticks - 1);
       const label = svgEl('text', { x: x(t), y: height - 5, class: 'chart-axis', 'text-anchor': i === 0 ? 'start' : i === ticks - 1 ? 'end' : 'middle' });
       label.textContent = timeLabel(t); next.append(label);
     }
@@ -59,6 +61,8 @@ export function lineChart(series, { format = v => String(v), height = 150, title
       const line = values.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
       if (!s.dashed && index === 0) next.append(svgEl('path', { d: `${line}L${x(values.at(-1)[0]).toFixed(1)},${y(0)}L${x(values[0][0]).toFixed(1)},${y(0)}Z`, style: `fill:${color}`, 'fill-opacity': '.12', stroke: 'none' }));
       next.append(svgEl('path', { d: line, fill: 'none', style: `stroke:${color}`, 'stroke-width': '1.6', 'stroke-dasharray': s.dashed ? '4 3' : '', 'stroke-linejoin': 'round' }));
+      // One sample draws no line: show it as a dot until the next one arrives.
+      if (values.length === 1) next.append(svgEl('circle', { cx: x(values[0][0]).toFixed(1), cy: y(values[0][1]).toFixed(1), r: 2.5, style: `fill:${color}` }));
     });
     cursor = svgEl('line', { y1: pad.t, y2: height - pad.b, class: 'chart-cursor', visibility: 'hidden' });
     next.append(cursor);

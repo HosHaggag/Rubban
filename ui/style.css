@@ -530,7 +530,8 @@ td.usage.wide{min-width:140px}
 .chart-box{position:relative}
 .chart-svg{display:block;max-width:100%}
 .chart-svg .chart-grid{stroke:var(--line);stroke-width:1}
-.chart-axis{fill:var(--dim);font:9.5px var(--mono);font-variant-ligatures:none}
+/* Inter with even-width digits: at this size the monospaced 0 (with its inner dot) reads as 8. */
+.chart-axis{fill:var(--dim);font:10px var(--font);font-variant-numeric:tabular-nums}
 .chart-cursor{stroke:var(--dim);stroke-width:1;stroke-dasharray:2 2}
 .chart-tip{position:absolute;top:4px;pointer-events:none;background:var(--raised);border:1px solid var(--line-strong);border-radius:var(--radius);padding:6px 8px;font:10.5px/1.6 var(--mono);font-variant-ligatures:none;color:var(--text);white-space:pre;z-index:3}
 .chart-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:10.5px;color:var(--muted)}
