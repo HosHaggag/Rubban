@@ -75,7 +75,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
   const root = page('Capacity', `${context} · how full every node is, where each pod sits, and what draining a node would do. Cluster-wide; the namespace selector only highlights.`, controls);
 
   const cards = el('div', { class: 'cards cap-cards' });
-  const hint = el('div');
+  const hint = el('div', { class: 'cap-hint' });
   const notes = el('div');
   const simHost = el('section', { class: 'panel cap-sim', 'aria-label': 'Drain simulator' });
   const legend = el('div', { class: 'cap-legend', role: 'group', 'aria-label': 'Namespaces' });
@@ -103,8 +103,8 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       card('CPU requested', `${formatPercent(t.requested.cpu, t.allocatable.cpu) || '0%'}`, `${formatCPU(t.requested.cpu)} of ${formatCPU(t.allocatable.cpu)} allocatable · ${usedText(usedCPU, formatCPU, t.allocatable.cpu)}`, 'info'),
       card('Memory requested', `${formatPercent(t.requested.memory, t.allocatable.memory) || '0%'}`, `${formatBytes(t.requested.memory)} of ${formatBytes(t.allocatable.memory)} allocatable · ${usedText(usedMemory, formatBytes, t.allocatable.memory)}`, 'teal'),
       card('Pods', `${t.requested.pods} / ${t.allocatable.pods}`, `${plural(model.nodes.length, 'node')} · ${model.waiting.length ? `${model.waiting.length} waiting for a node` : 'none waiting for a node'}`, 'good'),
-      card('Largest free block', largest.nodes ? `${formatCPU(largest.cpu.value)} · ${formatBytes(largest.memory.value)}` : '—', largest.nodes ? `${largest.cpu.node ? `CPU on ${largest.cpu.node}` : 'no CPU free'}, ${largest.memory.node ? `memory on ${largest.memory.node}` : 'no memory free'} · ${largest.untaintedOnly ? 'nodes without taints' : 'schedulable nodes'}` : 'No schedulable node', 'magenta'));
-    hint.replaceChildren(...(frag.hint ? [info(frag.hint, 'warn')] : []));
+      card('Largest free block', largest.nodes ? `${largest.cpu.value > 0 ? formatCPU(largest.cpu.value) : '0 cores'} · ${formatBytes(largest.memory.value)}` : '—', largest.nodes ? `${largest.cpu.node ? `CPU on ${largest.cpu.node}` : 'no CPU free'}, ${largest.memory.node ? `memory on ${largest.memory.node}` : 'no memory free'} · ${largest.untaintedOnly ? 'nodes without taints' : 'schedulable nodes'}` : 'No schedulable node', 'magenta'));
+    hint.replaceChildren(...(frag.hint ? [el('div', { class: 'callout warn' }, ...frag.hint.split('\n').map(line => el('p', { text: line })))] : []));
   }
 
   // ---- Node cards -------------------------------------------------------------------------------

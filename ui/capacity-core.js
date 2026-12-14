@@ -238,11 +238,17 @@ export function fragmentation(model) {
     if (biggest.requests.cpu > podCPU.value) short.push(['cpu', biggest.requests.cpu, podCPU, eligibleTotal.cpu]);
     if (biggest.requests.memory > podMemory.value) short.push(['memory', biggest.requests.memory, podMemory, eligibleTotal.memory]);
     if (!short.length) hint = `${who} is waiting although a node it may use has room for it (${podCPU.node}); it is probably held by something this view does not model, such as inter-pod affinity, topology spread or a volume.`;
+    // One line per resource that is short, so CPU and memory read apart.
     else hint = short.map(([kind, need, best, sum]) => {
       const fmt = kind === 'cpu' ? formatCPU : formatBytes;
-      const piece = `${who} asks for ${fmt(need)} of ${kind === 'cpu' ? 'CPU' : 'memory'}; the most free on one node it may use is ${fmt(best.value)}${best.node ? ` (${best.node})` : ''}`;
-      return sum >= need ? `${piece}. Those nodes have ${fmt(sum)} free together: the room exists but is split across nodes (fragmentation).` : `${piece}, and ${fmt(sum)} across all of them: the cluster is short of ${kind === 'cpu' ? 'CPU' : 'memory'}, not just fragmented. It needs a bigger node.`;
-    }).join(' ');
+      const word = kind === 'cpu' ? 'CPU' : 'memory';
+      // The largest node it may use, empty: if even that is too small, only a bigger node helps.
+      const roomiest = Math.max(0, ...eligible.map(node => node.allocatable[kind]));
+      const remedy = need > roomiest ? `No node it may use is that big (the largest has ${fmt(roomiest)}): it needs a bigger node.` : 'It needs another node, or other pods to request less.';
+      if (best.value <= 0) return `${who} asks for ${fmt(need)} of ${word}, and no node it may use has any ${word} free: the cluster is short of ${word}. ${remedy}`;
+      const piece = `${who} asks for ${fmt(need)} of ${word}; the most free on one node it may use is ${fmt(best.value)}${best.node ? ` (${best.node})` : ''}`;
+      return sum >= need ? `${piece}. Those nodes have ${fmt(sum)} free together: the room exists but is split across nodes (fragmentation).` : `${piece}, and ${fmt(sum)} across all of them: the cluster is short of ${word}, not just fragmented. ${remedy}`;
+    }).join('\n');
   }
   return { largest, pending: { key: biggest.key, requests: biggest.requests, cpu: podCPU, memory: podMemory, eligible: eligible.map(n => n.name) }, hint };
 }

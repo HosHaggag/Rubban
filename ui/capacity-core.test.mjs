@@ -263,7 +263,12 @@ test('fragmentation: room in total but not in one piece, or simply too little', 
   assert.equal(split.largest.total.cpu, 4);
   assert.match(split.hint, /shop\/wants-3 asks for 3 cores of CPU; the most free on one node it may use is 2 cores \(a\)\. Those nodes have 4 cores free together: the room exists but is split across nodes \(fragmentation\)\./);
   const short = fragmentation(buildModel(nodes, [...pods, pod('wants-48', { cpu: '48', phase: 'Pending' })]));
-  assert.match(short.hint, /the cluster is short of CPU, not just fragmented/);
+  assert.match(short.hint, /the cluster is short of CPU, not just fragmented\. No node it may use is that big \(the largest has 4 cores\): it needs a bigger node\./);
+  const more = fragmentation(buildModel(nodes, [...pods, pod('fill-a', { node: 'a', cpu: '1' }), pod('fill-b', { node: 'b', cpu: '1.5' }), pod('wants-2', { cpu: '2', phase: 'Pending' })]));
+  assert.match(more.hint, /across all of them: the cluster is short of CPU, not just fragmented\. It needs another node, or other pods to request less\./);
+  const full = fragmentation(buildModel(nodes, [pod('x', { node: 'a', cpu: '4' }), pod('y', { node: 'b', cpu: '4' }), pod('wants-1', { cpu: '1', phase: 'Pending', memory: '1Gi' })]));
+  assert.match(full.hint, /^shop\/wants-1 asks for 1 core of CPU, and no node it may use has any CPU free: the cluster is short of CPU\. It needs another node, or other pods to request less\.$/m);
+  assert.doesNotMatch(full.hint, /is 0/);
   const nowhere = fragmentation(buildModel(nodes, [...pods, pod('picky', { cpu: '1', phase: 'Pending', spec: { nodeSelector: { gpu: 'yes' } } })]));
   assert.match(nowhere.hint, /no node accepts it at all/);
   assert.equal(fragmentation(buildModel(nodes, pods)).hint, '');
