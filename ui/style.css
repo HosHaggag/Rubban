@@ -594,6 +594,8 @@ td.usage.wide{min-width:140px}
 .affinity-line{font-family:var(--mono);font-variant-ligatures:none;font-size:10.5px;color:var(--cell);line-height:1.7}
 a.link{color:var(--accent-text);text-decoration:none;cursor:pointer;word-break:break-all}
 a.link:hover{text-decoration:underline}
+/* In a sentence a link breaks between words, like the text around it ("Op|en" otherwise); a name too long for the line still breaks. */
+.callout a.link,p a.link{word-break:normal;overflow-wrap:anywhere}
 .link-list{display:flex;flex-direction:column;gap:2px}
 .chip{display:inline-block;font:10.5px var(--mono);font-variant-ligatures:none;background:var(--chip);color:var(--cell);border-radius:4px;padding:2px 7px;word-break:break-all;max-width:100%}
 .data-editor{display:flex;flex-direction:column;gap:10px}
