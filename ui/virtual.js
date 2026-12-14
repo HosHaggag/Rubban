@@ -26,8 +26,8 @@ export function covers(rendered, visible) {
 //   gives way first; absent = never hidden), fixed (checkbox and menu cells) }.
 // In order: while the columns would not fit even at their `min` (96px for a long text column
 // without one), the column with the lowest `give` is hidden; then the rest narrow toward `min`, and
-// only when nothing more may be hidden, toward their header widths. Last, the protected columns
-// narrow (the name to 140px, then the status to its header). Returns the ids to hide and the
+// only when nothing more may be hidden, toward their header widths. Last, the name narrows to
+// 140px; the status never narrows (the table scrolls instead). Returns the ids to hide and the
 // widths of the other cells.
 export function planColumns(cells, available) {
   let kept = cells.map(cell => ({ ...cell }));
@@ -59,6 +59,5 @@ export function planColumns(cells, available) {
   shrink(minOf);
   shrink(labelFloor);
   shrink(cell => (cell.id === 'name' ? Math.min(cell.width, 140) : cell.width));
-  shrink(cell => (cell.protect ? Math.min(cell.width, Math.max(cell.label || 0, 64)) : cell.width));
   return { hide, widths: kept.map(cell => cell.width) };
 }
