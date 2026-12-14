@@ -491,7 +491,7 @@ function comparePage(tab) {
   const root = page(`Compare · ${compare.left.name}`, 'The YAML of one resource on two sides, without what always differs (uid, resourceVersion, managedFields, status).', actions(
     el('label', { class: 'inline-label' }, hideBox, ' Hide unchanged'), el('label', { class: 'inline-label' }, statusBox, ' Include status'),
     button('⇄ Swap sides', () => { [compare.left, compare.right] = [compare.right, compare.left]; saveTabs(); load(); }, 'compact'),
-    button('Copy diff', task(async () => { await navigator.clipboard.writeText(toUnified(shown, `${compare.left.context}/${compare.left.namespace}/${compare.left.name}`, `${compare.right.context}/${compare.right.namespace}/${compare.right.name}`)); toast('Copied.'); }), 'compact')));
+    button('Copy diff', task(async () => { await navigator.clipboard.writeText(toUnified(shown, `${compare.left.context}/${compare.left.namespace}/${compare.left.name}`, `${compare.right.context}/${compare.right.namespace}/${compare.right.name}`)); toast('Copied to clipboard.'); }), 'compact')));
   root.append(summary, body);
   function draw(answer) {
     rows = alignRows(answer.left, answer.right);
@@ -541,7 +541,7 @@ function accessPanel() {
       el('table', { class: 'access-table' }, el('thead', {}, el('tr', {}, ['Feature', 'Permission', 'Result'].map(title => el('th', { text: title })))), el('tbody', {}, rows)));
   };
   namespace.addEventListener('change', run(false));
-  const copy = button('Copy as text', task(async () => { if (!last) return; await navigator.clipboard.writeText(asText(last, { label: labelFor(context), context })); toast('Copied.'); }), 'compact quiet');
+  const copy = button('Copy as text', task(async () => { if (!last) return; await navigator.clipboard.writeText(asText(last, { label: labelFor(context), context })); toast('Copied to clipboard.'); }), 'compact quiet');
   const node = panel(`Access · ${labelFor(context)}`, [info('What your identity may do in this cluster, asked of the API server (SelfSubjectAccessReview). Nothing is changed.'), el('div', { class: 'form-actions start', style: 'margin:10px 0' }, el('label', { class: 'inline-label', text: 'Namespace ' }, namespace), button('Re-check', run(true), 'compact'), copy), body]);
   node.id = 'access-panel';
   run(false)();
@@ -746,7 +746,7 @@ async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
     const discovery = await get('/api/discovery', { context: name }, { signal: contextAbort.signal });
     if (state.context !== name || contextAbort.signal.aborted) return;
     cache.discovery = discovery.resources || []; state.discovery = cache.discovery; navigation(); if (activeTab().section === 'discovery') render();
-  } catch (error) { if (!contextAbort.signal.aborted && !clusterDown(explainError(error))) toast(`Discovery: ${error.message}`, true); }
+  } catch (error) { if (!contextAbort.signal.aborted && !clusterDown(explainError(error))) toast(`Could not read the kinds this cluster serves: ${error.message}`, true); }
 }
 function welcome() {
   const root = el('div', { class: 'welcome' }, el('span', { class: 'welcome-tag' }, '◈  RUBBAN · رُبّان'), el('h1', { text: state.contexts.length ? 'Pick a cluster to start.' : 'Your clusters. A clearer perspective.' }), el('p', { text: state.contexts.length ? `Rubban found ${state.contexts.length} context${state.contexts.length === 1 ? '' : 's'} in your kubeconfig. It connects only to the one you open, and never changes your kubeconfig. ${MOD}+T opens another cluster in a new tab.` : 'Explore Kubernetes, troubleshoot workloads, and manage your infrastructure from one local desktop workspace. Add a kubeconfig to get started.' }));
@@ -1538,7 +1538,7 @@ async function forwardsPage() {
     { id: 'age', title: 'Started', render: r => (r.createdAt ? `${age(r.createdAt)} ago` : '—'), sort: r => -(new Date(r.createdAt).getTime() || 0) },
     { id: 'error', title: 'Details', class: 'wrap', hidden: true, render: r => r.error || '—' },
   ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, empty: 'No port forwards. Open a pod or service and choose Port forward.',
-    menu: r => [{ icon: '↗', label: 'Open in browser', action: () => openForward(r), disabled: r.status !== 'ready' }, { icon: '↗', label: 'Open with HTTPS', action: () => openForward(r, 'https'), disabled: r.status !== 'ready' }, { icon: '⧉', label: 'Copy address', action: task(async () => { await navigator.clipboard.writeText(`http://localhost:${r.localPort}`); toast('Copied.'); }) }, { icon: '↻', label: 'Restart', action: restart(r) }, '-', { icon: '■', label: 'Stop', danger: true, action: stop(r) }],
+    menu: r => [{ icon: '↗', label: 'Open in browser', action: () => openForward(r), disabled: r.status !== 'ready' }, { icon: '↗', label: 'Open with HTTPS', action: () => openForward(r, 'https'), disabled: r.status !== 'ready' }, { icon: '⧉', label: 'Copy address', action: task(async () => { await navigator.clipboard.writeText(`http://localhost:${r.localPort}`); toast('Copied to clipboard.'); }) }, { icon: '↻', label: 'Restart', action: restart(r) }, '-', { icon: '■', label: 'Stop', danger: true, action: stop(r) }],
     bulk: (items, clear) => button(`Stop ${items.length}`, task(async () => { for (const item of items) await api(`/api/forwards/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {}); clear(); load(); }), 'danger compact') });
   root.append(view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
   async function load() { try { const response = await get('/api/forwards', {}, { signal }); view.update(response.items || []); forwardsPoller.observe(response.items || []); } catch (error) { if (!signal.aborted) toast(error.message, true); } }

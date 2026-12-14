@@ -237,7 +237,7 @@ const aiCommandName = () => state.preferences.aiCommand || '';
 const kb = text => `${(new Blob([text]).size / 1024).toFixed(1)} KB`;
 
 export async function openSnapshot(target) {
-  if (!target?.context) { toast('Open a cluster first.', true); return; }
+  if (!target?.context) { toast('Pick a cluster first: a snapshot needs one.'); return; }
   const options = readOptions();
   const controller = new AbortController();
   const dialog = document.getElementById('action-dialog');

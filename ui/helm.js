@@ -46,7 +46,7 @@ export function showChart(chart) {
   load(chart.version || '');
 }
 export function installDialog(chartRef, version = '', values = '') {
-  if (!state.context) { toast('Select a cluster before installing a chart.', true); return; }
+  if (!state.context) { toast('Pick a cluster first: installing a chart needs one.'); return; }
   modal('Install chart', `${chartRef}${version ? ` ${version}` : ''} → ${state.context}`, makeForm([
     { name: 'name', label: 'Release name', value: chartRef.split('/').pop().slice(0, 40), required: true },
     { name: 'namespace', label: 'Namespace', value: state.namespace === '*' ? 'default' : state.namespace, required: true },
