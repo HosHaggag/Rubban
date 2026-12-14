@@ -42,6 +42,8 @@ function actionButtons(finding, selected, pod) {
     }
   }
   if (finding.open) buttons.push(button(finding.open.label, () => hooks.showResource(finding.open.item, finding.open.resource), 'compact'));
+  // A workload's card: the pod it is about one click away (the first, when several fail the same way).
+  if (pod && selected.resource !== 'pods' && finding.open?.resource !== 'pods') buttons.push(button(`Open pod ${pod.metadata.name}`, () => hooks.showResource(pod, 'pods'), 'compact'));
   return buttons;
 }
 
