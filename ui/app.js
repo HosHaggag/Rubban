@@ -40,6 +40,7 @@ import { setupRollouts } from './rollouts.js';
 import { canSnapshotProblem, snapshotProblem, snapshotCommand } from './snapshot.js';
 import { rightsizingPage, startRightsizingSampler } from './rightsizing.js';
 import { createVolumeUsage } from './volumes.js';
+import { openExpand } from './volume-expand.js';
 
 const usage = createUsage({ api });
 hooks.usage = usage;
@@ -391,6 +392,7 @@ function problemsPage() {
       problem.resource === 'pods' ? button('Logs', event => { event.stopPropagation(); task(() => podLogsOf(problem))(); }, 'compact quiet') : null,
       problem.resource === 'cluster' ? null : button('Open', event => { event.stopPropagation(); task(() => openProblem(problem))(); }, 'compact quiet'),
       problem.resource === 'cluster' ? null : el('button', { type: 'button', class: 'compact quiet tl-problem-action', title: 'What changed? The timeline of the 30 minutes before this problem started', 'aria-label': 'What changed?', onclick: event => { event.stopPropagation(); task(() => whatChanged(problem))(); } }, icon('timeline', 'ui-svg'), el('span', { class: 'tl-problem-label', text: 'What changed?' })),
+      problem.resource === 'persistentvolumeclaims' && problem.id.endsWith('|full') && !(problem.members?.length > 1) ? button('Expand…', event => { event.stopPropagation(); task(() => openExpand(problem.context, problem.namespace, problem.name))(); }, 'compact quiet') : null,
       canSnapshotProblem(problem) ? button('Snapshot', event => { event.stopPropagation(); snapshotProblem(problem); }, 'compact quiet') : null,
       button('Snooze 1 h', event => { event.stopPropagation(); for (const member of problem.members || [problem]) problemsStore.snooze(member.id); }, 'compact quiet'));
     const many = (problem.members?.length || 1) > 1;

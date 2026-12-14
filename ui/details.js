@@ -8,6 +8,8 @@ import { rowMenu, forwardDialog, logsFor, shell, rollback, setDefaultClass, kube
 import { muted, refLink, kindRef, metaSection, conditionsList, tolerationsTable, simpleTable, jsonBlock, affinitySummary, consumption, podsSection, metricsView } from './detail-common.js';
 import { podQueries, namespaceQueries, nodeQueries, pvcQueries, ingressQueries, podPattern } from './promql.js';
 import { canSnapshot, snapshotButton } from './snapshot.js';
+import { openExpand } from './volume-expand.js';
+import { resizeStatus } from './volumes-core.js';
 
 const levelBadge = { good: 'good', warn: 'warn', bad: 'bad', done: '', pending: 'warn' };
 const cpuText = value => formatCPU(parseCPU(value));
@@ -664,11 +666,13 @@ function pvcOverview(selected) {
       ['Storage class', spec.storageClassName ? refLink('StorageClass', spec.storageClassName) : 'Default / none'],
       ['Requested', memText(spec.resources?.requests?.storage)], ['Capacity', pvc.status?.capacity?.storage ? memText(pvc.status.capacity.storage) : ''],
       ['Used', hooks.volumes?.get(pvc.metadata?.namespace, pvc.metadata?.name) ? volumeCell(hooks.volumes.get(pvc.metadata.namespace, pvc.metadata.name)) : ''],
+      ['Resize', resizeStatus(pvc) ? el('span', { class: 'warn-text', text: resizeStatus(pvc) }) : ''],
       ['Access modes', (spec.accessModes || []).join(', ')], ['Volume mode', spec.volumeMode || 'Filesystem'],
       ['Volume', spec.volumeName ? refLink('PersistentVolume', spec.volumeName) : el('span', { class: 'warn-text', text: 'Not bound yet' })],
       ['Selector', spec.selector ? selectorText(spec.selector) : ''], ['Data source', spec.dataSource ? `${spec.dataSource.kind} ${spec.dataSource.name}` : ''],
       ['Resize status', pvc.status?.allocatedResourceStatuses ? JSON.stringify(pvc.status.allocatedResourceStatuses) : ''],
     ])),
+    pvc.status?.phase === 'Bound' ? el('div', { class: 'form-actions start' }, button('Expand…', task(() => openExpand(selected.context, pvc.metadata.namespace, pvc.metadata.name)), 'compact')) : '',
     pvc.status?.conditions?.length ? section('Conditions', conditionsList(pvc.status.conditions)) : '',
     podsSection(selected, { namespace: selected.namespace }, { title: 'Used by pods', filter: pod => (pod.spec?.volumes || []).some(v => v.persistentVolumeClaim?.claimName === pvc.metadata.name) }),
   ];

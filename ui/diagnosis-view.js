@@ -3,6 +3,8 @@
 import { el, button, get, toast, hooks } from './kit.js';
 import { diagnosePod, diagnosePods, diagnoseWorkload, diagnoseDeletion } from './diagnose.js';
 import { diagnoseCronJob } from './cronjobs-core.js';
+import { volumeProblem } from './volumes-core.js';
+import { openExpand } from './volume-expand.js';
 import { diagnoseNode, diagnoseService, diagnoseIngress, diagnosePendingClaim, diagnoseHPA } from './diagnose-objects.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
@@ -30,6 +32,7 @@ function actionButtons(finding, selected, pod) {
     if (action === 'previous-logs' && target.resource === 'pods') buttons.push(button('Logs of the crashed run', () => logsFor(target, { previous: true, container: finding.container }), 'compact primary'));
     if (action === 'logs') buttons.push(button(target.resource === 'pods' ? 'Logs' : 'Logs (all pods)', () => logsFor(target, finding.container ? { container: finding.container } : {}), 'compact'));
     if (action === 'events') buttons.push(button('Events', () => document.getElementById('resource-tab-events')?.click(), 'compact'));
+    if (action === 'expand') buttons.push(button('Expand…', () => openExpand(selected.context, selected.namespace, selected.item.metadata.name).catch(error => toast(error.message, true)), 'compact primary'));
     if (action === 'yaml') buttons.push(button('Edit YAML', () => document.getElementById('resource-tab-yaml')?.click(), 'compact'));
     if (action === 'rollback' && selected.resource === 'deployments') {
       const revision = Number(selected.item.metadata?.annotations?.['deployment.kubernetes.io/revision']);
@@ -106,11 +109,15 @@ function asyncCard(selected, diagnose) {
   return host;
 }
 const listOf = (selected, resource, namespace) => get('/api/resources', { context: selected.context, resource, ...(namespace ? { namespace } : {}) }).then(r => r.items || []);
+// A bound claim at 85 % or more, from the volume usage the list has read.
+const fillingUp = pvc => (pvc.status?.phase === 'Bound' ? volumeProblem(hooks.volumes?.get(pvc.metadata?.namespace, pvc.metadata?.name)) : null);
 // Diagnoses of objects other than pods and workloads, by resource. Each runs only when it may find something.
 const OBJECT_DIAGNOSES = {
   nodes: { when: item => healthTone('nodes', item) !== 'good', run: async selected => diagnoseNode(selected.item, { pods: await listOf(selected, 'pods', '*') }) },
   services: { when: item => Boolean(item.spec?.selector) && item.spec?.type !== 'ExternalName', run: async selected => diagnoseService(selected.item, { pods: await listOf(selected, 'pods', selected.item.metadata.namespace) }) },
-  persistentvolumeclaims: { when: item => item.status?.phase === 'Pending', run: async selected => { const ns = selected.item.metadata.namespace; const [storageClasses, events, pods] = await Promise.all([listOf(selected, 'storageclasses'), podEvents(selected, selected.item.metadata?.uid), listOf(selected, 'pods', ns)]); return diagnosePendingClaim(selected.item, { storageClasses, events, pods }); } },
+  persistentvolumeclaims: { when: item => item.status?.phase === 'Pending' || Boolean(fillingUp(item)), run: async selected => {
+    const full = fillingUp(selected.item);
+    if (full) return [{ tone: full.severity === 'critical' ? 'bad' : 'warn', code: 'pvc-full', title: full.title, text: full.detail, hints: ['Expand it when its StorageClass allows that, or free space in the volume.'], actions: ['expand'] }]; const ns = selected.item.metadata.namespace; const [storageClasses, events, pods] = await Promise.all([listOf(selected, 'storageclasses'), podEvents(selected, selected.item.metadata?.uid), listOf(selected, 'pods', ns)]); return diagnosePendingClaim(selected.item, { storageClasses, events, pods }); } },
   horizontalpodautoscalers: { when: () => true, run: async selected => diagnoseHPA(selected.item, { events: await podEvents(selected, selected.item.metadata?.uid) }) },
   ingresses: { when: () => true, run: async selected => { const ns = selected.item.metadata.namespace; const [services, secrets] = await Promise.all([listOf(selected, 'services', ns), (selected.item.spec?.tls || []).length ? listOf(selected, 'secrets', ns) : []]); return diagnoseIngress(selected.item, { services, secrets }); } },
 };

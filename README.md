@@ -409,6 +409,7 @@ Rubban acts with *your* Kubernetes identity, so cluster RBAC decides what works.
 | Reveal a Secret, RabbitMQ initial login | `secrets`: `get` in that namespace |
 | Argo CD › Manage | `applications.argoproj.io`: `get`, `list`, `watch`, `patch`, `delete` in the Argo CD namespace |
 | Edit, scale, restart, delete | `patch`, `update` or `delete` on the resource |
+| Expand a volume claim | `patch` on `persistentvolumeclaims` (through the same review as an edit), `get` on its StorageClass |
 | Compare across clusters | `get` on the resource in each cluster (Secrets are refused) |
 | Timeline | `list` and `watch` on events, pods, replicasets, deployments, statefulsets, daemonsets, controllerrevisions, jobs, cronjobs, horizontalpodautoscalers and nodes (and Argo CD applications); `list` on configmaps and secrets (metadata only: names and write times, never values); Helm reads release history with the same permissions as `helm history`. Sources you cannot read are named on the page and skipped |
 | Fleet | `list` on deployments, statefulsets, daemonsets and cronjobs in all namespaces of each cluster; Helm releases need what `helm list` needs (Secrets in the release namespaces), Argo CD sections `list` on `applications.argoproj.io`. Kinds you cannot list show as unreadable in that cluster's column |
