@@ -20,6 +20,9 @@ const FATAL_WAITING = new Set(['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImage
 const time = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : NaN; };
 const meta = item => item.metadata || {};
 const condition = (item, type) => (item.status?.conditions || []).find(c => c.type === type);
+// Titles shared with the Diagnosis and with the grouping in problems-group.js.
+export const CRASH_LOOP = 'Crash loop: the container keeps exiting';
+export const FEWER_REPLICAS = 'Fewer replicas than requested';
 
 // Builds the problem record for an item.
 function make(ctx, resource, item, rule, severity, title, detail = '', since = null) {
@@ -56,15 +59,16 @@ function podProblems(pod, ctx) {
       // A crash loop with no finished run to look at says nothing more than the kubelet does.
       const known = f => f.container === cs.name && f.code !== 'not-ready' && (f.code !== 'crashloop' || Boolean(cs.lastState?.terminated || cs.state?.terminated));
       const cause = diagnosePod(pod, { now: ctx.now }).find(known);
-      const title = cause ? cause.title : reason;
-      const detail = cause ? `${reason} · ${cause.text}` : `${cs.name}: ${cs.state.waiting.message || reason}`;
+      // A crash loop with nothing more to say still gets the Diagnosis's title; the reason leads the second line.
+      const title = cause ? cause.title : reason === 'CrashLoopBackOff' ? CRASH_LOOP : reason;
+      const detail = cause ? `${reason} · ${cause.text}` : `${reason === 'CrashLoopBackOff' ? `${reason} · ` : ''}${cs.name}: ${cs.state.waiting.message || reason}`;
       out.push(make(ctx, 'pods', pod, `waiting-${reason}`, 'critical', title, detail.replace(/`/g, '').slice(0, 300), cs.lastState?.terminated?.finishedAt || null));
     }
   }
   const oom = statuses.find(cs => [cs.lastState?.terminated, cs.state?.terminated].some(t => t?.reason === 'OOMKilled' && ctx.now - time(t.finishedAt) < HOUR));
   if (oom) {
     const t = [oom.state?.terminated, oom.lastState?.terminated].find(x => x?.reason === 'OOMKilled');
-    out.push(make(ctx, 'pods', pod, 'oomkilled', 'warning', 'OOMKilled', `${oom.name} ran out of memory`, t.finishedAt));
+    out.push(make(ctx, 'pods', pod, 'oomkilled', 'warning', 'Was killed for using too much memory', `OOMKilled · ${oom.name} ran out of memory`, t.finishedAt));
   }
   const restarting = statuses.find(cs => cs.restartCount >= 5 && ctx.now - time(cs.lastState?.terminated?.finishedAt) < HOUR);
   if (restarting) out.push(make(ctx, 'pods', pod, 'restarts', 'warning', `${restarting.restartCount} restarts`, `${restarting.name} keeps restarting (${restarting.lastState.terminated.reason || 'exit ' + restarting.lastState.terminated.exitCode})`, restarting.lastState.terminated.finishedAt));
@@ -72,7 +76,7 @@ function podProblems(pod, ctx) {
   const created = time(meta(pod).creationTimestamp);
   if (phase === 'Pending' && ctx.now - created > GRACE) {
     const scheduled = condition(pod, 'PodScheduled');
-    if (scheduled?.status === 'False' && scheduled.reason === 'Unschedulable') out.push(make(ctx, 'pods', pod, 'unschedulable', 'critical', 'Unschedulable', (scheduled.message || '').slice(0, 300), meta(pod).creationTimestamp));
+    if (scheduled?.status === 'False' && scheduled.reason === 'Unschedulable') out.push(make(ctx, 'pods', pod, 'unschedulable', 'critical', 'Cannot be scheduled', `Unschedulable · ${scheduled.message || 'no node can run this pod'}`.slice(0, 300), meta(pod).creationTimestamp));
     else out.push(make(ctx, 'pods', pod, 'pending', 'warning', 'Pending', `Pending for ${formatDuration(ctx.now - created)}`, meta(pod).creationTimestamp));
   }
   const ready = condition(pod, 'Ready');
@@ -108,7 +112,7 @@ function workloadProblems(resource, item, ctx) {
       const refused = ctx.failedCreate ? diagnoseWorkload(resource, item, { events: ctx.failedCreate(resource, item) || [], now: ctx.now }).find(f => f.code === 'failed-create') : null;
       const message = refused ? (ctx.failedCreate(resource, item) || []).filter(e => e.reason === 'FailedCreate').map(e => e.message).find(m => refused.text.includes(m)) : '';
       if (refused) out.push(make(ctx, resource, item, 'unavailable', 'critical', 'Pods cannot be created', `${available}/${desired} available · ${failedCreateReason(message || refused.text)}`, new Date(since).toISOString()));
-      else out.push(make(ctx, resource, item, 'unavailable', 'critical', `${available}/${desired} available`, 'Fewer replicas are available than requested', new Date(since).toISOString()));
+      else out.push(make(ctx, resource, item, 'unavailable', 'critical', FEWER_REPLICAS, `${available}/${desired} available`, new Date(since).toISOString()));
     }
   }
   return out;

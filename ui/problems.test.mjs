@@ -44,7 +44,7 @@ test('data from a feed becomes problems, debounced, and counted per cluster', ()
   assert.deepEqual(h.store.all(), [], 'nothing before the debounce fires');
   h.flush();
   const [problem] = h.store.all();
-  assert.equal(problem.context, 'staging'); assert.equal(problem.title, 'CrashLoopBackOff');
+  assert.equal(problem.context, 'staging'); assert.equal(problem.title, 'Crash loop: the container keeps exiting');
   assert.deepEqual(h.store.countsFor('staging'), { critical: 1, warning: 0, info: 0 });
   assert.deepEqual(h.store.countsFor('prod'), { critical: 0, warning: 0, info: 0 });
   assert.deepEqual(h.store.totals(), { critical: 1, warning: 0, info: 0 });
@@ -126,7 +126,7 @@ test('problems that need five minutes of evidence use the time they were first s
   h.advance(6 * MIN);
   h.store.sync(['prod']);
   h.timers.filter(t => t.ms === 30_000 && t.live).forEach(t => t.fn());
-  assert.equal(h.store.all()[0]?.title, '2/3 available');
+  assert.equal(h.store.all()[0]?.detail, '2/3 available');
   h.feedFor('prod', 'statefulsets').onData([{ ...sts, status: { readyReplicas: 3 } }]); h.flush();
   assert.deepEqual(h.store.all(), []);
   h.advance(10 * MIN);
@@ -215,7 +215,7 @@ test('a refusal that pods were created after no longer names the cause of a work
   h.feedFor('prod', 'pods').onData([pod]);
   h.feedFor('prod', 'events').onData([refusal('2026-05-01T11:10:00Z')]); h.flush();
   const title = () => h.store.all().find(p => p.resource === 'deployments')?.title;
-  assert.equal(title(), '0/2 available', 'the quota let a pod through at 11:30, so the 11:10 refusal is over');
+  assert.equal(title(), 'Fewer replicas than requested', 'the quota let a pod through at 11:30, so the 11:10 refusal is over');
   h.feedFor('prod', 'events').onData([refusal('2026-05-01T11:50:00Z')]); h.flush();
   assert.equal(title(), 'Pods cannot be created', 'a refusal after the newest pod still counts');
 });

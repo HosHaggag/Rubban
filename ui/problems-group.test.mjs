@@ -45,7 +45,7 @@ test('pods group by their real owner; a pod without one is its own row', () => {
 });
 
 // A Deployment that is only "N/M available" and the pods that explain it.
-const deploy = (name, title = '1/2 available', extra = {}) => ({ id: `prod|deployments|shop|${name}|unavailable`, context: 'prod', resource: 'deployments', namespace: 'shop', name, severity: 'critical', title, detail: 'Fewer replicas are available than requested', since: '2026-12-14T10:00:00Z', ...extra });
+const deploy = (name, count = '1/2 available', extra = {}) => ({ id: `prod|deployments|shop|${name}|unavailable`, context: 'prod', resource: 'deployments', namespace: 'shop', name, severity: 'critical', title: 'Fewer replicas than requested', detail: count, since: '2026-12-14T10:00:00Z', ...extra });
 const pod = (name, workload, title, extra = {}) => ({ id: `prod|pods|shop|${name}|waiting-CrashLoopBackOff`, context: 'prod', resource: 'pods', namespace: 'shop', name, severity: 'critical', title, detail: 'CrashLoopBackOff · it ran out of memory', workload, ...extra });
 
 test('a workload row takes its failing pods in: titled by the cause, the count kept second', () => {
@@ -80,7 +80,7 @@ test('one row per cause; pods of other workloads and bare pods stay apart', () =
 });
 
 test('a workload whose cause is its own is left as it is, and so are its pods', () => {
-  const groups = groupProblems([deploy('api', 'Pods cannot be created', { detail: '1/2 available · exceeded quota' }), pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
+  const groups = groupProblems([deploy('api', '1/2 available · exceeded quota', { title: 'Pods cannot be created' }), pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
   assert.deepEqual(groups.map(g => g.resource).sort(), ['deployments', 'pods']);
   assert.equal(groups.find(g => g.resource === 'deployments').title, 'Pods cannot be created');
 });

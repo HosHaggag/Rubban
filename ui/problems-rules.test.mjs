@@ -13,9 +13,9 @@ test('waiting reasons that never recover are critical', () => {
   for (const reason of ['CrashLoopBackOff', 'ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'InvalidImageName']) {
     const [problem] = evaluate('pods', [pod('api', { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 1, state: { waiting: { reason, message: 'back-off 5m' } } }] })], ctx());
     // The kubelet's word unless the status says more: an image or a missing configuration has a plain title.
-    const title = { CrashLoopBackOff: 'CrashLoopBackOff', ImagePullBackOff: 'Image cannot be pulled', ErrImagePull: 'Image cannot be pulled', InvalidImageName: 'Image cannot be pulled', CreateContainerConfigError: 'Configuration is missing' }[reason];
+    const title = { CrashLoopBackOff: 'Crash loop: the container keeps exiting', ImagePullBackOff: 'Image cannot be pulled', ErrImagePull: 'Image cannot be pulled', InvalidImageName: 'Image cannot be pulled', CreateContainerConfigError: 'Configuration is missing' }[reason];
     assert.equal(problem.severity, 'critical'); assert.equal(problem.title, title, reason);
-    assert.match(problem.detail, reason === 'CrashLoopBackOff' ? /^app: back-off 5m/ : new RegExp(`^${reason} · `));
+    assert.match(problem.detail, reason === 'CrashLoopBackOff' ? /^CrashLoopBackOff · app: back-off 5m/ : new RegExp(`^${reason} · `), 'the kubelet reason leads the second line, where the text filter finds it');
     assert.equal(problem.id, `prod|pods|shop|api|waiting-${reason}`);
   }
   assert.deepEqual(evaluate('pods', [pod('ok', { phase: 'Running', containerStatuses: [{ name: 'app', ready: true, state: { running: {} } }] })], ctx()), []);
@@ -27,7 +27,7 @@ test('waiting reasons that never recover are critical', () => {
 test('OOMKilled counts for an hour', () => {
   const killed = finished => pod('worker', { phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }], containerStatuses: [{ name: 'w', ready: true, restartCount: 1, state: { running: {} }, lastState: { terminated: { reason: 'OOMKilled', exitCode: 137, finishedAt: finished } } }] });
   const [problem] = evaluate('pods', [killed(ago(30 * MIN))], ctx());
-  assert.equal(problem.severity, 'warning'); assert.equal(problem.title, 'OOMKilled'); assert.equal(problem.since, ago(30 * MIN));
+  assert.equal(problem.severity, 'warning'); assert.equal(problem.title, 'Was killed for using too much memory'); assert.match(problem.detail, /^OOMKilled · /); assert.equal(problem.since, ago(30 * MIN));
   assert.deepEqual(evaluate('pods', [killed(ago(61 * MIN))], ctx()), []);
 });
 
@@ -42,7 +42,7 @@ test('pending pods: unschedulable is critical, other is a warning, both only aft
   const pending = (age, conditions) => ({ metadata: { name: 'p', namespace: 'shop', creationTimestamp: ago(age) }, status: { phase: 'Pending', conditions } });
   const unschedulable = [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: '0/3 nodes are available: 3 Insufficient cpu.' }];
   const [critical] = evaluate('pods', [pending(GRACE + MIN, unschedulable)], ctx());
-  assert.equal(critical.severity, 'critical'); assert.equal(critical.title, 'Unschedulable'); assert.match(critical.detail, /Insufficient cpu/);
+  assert.equal(critical.severity, 'critical'); assert.equal(critical.title, 'Cannot be scheduled'); assert.match(critical.detail, /^Unschedulable · .*Insufficient cpu/);
   assert.deepEqual(rules(evaluate('pods', [pending(GRACE + MIN, [])], ctx())), ['warning:Pending']);
   assert.deepEqual(evaluate('pods', [pending(GRACE - MIN, unschedulable)], ctx()), []);
 });
@@ -63,7 +63,7 @@ test('failed pods warn unless a Job owns them, evicted pods are only information
 test('workloads with too few available replicas, with the time taken from the Available condition', () => {
   const deployment = (available, since) => ({ metadata: { name: 'api', namespace: 'shop' }, spec: { replicas: 3 }, status: { availableReplicas: available, conditions: [{ type: 'Available', status: 'False', lastTransitionTime: since }] } });
   const [problem] = evaluate('deployments', [deployment(1, ago(10 * MIN))], ctx());
-  assert.equal(problem.severity, 'critical'); assert.equal(problem.title, '1/3 available'); assert.equal(problem.since, ago(10 * MIN));
+  assert.equal(problem.severity, 'critical'); assert.equal(problem.title, 'Fewer replicas than requested'); assert.equal(problem.detail, '1/3 available'); assert.equal(problem.since, ago(10 * MIN));
   assert.deepEqual(evaluate('deployments', [deployment(1, ago(MIN))], ctx()), []);
   assert.deepEqual(evaluate('deployments', [deployment(3, ago(10 * MIN))], ctx()), []);
   assert.equal(evaluate('deployments', [{ metadata: { name: 'z' }, spec: { replicas: 0 }, status: {} }], ctx()).length, 0);
@@ -75,9 +75,9 @@ test('without a timestamp the first time the problem was seen starts the five mi
   const firstSeen = id => (seen[id] ??= NOW - 2 * MIN);
   assert.deepEqual(evaluate('statefulsets', [sts], ctx({ firstSeen })), []);
   seen['prod|statefulsets|shop|db|unavailable'] = NOW - 6 * MIN;
-  assert.deepEqual(rules(evaluate('statefulsets', [sts], ctx({ firstSeen }))), ['critical:2/3 available']);
+  assert.deepEqual(rules(evaluate('statefulsets', [sts], ctx({ firstSeen }))), ['critical:Fewer replicas than requested']);
   const ds = { metadata: { name: 'agent', namespace: 'kube-system' }, status: { desiredNumberScheduled: 4, numberAvailable: 3 } };
-  assert.deepEqual(rules(evaluate('daemonsets', [ds], ctx({ firstSeen: () => NOW - 9 * MIN }))), ['critical:3/4 available']);
+  assert.deepEqual(rules(evaluate('daemonsets', [ds], ctx({ firstSeen: () => NOW - 9 * MIN }))), ['critical:Fewer replicas than requested']);
 });
 
 test('a rollout past its progress deadline is critical at once', () => {
@@ -262,7 +262,7 @@ test('a workload whose pods are refused says so, with the refusal in the Diagnos
     ['Error creating: pods "web-x" is forbidden: maximum cpu usage per Container is 2, but limit is 4', 'maximum cpu usage per Container is 2, but limit is 4'],
   ];
   for (const [message, short] of reasons) assert.equal(evaluate('deployments', [deploy], withEvents([event(message)]))[0].detail, `0/2 available · ${short}`);
-  assert.equal(evaluate('deployments', [deploy], ctx())[0].title, '0/2 available', 'without such an event the row stays as it was');
+  assert.equal(evaluate('deployments', [deploy], ctx())[0].title, 'Fewer replicas than requested', 'without such an event the row stays as it was');
 });
 
 test('a preempted pod row says it was removed for a higher-priority pod', () => {
@@ -275,4 +275,18 @@ test('pods marked not ready because their node is not ready say so', () => {
   stranded.spec.nodeName = 'node-down';
   const [p] = evaluate('pods', [stranded], ctx());
   assert.equal(p.title, 'Its node is not ready'); assert.match(p.detail, /^node-down is not ready/);
+});
+
+test('a Problems title is the title of the Diagnosis card it opens', async () => {
+  const { diagnosePod } = await import('./diagnose.js');
+  const cases = [
+    pod('crash', { phase: 'Running', containerStatuses: [{ name: 'app', restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off 5m0s' } } }] }),
+    pod('pending', { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: '0/3 nodes are available: 3 Insufficient cpu.' }] }, { metadata: { name: 'pending', namespace: 'shop', creationTimestamp: ago(20 * MIN) } }),
+    pod('oom', { phase: 'Running', conditions: [{ type: 'Ready', status: 'True' }], containerStatuses: [{ name: 'w', ready: true, restartCount: 1, state: { running: {} }, lastState: { terminated: { reason: 'OOMKilled', exitCode: 137, finishedAt: ago(10 * MIN) } } }] }),
+  ];
+  for (const item of cases) {
+    const [row] = evaluate('pods', [item], ctx());
+    const titles = diagnosePod(item, { now: NOW, nodes: [] }).map(finding => finding.title);
+    assert.ok(titles.includes(row.title), `${item.metadata.name}: "${row.title}" is not among the Diagnosis titles ${JSON.stringify(titles)}`);
+  }
 });
