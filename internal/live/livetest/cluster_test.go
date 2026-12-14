@@ -219,3 +219,49 @@ func TestHistoryLimitAnswersGoneForOldResourceVersions(t *testing.T) {
 		t.Errorf("watch from the floor = %q, want the replay of ch", line)
 	}
 }
+
+func TestSeedClusterAnswersSelfReviews(t *testing.T) {
+	s := New()
+	defer s.Close()
+	SeedCluster(s, time.Now())
+	s.Forbid("secrets", true)
+	review := func(resource string) Object {
+		body := `{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"verb":"list","resource":"` + resource + `"}}}`
+		res, err := http.Post(s.BaseURL()+ssarPath, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out Object
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		if res.StatusCode != 201 {
+			t.Fatalf("review %s = %d", resource, res.StatusCode)
+		}
+		return out["status"].(Object)
+	}
+	if st := review("pods"); st["allowed"] != true {
+		t.Errorf("pods review = %v", st)
+	}
+	if st := review("secrets"); st["allowed"] != false {
+		t.Errorf("forbidden secrets review = %v", st)
+	}
+	res, err := http.Post(s.BaseURL()+selfReviewPath, "application/json", strings.NewReader(`{"kind":"SelfSubjectReview"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 201 {
+		t.Errorf("self review = %d", res.StatusCode)
+	}
+	// A plain server does not answer them.
+	plain := New()
+	defer plain.Close()
+	res, err = http.Post(plain.BaseURL()+ssarPath, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Errorf("plain server review = %d, want 404", res.StatusCode)
+	}
+}

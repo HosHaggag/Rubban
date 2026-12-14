@@ -15,8 +15,9 @@ something real to show: every stock kind in discovery (most as empty lists), the
 nodes (one tainted), a Deployment, ReplicaSet, Service, ConfigMap, TLS Secret and ServiceAccount per
 app and namespace, warning events for the crash-looping and pending pods, one Deployment below its
 replica count, a failed Job of a CronJob, a pending volume claim, and metrics-server usage for pods
-and nodes. `-pods-only` serves the pods alone, as before. Not served: Helm releases, Argo CD,
-RabbitMQ, Prometheus, access reviews (`selfsubjectaccessreviews`), logs, exec and writes other than
+and nodes, and it answers the access reviews the Settings access check sends (allowed, for a fixed
+user). `-pods-only` serves the pods alone, as before. Not served: Helm releases, Argo CD,
+RabbitMQ, Prometheus, logs, exec and writes other than
 eviction, so those views show their "not available" states.
 
 ```bash

@@ -1,7 +1,9 @@
 package livetest
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -332,6 +334,37 @@ func (s *Server) seed(o Object) {
 	m := o["metadata"].(Object)
 	m["resourceVersion"] = strconv.Itoa(s.rv)
 	s.store[keyOf(o)] = o
+}
+
+const (
+	ssarPath       = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+	selfReviewPath = "/apis/authentication.k8s.io/v1/selfsubjectreviews"
+)
+
+// serveSelfReview answers SelfSubjectAccessReview (allowed, unless the resource was forbidden with
+// Forbid) and SelfSubjectReview (a fixed user), so the access check in Settings works.
+func (s *Server) serveSelfReview(w http.ResponseWriter, r *http.Request, path string) {
+	var review Object
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&review); err != nil {
+		send(w, 400, Object{"kind": "Status", "code": 400, "message": "invalid review: " + err.Error()})
+		return
+	}
+	if path == selfReviewPath {
+		send(w, 201, Object{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview",
+			"status": Object{"userInfo": Object{"username": "fakeapi-user", "groups": []any{"system:authenticated"}}}})
+		return
+	}
+	spec, _ := review["spec"].(Object)
+	attrs, _ := spec["resourceAttributes"].(Object)
+	resource, _ := attrs["resource"].(string)
+	s.mu.Lock()
+	denied := s.forbidden[resource]
+	s.mu.Unlock()
+	status := Object{"allowed": !denied}
+	if denied {
+		status["reason"] = "forbidden by the fake API server"
+	}
+	send(w, 201, Object{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": spec, "status": status})
 }
 
 // serveMetrics answers metrics.k8s.io lists with usage derived from the stored pods and nodes.

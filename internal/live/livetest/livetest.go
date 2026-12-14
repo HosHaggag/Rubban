@@ -83,7 +83,7 @@ type Server struct {
 	extra           map[string]registered // plural -> kind added with Register
 	historyLimit    int                   // 0 = keep every event
 	historyFloor    int                   // resourceVersion of the newest event dropped from history
-	metrics         bool                  // serve metrics.k8s.io (SeedCluster)
+	metrics         bool                  // serve metrics.k8s.io and the self reviews (SeedCluster)
 }
 
 // New starts the server on a random loopback port.
@@ -161,6 +161,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if m := metricsRE.FindStringSubmatch(path); m != nil && metrics {
 		s.serveMetrics(w, m[2], m[1])
+		return
+	}
+	if metrics && r.Method == http.MethodPost && (path == ssarPath || path == selfReviewPath) {
+		s.serveSelfReview(w, r, path)
 		return
 	}
 	switch path {
