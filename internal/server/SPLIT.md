@@ -112,7 +112,7 @@ the interface a feature package asks for is the row, not the whole Backend.
 | snapshot (`snapshot.go`) | `kube` | – | `Kubectl` |
 | extras (`extras.go`) | `run`, `readPreferences` | – | `Runner` + `Preferences` |
 | apply_preview (`apply_preview.go`) | `kube` | – | `Kubectl` (core candidate: it is part of apply) |
-| forwards (`forwards.go`, `embedproxy.go`) | `isClosed`, `kubeEnv`, `requireTool`, `trackRun` | `dataDir`, `logger`, `port`, `procs` | `Lifecycle` + `Tools` + `Processes` + `Paths` |
+| forwards, done: `internal/features/forwards` (forwards.go, embedproxy.go) | `IsClosed`, `KubeEnv`, `RequireTool`, `TrackRun`, `SpawnChild` | – (`DataDir()`, `Logger()`, `Port()` through `Host`) | `Lifecycle` + `Tools` + `Processes` + `Children` + `Host`; the state is `stateOf(b)` in the package, restored from a `Start` hook. The package exports `Spec`, `ConsoleSpec`, `Opened` and `OpenEmbedded` for rabbitmq |
 | terminal (`terminal.go`, `pty_*.go`, `ws_terminal.go`) | `acceptWS`, `isClosed`, `kube`, `kubeEnv`, `requireTool`, `signInPlan` | `dataDir`, `procs`, `term` | `WebSockets` + `Kubectl` + `Tools` + `Credentials`; `term` state moves into the package |
 | logs (`ws_logs.go`, `ws_logs_multi.go`) | `acceptWS`, `kubeEnv`, `listObjects`, `requireTool`, `spawnChild`, `tagCredentials` | `childSpawn`, `logPoll`, `logRestartDelay`, `opts`, `procs` | `WebSockets` + `Cluster` + `Tools` + `Processes`; the three test hooks become options of the package |
 | watch (`ws_watch.go`) | `acceptWS`, `clearAuth`, `tagCredentials` | `live` | `WebSockets` + `Credentials` + `Live`; core candidate, it is the live layer's socket |
@@ -154,8 +154,11 @@ needs them from outside:
   `settle` and `trimOutput` are pure and can join `textutil` or a small `cmdutil`; the `live*`
   variables are test seams for the proxy transport and become part of the `Cluster` fake instead.
 - `isClosed` (`ws_watch.go`) is used by six files and belongs to the core (`server.go`).
-- `fwdSpec`, `fwdConsoleSpec`, `fwdStateOf` (`forwards.go`) are what rabbitmq needs; export them
-  from the forwards package.
+- Done with forwards: `fwdSpec` and `fwdConsoleSpec` are `forwards.Spec` and `forwards.ConsoleSpec`,
+  and `fwdOpenEmbedded` is `forwards.OpenEmbedded`. Until rabbitmq moves, the core's
+  `rabbitmq.go` reaches it through `consoles.go` (`RegisterConsoleOpener`, set from the forwards
+  package's init); that file goes when rabbitmq moves. The fake child spawner the log tests
+  share with the forwards tests is copied into `ws_logs_fake_test.go`.
 - `terminalSpec`, `terminalProcess`, `terminalPlan`, `exitCodeOf`, `utf8Carry` (`terminal.go`)
   are used only by the terminal group and move with it.
 - `classifyAuthFailure`, `authFailure`, `contextOfArgs`, `remediesOf` (`credentials.go`) are core.
@@ -168,7 +171,7 @@ needs them from outside:
 4. Done: prometheus (with rightsizing and metrics), search and accesscheck live under
    `internal/features/`; their per-Backend state is in the packages, keyed by the Backend, and
    the `search`/`accessMemo` fields are gone from the Backend struct.
-5. Move forwards and embedproxy, then rabbitmq (it depends on forwards), then terminal and logs.
+5. Move forwards and embedproxy (done), then rabbitmq (it depends on forwards), then terminal and logs.
 6. Leave `ws_watch.go`, `desktop.go`, `apply_preview.go`, `access.go`, `access_check`'s
    discovery, `credentials.go`, `kubeconfigs.go`, `runner.go`, `tools.go`, `shellenv.go`,
    `prefs.go`, `routes_core.go` and `routes_actions.go` in the core. That core is roughly 4,000

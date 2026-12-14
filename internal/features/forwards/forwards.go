@@ -1,4 +1,6 @@
-package server
+// Package forwards runs `kubectl port-forward` children and the embedded consoles in front of
+// them: GET/POST/DELETE /api/forwards and the console proxy used by the RabbitMQ feature.
+package forwards
 
 import (
 	"context"
@@ -16,6 +18,7 @@ import (
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/procutil"
+	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -25,16 +28,25 @@ import (
 // with "lost connection to pod" when the API server stalls), so the page keeps working instead of
 // needing a reconnect.
 //
-// Backend has no field for this state, so it lives in fwdState, found through fwdStateOf. The state
-// registers a hook with Backend.trackRun, which Backend.Close calls, so Close also stops the forwards
-// and closes the consoles.
+// The state lives in fwdState, found through stateOf. The state registers a hook with
+// Backend.TrackRun, which Backend.Close calls, so Close also stops the forwards and closes the
+// consoles.
+
+// Backend is what this package needs from the server.
+type Backend interface {
+	server.Lifecycle
+	server.Tools
+	server.Processes
+	server.Children
+	server.Host
+}
 
 var fwdReadyRE = regexp.MustCompile(`Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+)`)
 
-// fwdSpec identifies the forwarded target.
-type fwdSpec struct {
-	context, namespace, resource, name string
-	remotePort                         int
+// Spec identifies the forwarded target.
+type Spec struct {
+	Context, Namespace, Resource, Name string
+	RemotePort                         int
 }
 
 // portForward is one kubectl port-forward. Fields are guarded by fwdState.mu.
@@ -44,12 +56,12 @@ type fwdSpec struct {
 // false) are restarted lazily by the console proxy instead and never written to disk.
 type portForward struct {
 	id        string
-	spec      fwdSpec
+	spec      Spec
 	localPort int
 	status    string // starting, ready, error, stopped
 	err       string
 	createdAt string
-	child     ChildProc
+	child     server.ChildProc
 	log       string
 	done      chan struct{} // closed once the current child has exited (or never started)
 
@@ -97,13 +109,13 @@ type fwdRestart struct {
 }
 
 type fwdState struct {
-	b       *Backend
+	b       Backend
 	mu      sync.Mutex
 	list    []*portForward
 	console map[string]*fwdConsole
 	closed  bool
 	// spawn replaces process spawning (tests); nil uses the real kubectl.
-	spawn ChildSpawner
+	spawn server.ChildSpawner
 	// backoff and portFree replace the restart delay and the local-port probe (tests).
 	backoff  func(failures int) time.Duration
 	portFree func(port int) bool
@@ -111,10 +123,10 @@ type fwdState struct {
 	persistMu sync.Mutex // serialises writes of forwards.json; taken before mu
 }
 
-var fwdStates sync.Map // *Backend -> *fwdState
+var fwdStates sync.Map // Backend -> *fwdState
 
-// fwdStateOf returns the backend's forward state, creating it on first use.
-func fwdStateOf(b *Backend) *fwdState {
+// stateOf returns the backend's forward state, creating it on first use.
+func stateOf(b Backend) *fwdState {
 	if v, ok := fwdStates.Load(b); ok {
 		return v.(*fwdState)
 	}
@@ -181,8 +193,8 @@ type fwdView struct {
 
 // viewLocked requires s.mu.
 func (s *fwdState) viewLocked(f *portForward) fwdView {
-	v := fwdView{ID: f.id, Context: f.spec.context, Namespace: f.spec.namespace, Resource: f.spec.resource, Name: f.spec.name,
-		LocalPort: f.localPort, RemotePort: f.spec.remotePort, Status: f.status, Error: f.err, CreatedAt: f.createdAt,
+	v := fwdView{ID: f.id, Context: f.spec.Context, Namespace: f.spec.Namespace, Resource: f.spec.Resource, Name: f.spec.Name,
+		LocalPort: f.localPort, RemotePort: f.spec.RemotePort, Status: f.status, Error: f.err, CreatedAt: f.createdAt,
 		Restarts: f.restarts, Retrying: f.retrying, LastError: f.lastError, Keep: f.keep}
 	if !f.startedAt.IsZero() {
 		v.StartedAt = f.startedAt.UTC().Format("2006-01-02T15:04:05.000Z")
@@ -224,22 +236,22 @@ func (s *fwdState) removeLocked(id string) {
 	}
 }
 
-func forwardArgs(spec fwdSpec, localPort int) []string {
-	args := []string{"--context=" + spec.context}
-	if spec.namespace != "" {
-		args = append(args, "--namespace="+spec.namespace)
+func forwardArgs(spec Spec, localPort int) []string {
+	args := []string{"--context=" + spec.Context}
+	if spec.Namespace != "" {
+		args = append(args, "--namespace="+spec.Namespace)
 	}
 	target := ""
 	if localPort != 0 {
 		target = fmt.Sprint(localPort)
 	}
-	return append(args, "port-forward", spec.resource+"/"+spec.name, fmt.Sprintf("%s:%d", target, spec.remotePort), "--address=127.0.0.1")
+	return append(args, "port-forward", spec.Resource+"/"+spec.Name, fmt.Sprintf("%s:%d", target, spec.RemotePort), "--address=127.0.0.1")
 }
 
 // start spawns kubectl port-forward. localPort 0 lets kubectl choose a free port; the chosen port is
 // read from its output. keep marks a forward the user created: it survives kubectl dying and a restart
 // of Rubban.
-func (s *fwdState) start(spec fwdSpec, localPort int, keep bool) (*portForward, error) {
+func (s *fwdState) start(spec Spec, localPort int, keep bool) (*portForward, error) {
 	b := s.b
 	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
@@ -295,7 +307,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 		fail(fmt.Sprintf("local port %d is in use", f.localPort))
 		return
 	}
-	hooks := ChildHooks{
+	hooks := server.ChildHooks{
 		Output: func(chunk string) { s.output(f, gen, chunk) },
 		Exited: func(code int) { defer finish(); s.exited(f, gen, code) },
 	}
@@ -407,18 +419,18 @@ func (s *fwdState) autoRestart(f *portForward, gen int) {
 
 // create handles POST /api/forwards.
 func (s *fwdState) create(body map[string]any) (fwdView, error) {
-	var spec fwdSpec
+	var spec Spec
 	var err error
-	if spec.context, err = validate.Text(body["context"], "context"); err != nil {
+	if spec.Context, err = validate.Text(body["context"], "context"); err != nil {
 		return fwdView{}, err
 	}
-	if spec.namespace, err = validate.Namespace(body["namespace"], false); err != nil {
+	if spec.Namespace, err = validate.Namespace(body["namespace"], false); err != nil {
 		return fwdView{}, err
 	}
-	if spec.resource, err = validate.Resource(body["resource"]); err != nil {
+	if spec.Resource, err = validate.Resource(body["resource"]); err != nil {
 		return fwdView{}, err
 	}
-	if spec.name, err = validate.Name(body["name"], "name"); err != nil {
+	if spec.Name, err = validate.Name(body["name"], "name"); err != nil {
 		return fwdView{}, err
 	}
 	local, err := validate.Integer(body["localPort"], "local port", 0, 65535, validate.Fallback(0))
@@ -429,7 +441,7 @@ func (s *fwdState) create(body map[string]any) (fwdView, error) {
 	if err != nil {
 		return fwdView{}, err
 	}
-	spec.remotePort = int(remote)
+	spec.RemotePort = int(remote)
 	f, err := s.start(spec, int(local), true)
 	if err != nil {
 		return fwdView{}, err
@@ -531,7 +543,7 @@ type fwdSaved struct {
 	RemotePort int    `json:"remotePort"`
 }
 
-func (s *fwdState) savePath() string { return filepath.Join(s.b.dataDir, "forwards.json") }
+func (s *fwdState) savePath() string { return filepath.Join(s.b.DataDir(), "forwards.json") }
 
 // persist writes the user's forwards to forwards.json. Console forwards are not part of it. A write
 // failure is logged, not reported: the forward itself works.
@@ -546,18 +558,18 @@ func (s *fwdState) persist() {
 	saved := make([]fwdSaved, 0, len(s.list))
 	for _, f := range s.list {
 		if f.keep && f.status != "stopped" {
-			saved = append(saved, fwdSaved{f.id, f.spec.context, f.spec.namespace, f.spec.resource, f.spec.name, f.localPort, f.spec.remotePort})
+			saved = append(saved, fwdSaved{f.id, f.spec.Context, f.spec.Namespace, f.spec.Resource, f.spec.Name, f.localPort, f.spec.RemotePort})
 		}
 	}
 	s.mu.Unlock()
 	data, err := json.MarshalIndent(saved, "", "  ")
 	if err == nil {
-		if err = os.MkdirAll(s.b.dataDir, 0o700); err == nil {
+		if err = os.MkdirAll(s.b.DataDir(), 0o700); err == nil {
 			err = procutil.WriteFileAtomic(s.savePath(), data, 0o600, 8)
 		}
 	}
 	if err != nil {
-		s.b.logger.Warn("Could not save port forwards: "+err.Error(), nil)
+		s.b.Logger().Warn("Could not save port forwards: "+err.Error(), nil)
 	}
 }
 
@@ -578,7 +590,7 @@ func (s *fwdState) restore() {
 		return
 	}
 	for _, item := range saved {
-		spec := fwdSpec{context: item.Context, namespace: item.Namespace, resource: item.Resource, name: item.Name, remotePort: item.RemotePort}
+		spec := Spec{Context: item.Context, Namespace: item.Namespace, Resource: item.Resource, Name: item.Name, RemotePort: item.RemotePort}
 		if validFwdSaved(item) != nil || s.findLocked(item.ID) != nil {
 			continue
 		}
@@ -633,7 +645,7 @@ func (s *fwdState) statusOf(f *portForward) string {
 }
 
 // ready returns a ready forward for the target: an existing live one, or a new kubectl started now.
-func (s *fwdState) ready(ctx context.Context, spec fwdSpec) (*portForward, error) {
+func (s *fwdState) ready(ctx context.Context, spec Spec) (*portForward, error) {
 	s.mu.Lock()
 	var f *portForward
 	for _, item := range s.list {
@@ -674,25 +686,25 @@ func (s *fwdState) ready(ctx context.Context, spec fwdSpec) (*portForward, error
 		} else if status == "starting" {
 			why = " within 25 seconds"
 		}
-		return nil, apierr.New(fmt.Sprintf("The port forward to %s/%s:%d did not start%s", spec.resource, spec.name, spec.remotePort, why), 502)
+		return nil, apierr.New(fmt.Sprintf("The port forward to %s/%s:%d did not start%s", spec.Resource, spec.Name, spec.RemotePort, why), 502)
 	}
 	return f, nil
 }
 
-// fwdConsoleSpec describes a console to open.
-type fwdConsoleSpec struct {
-	fwdSpec
-	scheme      string
-	credentials func(ctx context.Context) (any, error)
+// ConsoleSpec describes a console to open.
+type ConsoleSpec struct {
+	Spec
+	Scheme      string
+	Credentials func(ctx context.Context) (any, error)
 }
 
-func (s *fwdState) consoleKey(spec fwdSpec) string {
-	return fmt.Sprintf("%q|%q|%q|%q|%d", spec.context, spec.namespace, spec.resource, spec.name, spec.remotePort)
+func (s *fwdState) consoleKey(spec Spec) string {
+	return fmt.Sprintf("%q|%q|%q|%q|%d", spec.Context, spec.Namespace, spec.Resource, spec.Name, spec.RemotePort)
 }
 
 // target is asked by the proxy on every request: the live forward's port, or a restarted one. One
 // restart serves every request that arrives while it is in progress.
-func (s *fwdState) target(ctx context.Context, entry *fwdConsole, spec fwdSpec) (int, error) {
+func (s *fwdState) target(ctx context.Context, entry *fwdConsole, spec Spec) (int, error) {
 	s.mu.Lock()
 	if entry.forward.status == "ready" {
 		port := entry.forward.localPort
@@ -728,75 +740,82 @@ func (s *fwdState) target(ctx context.Context, entry *fwdConsole, spec fwdSpec) 
 	}
 }
 
-type fwdOpened struct {
+type Opened struct {
 	ForwardID string `json:"forwardId"`
 	LocalPort int    `json:"localPort"`
 	URL       string `json:"url"`
 	Origin    string `json:"origin"`
 }
 
-// fwdOpenEmbedded opens (or reuses) the console for one forwarded service: one console per
+// OpenEmbedded opens (or reuses) the console for one forwarded service: one console per
 // [context, namespace, resource, name, remotePort].
-func (b *Backend) fwdOpenEmbedded(ctx context.Context, c fwdConsoleSpec) (fwdOpened, error) {
-	s := fwdStateOf(b)
-	key := s.consoleKey(c.fwdSpec)
+func OpenEmbedded(b Backend, ctx context.Context, c ConsoleSpec) (Opened, error) {
+	s := stateOf(b)
+	key := s.consoleKey(c.Spec)
 	s.mu.Lock()
 	entry := s.console[key]
 	s.mu.Unlock()
 	if entry == nil {
-		forward, err := s.ready(ctx, c.fwdSpec)
+		forward, err := s.ready(ctx, c.Spec)
 		if err != nil {
-			return fwdOpened{}, err
+			return Opened{}, err
 		}
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
-			return fwdOpened{}, apierr.New("Backend is closed", 503)
+			return Opened{}, apierr.New("Backend is closed", 503)
 		}
 		entry = s.console[key]
 		if entry == nil {
 			created := &fwdConsole{forward: forward}
-			origins := []string{fmt.Sprintf("http://127.0.0.1:%d", b.port.Load()), fmt.Sprintf("http://localhost:%d", b.port.Load())}
+			origins := []string{fmt.Sprintf("http://127.0.0.1:%d", b.Port()), fmt.Sprintf("http://localhost:%d", b.Port())}
 			embed, err := newEmbedProxy(embedProxyOptions{
-				target:        func(ctx context.Context) (int, error) { return s.target(ctx, created, c.fwdSpec) },
+				target:        func(ctx context.Context) (int, error) { return s.target(ctx, created, c.Spec) },
 				parentOrigins: origins,
-				upstreamTLS:   c.scheme == "https",
-				credentials:   c.credentials,
-				log:           func(message string) { b.logger.Warn(message, nil) },
+				upstreamTLS:   c.Scheme == "https",
+				credentials:   c.Credentials,
+				log:           func(message string) { b.Logger().Warn(message, nil) },
 			})
 			if err != nil {
 				s.mu.Unlock()
-				return fwdOpened{}, err
+				return Opened{}, err
 			}
 			created.embed = embed
 			s.console[key] = created
 			entry = created
 		}
 		s.mu.Unlock()
-	} else if _, err := s.target(ctx, entry, c.fwdSpec); err != nil {
-		return fwdOpened{}, err
+	} else if _, err := s.target(ctx, entry, c.Spec); err != nil {
+		return Opened{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	port := entry.embed.port
-	return fwdOpened{ForwardID: entry.forward.id, LocalPort: entry.forward.localPort, URL: fmt.Sprintf("http://127.0.0.1:%d/", port), Origin: fmt.Sprintf("http://127.0.0.1:%d", port)}, nil
+	return Opened{ForwardID: entry.forward.id, LocalPort: entry.forward.localPort, URL: fmt.Sprintf("http://127.0.0.1:%d/", port), Origin: fmt.Sprintf("http://127.0.0.1:%d", port)}, nil
 }
 
 func init() {
-	RegisterHooks(Hooks{Start: func(b *Backend) { fwdStateOf(b).restore() }})
-	RegisterRoutes(func(b *Backend, q *Request) (any, int, bool, error) {
+	server.RegisterHooks(server.Hooks{Start: func(b *server.Backend) { stateOf(b).restore() }})
+	server.RegisterConsoleOpener(func(b *server.Backend, ctx context.Context, c server.EmbeddedConsole) (any, error) {
+		return OpenEmbedded(b, ctx, ConsoleSpec{
+			Spec:        Spec{Context: c.Context, Namespace: c.Namespace, Resource: "services", Name: c.Service, RemotePort: c.RemotePort},
+			Scheme:      c.Scheme,
+			Credentials: c.Credentials,
+		})
+	})
+	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		switch {
 		case q.Method == "GET" && q.Route == "/api/forwards":
-			return kobj.Obj{"items": fwdStateOf(b).views()}, 200, true, nil
+			return kobj.Obj{"items": stateOf(b).views()}, 200, true, nil
 		case q.Method == "POST" && q.Route == "/api/forwards":
-			view, err := fwdStateOf(b).create(q.Body)
+			view, err := stateOf(b).create(q.Body)
 			return view, 201, true, err
 		case q.Method == "POST" && strings.HasPrefix(q.Route, "/api/forwards/") && strings.HasSuffix(q.Route, "/restart"):
 			id := strings.TrimSuffix(strings.TrimPrefix(q.Route, "/api/forwards/"), "/restart")
-			view, err := fwdStateOf(b).restartNow(q.Ctx, id)
+			view, err := stateOf(b).restartNow(q.Ctx, id)
 			return view, 200, true, err
 		case q.Method == "DELETE" && strings.HasPrefix(q.Route, "/api/forwards/"):
-			if err := fwdStateOf(b).stop(q.Ctx, strings.TrimPrefix(q.Route, "/api/forwards/")); err != nil {
+			if err := stateOf(b).stop(q.Ctx, strings.TrimPrefix(q.Route, "/api/forwards/")); err != nil {
 				return nil, 0, true, err
 			}
 			return kobj.Obj{"ok": true}, 200, true, nil

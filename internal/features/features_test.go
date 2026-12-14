@@ -23,6 +23,7 @@ func TestEveryFeatureRegistersItsRoutes(t *testing.T) {
 		{"GET", "/api/prometheus/provider"},
 		{"POST", "/api/rightsizing/history"},
 		{"GET", "/api/search"},
+		{"GET", "/api/forwards"},
 		{"GET", "/api/logs/tail"},
 		{"GET", "/api/timeline/config"},
 	} {

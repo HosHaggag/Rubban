@@ -9,6 +9,7 @@ import (
 	_ "github.com/HosHaggag/rubban/internal/features/argocd"
 	_ "github.com/HosHaggag/rubban/internal/features/compare"
 	_ "github.com/HosHaggag/rubban/internal/features/extras"
+	_ "github.com/HosHaggag/rubban/internal/features/forwards"
 	_ "github.com/HosHaggag/rubban/internal/features/helm"
 	_ "github.com/HosHaggag/rubban/internal/features/prometheus"
 	_ "github.com/HosHaggag/rubban/internal/features/search"

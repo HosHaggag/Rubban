@@ -1,4 +1,4 @@
-package server
+package forwards
 
 import (
 	"context"
@@ -18,12 +18,14 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/server"
+	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
 // fwdFakeChild stands in for one `kubectl port-forward` process.
 type fwdFakeChild struct {
 	args      []string
-	hooks     ChildHooks
+	hooks     server.ChildHooks
 	mu        sync.Mutex
 	killed    bool
 	killCalls int
@@ -59,7 +61,7 @@ type fwdFakeSpawner struct {
 	command  string
 }
 
-func (s *fwdFakeSpawner) spawn(command string, args, env []string, hooks ChildHooks) (ChildProc, error) {
+func (s *fwdFakeSpawner) spawn(command string, args, env []string, hooks server.ChildHooks) (server.ChildProc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	child := &fwdFakeChild{args: args, hooks: hooks}
@@ -92,18 +94,18 @@ func fwdWaitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-func fwdFixture(t *testing.T, handler func(args []string, opts RunOptions) Result) (*fixture, *fwdFakeSpawner) {
+func fwdFixture(t *testing.T, handler func(args []string, opts server.RunOptions) server.Result) (*servertest.Fixture, *fwdFakeSpawner) {
 	t.Helper()
-	f := newFixture(t, handler)
+	f := servertest.NewArgs(t, handler)
 	spawner := &fwdFakeSpawner{}
-	fwdStateOf(f.b).spawn = spawner.spawn
+	stateOf(f.B).spawn = spawner.spawn
 	return f, spawner
 }
 
 func TestForwardsBindLoopbackDetectReadinessPreventDuplicatePortsAndStop(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	body := map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18080, "remotePort": 80}
-	created := f.post("/api/forwards", body)
+	created := f.Post("/api/forwards", body)
 	if created.Status != 201 || created.Value["status"] != "starting" {
 		t.Fatalf("create %d %v", created.Status, created.Value)
 	}
@@ -116,30 +118,30 @@ func TestForwardsBindLoopbackDetectReadinessPreventDuplicatePortsAndStop(t *test
 		t.Fatalf("args %v", child.args)
 	}
 	child.say("Forwarding from 127.0.0.1:18080 -> 80\n")
-	list := f.get("/api/forwards").Value["items"].([]any)
+	list := f.Get("/api/forwards").Value["items"].([]any)
 	if list[0].(map[string]any)["status"] != "ready" {
 		t.Fatalf("list %v", list)
 	}
-	if r := f.post("/api/forwards", body); r.Status != 409 {
+	if r := f.Post("/api/forwards", body); r.Status != 409 {
 		t.Fatalf("duplicate port %d", r.Status)
 	}
-	if r := f.do("DELETE", "/api/forwards/"+created.Value["id"].(string), nil, nil); r.Status != 200 || r.Value["ok"] != true {
+	if r := f.Do("DELETE", "/api/forwards/"+created.Value["id"].(string), nil, nil); r.Status != 200 || r.Value["ok"] != true {
 		t.Fatalf("delete %d %v", r.Status, r.Value)
 	}
 	if !child.wasKilled() {
 		t.Fatal("kubectl was not killed")
 	}
-	if items := f.get("/api/forwards").Value["items"].([]any); len(items) != 0 {
+	if items := f.Get("/api/forwards").Value["items"].([]any); len(items) != 0 {
 		t.Fatalf("after delete %v", items)
 	}
-	if r := f.do("DELETE", "/api/forwards/"+created.Value["id"].(string), nil, nil); r.Status != 404 {
+	if r := f.Do("DELETE", "/api/forwards/"+created.Value["id"].(string), nil, nil); r.Status != 404 {
 		t.Fatalf("second delete %d", r.Status)
 	}
 }
 
 func TestForwardsLetKubectlChooseTheLocalPort(t *testing.T) {
-	f, spawner := fwdFixture(t, func([]string, RunOptions) Result { return out("", 0) })
-	created := f.post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "remotePort": 80})
+	f, spawner := fwdFixture(t, func([]string, server.RunOptions) server.Result { return servertest.Out("", 0) })
+	created := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "remotePort": 80})
 	if created.Status != 201 {
 		t.Fatalf("create %d %v", created.Status, created.Value)
 	}
@@ -148,16 +150,16 @@ func TestForwardsLetKubectlChooseTheLocalPort(t *testing.T) {
 		t.Fatalf("args %v", child.args)
 	}
 	child.say("Forwarding from 127.0.0.1:43123 -> 80\n")
-	item := f.get("/api/forwards").Value["items"].([]any)[0].(map[string]any)
+	item := f.Get("/api/forwards").Value["items"].([]any)[0].(map[string]any)
 	if item["localPort"] != 43123.0 || item["status"] != "ready" {
 		t.Fatalf("item %v", item)
 	}
 	// Output that arrives in pieces is still recognised, and IPv6 loopback counts.
-	other := f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "remotePort": 8080})
+	other := f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "remotePort": 8080})
 	child2 := spawner.child(spawner.count() - 1)
 	child2.say("Forwarding from [::1]:")
 	child2.say("5555 -> 8080\n")
-	items := f.get("/api/forwards").Value["items"].([]any)
+	items := f.Get("/api/forwards").Value["items"].([]any)
 	if items[1].(map[string]any)["localPort"] != 5555.0 || other.Value["namespace"] != "" {
 		t.Fatalf("pieces %v", items)
 	}
@@ -175,7 +177,7 @@ func TestForwardsValidateAndReportFailures(t *testing.T) {
 		return out
 	}
 	for _, body := range []map[string]any{with("resource", "Services"), with("name", "-x"), with("remotePort", 0), with("remotePort", 70000), with("localPort", -1), with("namespace", "*"), with("context", "")} {
-		if r := f.post("/api/forwards", body); r.Status != 400 {
+		if r := f.Post("/api/forwards", body); r.Status != 400 {
 			t.Fatalf("%v: %d", body, r.Status)
 		}
 	}
@@ -183,45 +185,45 @@ func TestForwardsValidateAndReportFailures(t *testing.T) {
 		t.Fatal("invalid request started kubectl")
 	}
 	// A forward that exits with an error keeps kubectl's message.
-	f.post("/api/forwards", good)
+	f.Post("/api/forwards", good)
 	child := spawner.child(0)
 	child.say("error: unable to forward port\n")
 	child.exit(1)
-	item := f.get("/api/forwards").Value["items"].([]any)[0].(map[string]any)
+	item := f.Get("/api/forwards").Value["items"].([]any)[0].(map[string]any)
 	if item["status"] != "error" || !strings.Contains(item["error"].(string), "unable to forward port") {
 		t.Fatalf("error item %v", item)
 	}
 	// A clean exit is a stopped forward.
-	f.post("/api/forwards", with("name", "other"))
+	f.Post("/api/forwards", with("name", "other"))
 	spawner.child(1).exit(0)
-	if status := f.get("/api/forwards").Value["items"].([]any)[1].(map[string]any)["status"]; status != "stopped" {
+	if status := f.Get("/api/forwards").Value["items"].([]any)[1].(map[string]any)["status"]; status != "stopped" {
 		t.Fatalf("status %v", status)
 	}
 	// An exit without output still says why.
-	f.post("/api/forwards", with("name", "silent"))
+	f.Post("/api/forwards", with("name", "silent"))
 	spawner.child(2).exit(3)
-	if msg := f.get("/api/forwards").Value["items"].([]any)[2].(map[string]any)["error"]; msg != "kubectl port-forward exited with code 3" {
+	if msg := f.Get("/api/forwards").Value["items"].([]any)[2].(map[string]any)["error"]; msg != "kubectl port-forward exited with code 3" {
 		t.Fatalf("message %v", msg)
 	}
 }
 
 func TestForwardsStopWhenTheBackendCloses(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
-	f.post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "pods", "name": "web", "localPort": 18081, "remotePort": 80})
+	f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "pods", "name": "web", "localPort": 18081, "remotePort": 80})
 	if spawner.count() != 1 {
 		t.Fatal("forward not started")
 	}
-	_ = f.b.Close()
+	_ = f.B.Close()
 	fwdWaitFor(t, "kubectl to be killed", spawner.child(0).wasKilled)
-	if _, err := fwdStateOf(f.b).create(map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); apierr.StatusOf(err) != 503 {
+	if _, err := stateOf(f.B).create(map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); apierr.StatusOf(err) != 503 {
 		t.Fatalf("forward after close: %v", err)
 	}
 }
 
 func TestForwardsNeedKubectl(t *testing.T) {
-	f := newFixture(t, nil)
-	f.b.tools["kubectl"] = ToolInfo{}
-	if r := f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); r.Status != 503 {
+	f := servertest.NewArgs(t, nil)
+	f.B.ForgetTool("kubectl")
+	if r := f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "web", "remotePort": 80}); r.Status != 503 {
 		t.Fatalf("no kubectl %d", r.Status)
 	}
 }
@@ -229,14 +231,14 @@ func TestForwardsNeedKubectl(t *testing.T) {
 func TestEmbeddedConsoleOutlivesItsPortForward(t *testing.T) {
 	services := kobj.Obj{"items": []any{kobj.Obj{"metadata": kobj.Obj{"name": "orders", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "orders"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}}}}
 	mqPod := kobj.Obj{"metadata": kobj.Obj{"name": "orders-0", "namespace": "mq", "labels": kobj.Obj{"app": "orders"}}, "spec": kobj.Obj{"containers": []any{kobj.Obj{"name": "rabbitmq", "image": "rabbitmq:4.1-management"}}}, "status": kobj.Obj{"phase": "Running", "conditions": []any{kobj.Obj{"type": "Ready", "status": "True"}}}}
-	f, spawner := fwdFixture(t, func(args []string, _ RunOptions) Result {
+	f, spawner := fwdFixture(t, func(args []string, _ server.RunOptions) server.Result {
 		switch {
 		case args[0] == "get" && args[1] == "services":
-			return out(services, 0)
+			return servertest.Out(services, 0)
 		case args[0] == "get" && args[1] == "pods":
-			return out(kobj.Obj{"items": []any{mqPod}}, 0)
+			return servertest.Out(kobj.Obj{"items": []any{mqPod}}, 0)
 		}
-		return out(kobj.Obj{"items": []any{}}, 0)
+		return servertest.Out(kobj.Obj{"items": []any{}}, 0)
 	})
 	// Stands in for the management console at the forward's local port.
 	var mu sync.Mutex
@@ -257,9 +259,9 @@ func TestEmbeddedConsoleOutlivesItsPortForward(t *testing.T) {
 		return hits
 	}
 
-	opening := make(chan response, 1)
+	opening := make(chan servertest.Response, 1)
 	go func() {
-		opening <- f.post("/api/rabbitmq/open", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
+		opening <- f.Post("/api/rabbitmq/open", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
 	}()
 	fwdWaitFor(t, "kubectl port-forward started", func() bool { return spawner.count() == 1 })
 	ready(spawner.child(0))
@@ -297,7 +299,7 @@ func TestEmbeddedConsoleOutlivesItsPortForward(t *testing.T) {
 	if status := <-polled; status != 200 || hitCount() != 2 {
 		t.Fatalf("restarted poll status=%d hits=%d", status, hitCount())
 	}
-	items := f.get("/api/forwards").Value["items"].([]any)
+	items := f.Get("/api/forwards").Value["items"].([]any)
 	if len(items) != 1 {
 		t.Fatalf("forwards %v", items)
 	}
@@ -306,13 +308,13 @@ func TestEmbeddedConsoleOutlivesItsPortForward(t *testing.T) {
 		t.Fatalf("forward %v", forward)
 	}
 	// Opening the console again reuses the proxy and the restarted forward.
-	reopened := f.post("/api/rabbitmq/open", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
+	reopened := f.Post("/api/rabbitmq/open", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
 	if reopened.Value["url"] != consoleURL || reopened.Value["forwardId"] != forward["id"] || spawner.count() != 2 {
 		t.Fatalf("reopened %v children=%d", reopened.Value, spawner.count())
 	}
 
 	// Stopping the forward from Port Forwarding closes the console with it.
-	if r := f.do("DELETE", "/api/forwards/"+forward["id"].(string), nil, nil); r.Status != 200 {
+	if r := f.Do("DELETE", "/api/forwards/"+forward["id"].(string), nil, nil); r.Status != 200 {
 		t.Fatalf("delete %d", r.Status)
 	}
 	if res, err := http.Get(consoleURL + "api/overview"); err == nil {
@@ -325,12 +327,14 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses /bin/sh")
 	}
-	b := New(Options{DataDir: t.TempDir(), Runner: func(context.Context, string, []string, RunOptions) (Result, error) { return Result{}, nil }})
+	b := server.New(server.Options{DataDir: t.TempDir(), Runner: func(context.Context, string, []string, server.RunOptions) (server.Result, error) {
+		return server.Result{}, nil
+	}})
 	t.Cleanup(func() { b.Close() })
 	var mu sync.Mutex
 	var output strings.Builder
 	exited := make(chan int, 1)
-	child, err := b.SpawnChild("/bin/sh", []string{"-c", "echo Forwarding from 127.0.0.1:7777 '->' 80; echo oops >&2; sleep 30"}, nil, ChildHooks{
+	child, err := b.SpawnChild("/bin/sh", []string{"-c", "echo Forwarding from 127.0.0.1:7777 '->' 80; echo oops >&2; sleep 30"}, nil, server.ChildHooks{
 		Output: func(chunk string) {
 			mu.Lock()
 			output.WriteString(chunk)
@@ -356,25 +360,25 @@ func TestRealChildProcessOutputAndKill(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("child did not exit")
 	}
-	if _, err := b.SpawnChild("/nonexistent/kubectl", nil, nil, ChildHooks{}); err == nil {
+	if _, err := b.SpawnChild("/nonexistent/kubectl", nil, nil, server.ChildHooks{}); err == nil {
 		t.Fatal("missing program started")
 	}
-	if _, err := b.SpawnChild("/bin/sh", []string{"a\x00b"}, nil, ChildHooks{}); apierr.StatusOf(err) != 400 {
+	if _, err := b.SpawnChild("/bin/sh", []string{"a\x00b"}, nil, server.ChildHooks{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("NUL argument: %v", err)
 	}
 }
 
 func TestEmbeddedConsoleReportsAForwardThatDoesNotStart(t *testing.T) {
 	services := kobj.Obj{"items": []any{kobj.Obj{"metadata": kobj.Obj{"name": "orders", "namespace": "mq"}, "spec": kobj.Obj{"selector": kobj.Obj{"app": "orders"}, "ports": []any{kobj.Obj{"name": "management", "port": 15672}}}}}}
-	f, spawner := fwdFixture(t, func(args []string, _ RunOptions) Result {
+	f, spawner := fwdFixture(t, func(args []string, _ server.RunOptions) server.Result {
 		if args[0] == "get" && args[1] == "services" {
-			return out(services, 0)
+			return servertest.Out(services, 0)
 		}
-		return out(kobj.Obj{"items": []any{}}, 0)
+		return servertest.Out(kobj.Obj{"items": []any{}}, 0)
 	})
-	opening := make(chan response, 1)
+	opening := make(chan servertest.Response, 1)
 	go func() {
-		opening <- f.post("/api/rabbitmq/open", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
+		opening <- f.Post("/api/rabbitmq/open", map[string]any{"context": "dev", "namespace": "mq", "service": "orders"})
 	}()
 	fwdWaitFor(t, "kubectl port-forward started", func() bool { return spawner.count() == 1 })
 	spawner.child(0).say("error: pods \"orders-0\" not found\nsecond line\n")
@@ -384,23 +388,23 @@ func TestEmbeddedConsoleReportsAForwardThatDoesNotStart(t *testing.T) {
 		t.Fatalf("open %d %v", r.Status, r.Value)
 	}
 	// The failed forward does not linger in Port Forwarding.
-	if items := f.get("/api/forwards").Value["items"].([]any); len(items) != 0 {
+	if items := f.Get("/api/forwards").Value["items"].([]any); len(items) != 0 {
 		t.Fatalf("lingering %v", items)
 	}
 }
 
 // --- persistence and self-healing ----------------------------------------------------------
 
-func fwdFast(f *fixture) *fwdState {
-	s := fwdStateOf(f.b)
+func fwdFast(f *servertest.Fixture) *fwdState {
+	s := stateOf(f.B)
 	s.backoff = func(int) time.Duration { return time.Millisecond }
 	s.portFree = func(int) bool { return true }
 	return s
 }
 
-func fwdSavedList(t *testing.T, f *fixture) []map[string]any {
+func fwdSavedList(t *testing.T, f *servertest.Fixture) []map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.b.dataDir, "forwards.json"))
+	data, err := os.ReadFile(filepath.Join(f.B.DataDir(), "forwards.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,9 +415,9 @@ func fwdSavedList(t *testing.T, f *fixture) []map[string]any {
 	return saved
 }
 
-func fwdItem(t *testing.T, f *fixture, id string) map[string]any {
+func fwdItem(t *testing.T, f *servertest.Fixture, id string) map[string]any {
 	t.Helper()
-	for _, it := range f.get("/api/forwards").Value["items"].([]any) {
+	for _, it := range f.Get("/api/forwards").Value["items"].([]any) {
 		if m := it.(map[string]any); m["id"] == id {
 			return m
 		}
@@ -425,7 +429,7 @@ func fwdItem(t *testing.T, f *fixture, id string) map[string]any {
 func TestForwardIsRestartedWithTheSameArgsAndLearnedPort(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	fwdFast(f)
-	created := f.post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "pods", "name": "db-0", "remotePort": 5432})
+	created := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "pods", "name": "db-0", "remotePort": 5432})
 	id := created.Value["id"].(string)
 	first := spawner.child(0)
 	if !slices.Contains(first.args, ":5432") {
@@ -449,10 +453,10 @@ func TestForwardIsRestartedWithTheSameArgsAndLearnedPort(t *testing.T) {
 
 func TestForwardShowsTheErrorUntilItIsRestarted(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
-	s := fwdStateOf(f.b)
+	s := stateOf(f.B)
 	s.backoff = func(int) time.Duration { return time.Hour }
 	s.portFree = func(int) bool { return true }
-	id := f.post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "pods", "name": "db-0", "localPort": 15432, "remotePort": 5432}).Value["id"].(string)
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "pods", "name": "db-0", "localPort": 15432, "remotePort": 5432}).Value["id"].(string)
 	child := spawner.child(0)
 	child.say("Forwarding from 127.0.0.1:15432 -> 5432\n")
 	child.say("E0101 portforward.go: lost connection to pod\n")
@@ -463,14 +467,14 @@ func TestForwardShowsTheErrorUntilItIsRestarted(t *testing.T) {
 		t.Fatalf("%v", item)
 	}
 	// The user does not wait for the backoff.
-	restarted := f.post("/api/forwards/"+id+"/restart", nil)
+	restarted := f.Post("/api/forwards/"+id+"/restart", nil)
 	if restarted.Status != 200 || restarted.Value["status"] != "starting" || restarted.Value["restarts"] != float64(1) || restarted.Value["retrying"] != nil {
 		t.Fatalf("restart %d %v", restarted.Status, restarted.Value)
 	}
 	if spawner.count() != 2 || !slices.Contains(spawner.child(1).args, "15432:5432") {
 		t.Fatalf("children %d", spawner.count())
 	}
-	if f.post("/api/forwards/nope/restart", nil).Status != 404 {
+	if f.Post("/api/forwards/nope/restart", nil).Status != 404 {
 		t.Fatal("unknown forward")
 	}
 }
@@ -478,10 +482,10 @@ func TestForwardShowsTheErrorUntilItIsRestarted(t *testing.T) {
 func TestForwardRestartKillsTheRunningChildFirst(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	fwdFast(f)
-	id := f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15433, "remotePort": 80}).Value["id"].(string)
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15433, "remotePort": 80}).Value["id"].(string)
 	first := spawner.child(0)
 	first.say("Forwarding from 127.0.0.1:15433 -> 80\n")
-	if r := f.post("/api/forwards/"+id+"/restart", nil); r.Status != 200 {
+	if r := f.Post("/api/forwards/"+id+"/restart", nil); r.Status != 200 {
 		t.Fatalf("%d %v", r.Status, r.Value)
 	}
 	if !first.wasKilled() || spawner.count() != 2 {
@@ -497,7 +501,7 @@ func TestForwardRestartKillsTheRunningChildFirst(t *testing.T) {
 func TestForwardGivesUpAfterTenConsecutiveFailures(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	fwdFast(f)
-	id := f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15434, "remotePort": 80}).Value["id"].(string)
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15434, "remotePort": 80}).Value["id"].(string)
 	for i := 0; i < 10; i++ {
 		fwdWaitFor(t, fmt.Sprintf("child %d", i), func() bool { return spawner.count() > i })
 		spawner.child(i).say(fmt.Sprintf("failure %d\n", i))
@@ -514,7 +518,7 @@ func TestForwardGivesUpAfterTenConsecutiveFailures(t *testing.T) {
 func TestForwardFailureCountResetsAfterAStableMinute(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	s := fwdFast(f)
-	id := f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15435, "remotePort": 80}).Value["id"].(string)
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15435, "remotePort": 80}).Value["id"].(string)
 	s.mu.Lock()
 	fw := s.findLocked(id)
 	fw.fails = 8
@@ -549,15 +553,15 @@ func TestForwardBackoffDoublesUpToThirtySeconds(t *testing.T) {
 func TestForwardsAreSavedRestoredAndForgotten(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	fwdFast(f)
-	id := f.post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18081, "remotePort": 80}).Value["id"].(string)
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18081, "remotePort": 80}).Value["id"].(string)
 	saved := fwdSavedList(t, f)
 	want := map[string]any{"id": id, "context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": float64(18081), "remotePort": float64(80)}
 	if len(saved) != 1 || !reflect.DeepEqual(saved[0], want) {
 		t.Fatalf("saved %v", saved)
 	}
 	// A console forward is never written.
-	s := fwdStateOf(f.b)
-	if _, err := s.start(fwdSpec{context: "dev", namespace: "apps", resource: "services", name: "console", remotePort: 15672}, 0, false); err != nil {
+	s := stateOf(f.B)
+	if _, err := s.start(Spec{Context: "dev", Namespace: "apps", Resource: "services", Name: "console", RemotePort: 15672}, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	s.persist()
@@ -566,21 +570,21 @@ func TestForwardsAreSavedRestoredAndForgotten(t *testing.T) {
 	}
 
 	// A second run of Rubban in the same data folder restores the forward on its port.
-	data, _ := os.ReadFile(filepath.Join(f.b.dataDir, "forwards.json"))
+	data, _ := os.ReadFile(filepath.Join(f.B.DataDir(), "forwards.json"))
 	g, spawner2 := fwdFixture(t, nil)
 	fwdFast(g)
-	_ = os.MkdirAll(g.b.dataDir, 0o700)
-	if err := os.WriteFile(filepath.Join(g.b.dataDir, "forwards.json"), data, 0o600); err != nil {
+	_ = os.MkdirAll(g.B.DataDir(), 0o700)
+	if err := os.WriteFile(filepath.Join(g.B.DataDir(), "forwards.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fwdStateOf(g.b).restore()
+	stateOf(g.B).restore()
 	if spawner2.count() != 1 || !reflect.DeepEqual(spawner2.child(0).args, []string{"--context=dev", "--namespace=apps", "port-forward", "services/web", "18081:80", "--address=127.0.0.1"}) {
 		t.Fatalf("restore spawned %d", spawner2.count())
 	}
 	if item := fwdItem(t, g, id); item["keep"] != true || item["status"] != "starting" {
 		t.Fatalf("%v", item)
 	}
-	if r := g.do("DELETE", "/api/forwards/"+id, nil, nil); r.Status != 200 {
+	if r := g.Do("DELETE", "/api/forwards/"+id, nil, nil); r.Status != 200 {
 		t.Fatalf("%d", r.Status)
 	}
 	if saved := fwdSavedList(t, g); len(saved) != 0 {
@@ -591,14 +595,14 @@ func TestForwardsAreSavedRestoredAndForgotten(t *testing.T) {
 
 func TestForwardRestoreKeepsAForwardWhosePortIsBusy(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
-	s := fwdStateOf(f.b)
+	s := stateOf(f.B)
 	s.portFree = func(port int) bool { return port != 5432 }
 	s.backoff = func(int) time.Duration { return time.Hour }
 	file := `[{"id":"aaaa","context":"dev","namespace":"apps","resource":"pods","name":"db-0","localPort":5432,"remotePort":5432},
 	 {"id":"bbbb","context":"dev","namespace":"apps","resource":"pods","name":"web-0","localPort":8080,"remotePort":80},
 	 {"id":"cccc","context":"dev --bad","namespace":"Apps","resource":"pods","name":"x","localPort":1,"remotePort":0}]`
-	_ = os.MkdirAll(f.b.dataDir, 0o700)
-	if err := os.WriteFile(filepath.Join(f.b.dataDir, "forwards.json"), []byte(file), 0o600); err != nil {
+	_ = os.MkdirAll(f.B.DataDir(), 0o700)
+	if err := os.WriteFile(filepath.Join(f.B.DataDir(), "forwards.json"), []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s.restore()
@@ -609,15 +613,15 @@ func TestForwardRestoreKeepsAForwardWhosePortIsBusy(t *testing.T) {
 	if spawner.count() != 1 || !slices.Contains(spawner.child(0).args, "8080:80") {
 		t.Fatalf("only the free port may start, got %d", spawner.count())
 	}
-	if len(f.get("/api/forwards").Value["items"].([]any)) != 2 {
+	if len(f.Get("/api/forwards").Value["items"].([]any)) != 2 {
 		t.Fatal("an invalid saved entry must be skipped")
 	}
 }
 
 func TestClosingTheBackendKeepsTheSavedForwards(t *testing.T) {
 	f, _ := fwdFixture(t, nil)
-	f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 18082, "remotePort": 80})
-	f.b.Close()
+	f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 18082, "remotePort": 80})
+	f.B.Close()
 	if saved := fwdSavedList(t, f); len(saved) != 1 {
 		t.Fatalf("saved %v", saved)
 	}
@@ -626,12 +630,12 @@ func TestClosingTheBackendKeepsTheSavedForwards(t *testing.T) {
 func TestConcurrentForwardRestartsStartOnlyOneNewChild(t *testing.T) {
 	f, spawner := fwdFixture(t, nil)
 	fwdFast(f)
-	id := f.post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15440, "remotePort": 80}).Value["id"].(string)
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "resource": "pods", "name": "p", "localPort": 15440, "remotePort": 80}).Value["id"].(string)
 	spawner.child(0).say("Forwarding from 127.0.0.1:15440 -> 80\n")
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); f.post("/api/forwards/"+id+"/restart", nil) }()
+		go func() { defer wg.Done(); f.Post("/api/forwards/"+id+"/restart", nil) }()
 	}
 	wg.Wait()
 	time.Sleep(50 * time.Millisecond)

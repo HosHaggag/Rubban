@@ -576,10 +576,10 @@ func init() {
 			if err != nil {
 				return nil, 0, true, err
 			}
-			opened, err := b.fwdOpenEmbedded(q.Ctx, fwdConsoleSpec{
-				fwdSpec: fwdSpec{context: kubeContext, namespace: namespace, resource: "services", name: instance.Service, remotePort: instance.Port},
-				scheme:  instance.Scheme,
-				credentials: func(ctx context.Context) (any, error) {
+			opened, err := b.openEmbeddedConsole(q.Ctx, EmbeddedConsole{
+				Context: kubeContext, Namespace: namespace, Service: instance.Service, RemotePort: instance.Port,
+				Scheme: instance.Scheme,
+				Credentials: func(ctx context.Context) (any, error) {
 					return b.rabbitCredentials(ctx, kubeContext, namespace, instance.Service)
 				},
 			})
