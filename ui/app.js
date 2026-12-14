@@ -31,6 +31,7 @@ import { volumeFill } from './volumes-core.js';
 import { diagnosisCard } from './diagnosis-view.js';
 import { explainError, clusterDown } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
+import { tabForCluster } from './tab-target.js';
 import { advisorPage } from './advisor.js';
 import { topologyPage, topologyMap, mapSupported } from './topology.js';
 import { timelinePage, focusTimeline } from './timeline.js';
@@ -1687,8 +1688,13 @@ const searchHolder = el('div', { class: 'command-resources' });
 let searchTimer = null; let searchAbort = null;
 async function openSearchResult(context, hit, newTab) {
   $('#command-dialog').close();
-  if (newTab) await newClusterTab(context);
-  else if (context !== state.context) await selectContext(context, { namespace: '*' });
+  // A result in another cluster opens in a tab of that cluster (a new one if none): switching the tab
+  // in front to it would close the cluster that tab showed.
+  if (newTab || context !== state.context) {
+    const target = newTab ? null : tabForCluster(state.tabs, context, state.active);
+    if (target) await activateTab(target);
+    else await newClusterTab(context);
+  }
   showResource({ kind: hit.kind, metadata: { name: hit.name, namespace: hit.namespace || '' } }, hit.resource);
 }
 function scheduleResourceSearch(query) {
