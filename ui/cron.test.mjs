@@ -61,3 +61,11 @@ test('the cases the old format.js evaluator was tested with', () => {
   assert.equal(iso(nextRun('0 9 * * *', from, 'Asia/Riyadh')), '2026-10-22T06:00:00.000Z', '09:00 Riyadh is 06:00 UTC');
   assert.equal(nextRun('not a cron', from), null);
 });
+
+test('a stepped day field is a restriction: with a weekday either one matches, as in the controller (D-006)', () => {
+  // 2026-12-15 is a Tuesday. "*/2" days are the 1st, 3rd, … 31st; weekday 1 is Monday.
+  assert.equal(iso(nextRun('0 0 */2 * 1', at('2026-12-15T12:00:00Z'))), '2026-12-17T00:00:00.000Z', 'the 17th is odd, so it runs although it is a Thursday');
+  assert.equal(iso(nextRun('0 0 * */2 1', at('2026-12-15T12:00:00Z'))), '2027-01-04T00:00:00.000Z', 'a stepped month is not a day field: Mondays of odd months');
+  assert.equal(iso(nextRun('0 0 */1 * 1', at('2026-12-15T12:00:00Z'))), '2026-12-21T00:00:00.000Z', '*/1 is still every day, so the weekday alone decides');
+  assert.equal(iso(nextRun('0 0 ? * 1', at('2026-12-15T12:00:00Z'))), '2026-12-21T00:00:00.000Z');
+});

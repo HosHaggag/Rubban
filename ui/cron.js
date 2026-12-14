@@ -49,7 +49,9 @@ export function parseCron(schedule) {
   const minutes = field(mi, 0, 59); const hours = field(h, 0, 23); const days = field(dom, 1, 31);
   const months = field(mo, 1, 12, MONTHS); const weekdays = field(dow, 0, 7, DAYS);
   if (!minutes || !hours || !days || !months || !weekdays) return null;
-  const star = f => f.startsWith('*') || f.startsWith('?');
+  // As the controller's parser (robfig/cron) has it: a field is unrestricted when one of its parts is
+  // * or ? with no step above 1. "*/2" is a restriction, so with a weekday it means either one.
+  const star = f => f.split(',').some(part => /^[*?](\/0*1)?$/.test(part));
   return { minutes: [...minutes].sort((a, b) => a - b), hours: [...hours].sort((a, b) => a - b), days, months, weekdays, domStar: star(dom), dowStar: star(dow) };
 }
 
