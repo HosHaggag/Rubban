@@ -3,6 +3,8 @@ package live
 import (
 	"sort"
 	"strconv"
+
+	"github.com/HosHaggag/rubban/internal/tlsinfo"
 )
 
 const lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
@@ -59,6 +61,12 @@ func Sanitize(object Object, secret bool) Object {
 					seen[k] = true
 					keys = append(keys, k)
 				}
+			}
+		}
+		// A TLS Secret carries what its certificate says, derived here; its bytes and the key do not.
+		if strOf(out["type"]) == tlsinfo.SecretType {
+			if info := tlsinfo.FromSecretData(objOf(out["data"])); info != nil {
+				out["tlsCertificate"] = info
 			}
 		}
 		delete(out, "data")

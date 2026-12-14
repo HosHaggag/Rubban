@@ -21,6 +21,7 @@ import (
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/live"
 	"github.com/HosHaggag/rubban/internal/live/livetest"
+	"github.com/HosHaggag/rubban/internal/tlsinfo/tlsinfotest"
 )
 
 // lvProxy is a proxy that points at the fake API server.
@@ -397,6 +398,35 @@ func TestLiveWatchSnapshotThenCoalescedChangesAndSecretRedaction(t *testing.T) {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("secret leaked %q in %s", leak, raw)
 		}
+	}
+	// A TLS Secret: the watch carries the certificate's derived fields, never its bytes or the key.
+	tls := tlsinfotest.New(t, "default", "shop-tls", []string{"shop.example.com"}, time.Date(2027, 3, 4, 5, 6, 7, 0, time.UTC))
+	h.api.Put("ADDED", livetest.Object(tls.Object))
+	tlsChange, _ := secrets.next(spos, func(m map[string]any) bool {
+		if m["type"] != "changes" {
+			return false
+		}
+		for _, u := range m["upserts"].([]any) {
+			if u.(map[string]any)["metadata"].(map[string]any)["name"] == "shop-tls" {
+				return true
+			}
+		}
+		return false
+	})
+	raw, _ = json.Marshal(secrets.all())
+	for _, leak := range tls.Forbidden {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("TLS secret leaked %q in the watch", leak)
+		}
+	}
+	var got map[string]any
+	for _, u := range tlsChange["upserts"].([]any) {
+		if u.(map[string]any)["metadata"].(map[string]any)["name"] == "shop-tls" {
+			got = u.(map[string]any)
+		}
+	}
+	if c, _ := got["tlsCertificate"].(map[string]any); c["notAfter"] != "2027-03-04T05:06:07Z" {
+		t.Fatalf("watch certificate %v", got)
 	}
 }
 

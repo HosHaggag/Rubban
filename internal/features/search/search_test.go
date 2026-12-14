@@ -10,6 +10,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/server/servertest"
+	"github.com/HosHaggag/rubban/internal/tlsinfo/tlsinfotest"
 
 	"github.com/HosHaggag/rubban/internal/kobj"
 )
@@ -300,5 +301,19 @@ func TestSearchValidatesItsInput(t *testing.T) {
 	}
 	if len(f.Commands()) != 0 {
 		t.Fatal("nothing may run for invalid input")
+	}
+}
+
+func TestSearchNeverReturnsTLSSecretValues(t *testing.T) {
+	tls := tlsinfotest.New(t, "shop", "shop-tls", []string{"shop.example.com"}, time.Date(2027, 3, 4, 5, 6, 7, 0, time.UTC))
+	f := searchFixture(t, &searchHandler{items: map[string][]any{"secrets": {tls.Object}}})
+	res := f.Get("/api/search?context=dev&q=shop-tls")
+	if got := results(t, res); len(got) != 1 || got[0]["name"] != "shop-tls" {
+		t.Fatalf("%v", got)
+	}
+	for _, leak := range tls.Forbidden {
+		if strings.Contains(string(res.Raw), leak) {
+			t.Fatalf("search leaks %q: %s", leak, res.Raw)
+		}
 	}
 }

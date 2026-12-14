@@ -4,6 +4,7 @@ package kobj
 
 import (
 	"encoding/json"
+	"github.com/HosHaggag/rubban/internal/tlsinfo"
 	"sort"
 	"strings"
 
@@ -79,6 +80,13 @@ func RedactSecret(item Obj) Obj {
 	}
 	if len(keys) > 0 {
 		safe["dataKeys"] = keys
+	}
+	// A TLS Secret carries what its certificate says (validity, names, issuer), derived here; the
+	// certificate bytes and the key stay behind.
+	if StrOf(item["type"]) == tlsinfo.SecretType {
+		if info := tlsinfo.FromSecretData(ObjOf(item["data"])); info != nil {
+			safe["tlsCertificate"] = info
+		}
 	}
 	if meta := ObjOf(safe["metadata"]); meta != nil {
 		if ann := ObjOf(meta["annotations"]); ann != nil && ann[LastApplied] != nil && ann[LastApplied] != "" {

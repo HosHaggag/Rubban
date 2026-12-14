@@ -19,6 +19,7 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/tlsinfo/tlsinfotest"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
 
@@ -654,5 +655,35 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 	if r := f.get("/api/watch"); r.Status != 404 {
 		// Plain GETs of WebSocket-only paths are ordinary unknown routes.
 		t.Fatalf("watch GET %d", r.Status)
+	}
+}
+
+func TestTLSSecretsShowTheirExpiryButNeverTheirValues(t *testing.T) {
+	notAfter := time.Date(2027, 3, 4, 5, 6, 7, 0, time.UTC)
+	secret := tlsinfotest.New(t, "apps", "shop-tls", []string{"shop.example.com"}, notAfter)
+	f := newFixture(t, func(args []string, _ RunOptions) Result {
+		for _, a := range args {
+			if a == "shop-tls" {
+				return out(secret.Object, 0)
+			}
+		}
+		return out(map[string]any{"kind": "SecretList", "items": []any{secret.Object}}, 0)
+	})
+	list := f.get("/api/resources?context=dev&resource=secrets")
+	one := f.get("/api/resource?context=dev&resource=secrets&name=shop-tls&namespace=apps")
+	for name, res := range map[string]response{"list": list, "details": one} {
+		for _, leak := range secret.Forbidden {
+			if strings.Contains(string(res.Raw), leak) {
+				t.Fatalf("%s leaks %q: %s", name, leak, res.Raw)
+			}
+		}
+	}
+	item := list.Value["items"].([]any)[0].(map[string]any)
+	cert, _ := item["tlsCertificate"].(map[string]any)
+	if cert["notAfter"] != "2027-03-04T05:06:07Z" || cert["selfSigned"] != true || !reflect.DeepEqual(cert["dnsNames"], []any{"shop.example.com"}) {
+		t.Fatalf("list certificate %v", item)
+	}
+	if c, _ := one.Value["tlsCertificate"].(map[string]any); c["notAfter"] != "2027-03-04T05:06:07Z" {
+		t.Fatalf("details certificate %v", one.Value)
 	}
 }
