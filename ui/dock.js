@@ -1,8 +1,8 @@
 // Bottom dock with tabbed sessions: pod/workload logs and terminals (pod exec, attach, node
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
-import { $, el, button, toast, task, socketURL, readStore, writeStore, download, state, hooks } from './kit.js';
+import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { podOf, parseFilter, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -207,18 +207,47 @@ export function openLogs(target) {
   includeInput.addEventListener('input', refilter); excludeInput.addEventListener('input', refilter);
 
   const followToggle = toggle('Follow', 'follow', 'Keep scrolling to the newest lines');
+  const copy = task(async (text, message) => { await navigator.clipboard.writeText(text); toast(message); });
+  const lineCount = text => (text.match(/\n/g) || []).length + (text && !text.endsWith('\n') ? 1 : 0);
+  const number = count => count.toLocaleString('en-US');
+  const countText = count => `${number(count)} ${count === 1 ? 'line' : 'lines'}`;
+  const setWrap = on => { options.wrap = on; output.classList.toggle('wrap', on); savePrefs(); };
+  const kubectlCommand = () => kubectlLogsCommand({ context: target.context, namespace: target.namespace, pod: target.pod, selector: target.selector, container: target.pod ? options.container : options.container || '*',
+    since: options.since, tail: options.tail, previous: options.previous, timestamps: options.timestamps, follow: options.follow, pods: pods.length });
+  const clearBuffer = () => { lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); };
+  const moreButton = el('button', { type: 'button', class: 'quiet compact dock-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More log options' }, 'More ▾');
+  moreButton.addEventListener('click', event => {
+    event.stopPropagation();
+    // Copies and Download keep the text without escape codes: the shown lines, or the whole buffer.
+    const shown = textNode.data; const all = lines.join('');
+    const menu = popupMenu(moreButton, [
+      { checkbox: true, label: 'Wrap long lines', checked: options.wrap, onChange: setWrap },
+      '-',
+      { label: `Copy shown lines (${number(lineCount(shown))})`, disabled: !shown, action: () => copy(shown, `${countText(lineCount(shown))} copied.`) },
+      { label: `Copy all lines (${number(lines.length)})`, disabled: !lines.length, action: () => copy(all, `${countText(lines.length)} copied.`) },
+      { label: 'Copy as kubectl command', action: () => copy(kubectlCommand(), 'kubectl command copied.') },
+      '-',
+      { label: 'Download shown lines', disabled: !shown, action: () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, shown) },
+      { label: 'Clear', action: clearBuffer },
+    ]);
+    moreButton.setAttribute('aria-expanded', 'true');
+    new MutationObserver((_, observer) => { if (!menu.isConnected) { moreButton.setAttribute('aria-expanded', 'false'); observer.disconnect(); } }).observe(document.body, { childList: true });
+  });
+  // Row 1 is what is fetched (the source and kubectl's arguments), row 2 how it is read (follow,
+  // filter, find), row 3 the pod legend, pattern chips and spike banner, shown only when it has any.
   const toolbar = el('div', { class: 'dock-toolbar' },
-    target.pod ? el('span', { class: 'dock-target', text: target.pod }) : el('span', { class: 'dock-target', text: `selector ${target.selector}` }), patterns.toggle,
-    containers.length || !target.pod ? containerSelect : null, sinceSelect, tailSelect,
-    toggle('Timestamps', 'timestamps', 'Prefix each line with its timestamp'),
-    target.pod ? toggle('Previous', 'previous', 'Logs of the previous terminated container') : null,
-    toggle('Wrap', 'wrap', 'Wrap long lines'), followToggle, pauseButton,
-    includeInput, excludeInput, legend, patterns.bar,
-    el('span', { class: 'spacer' }),
-    searchInput, searchCount,
-    Object.assign(button('▴', () => search(-1), 'quiet compact icon-text'), { title: 'Previous match (Shift+Enter)', ariaLabel: 'Previous match' }), Object.assign(button('▾', () => search(1), 'quiet compact icon-text'), { title: 'Next match (Enter)', ariaLabel: 'Next match' }),
-    button('Download', () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, textNode.data), 'quiet compact'),
-    button('Clear', () => { lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); }, 'quiet compact'));
+    el('div', { class: 'dock-row' },
+      el('span', { class: 'dock-target', text: target.pod || `selector ${target.selector}`, title: target.pod || `selector ${target.selector}` }), patterns.toggle,
+      containers.length || !target.pod ? containerSelect : null, sinceSelect, tailSelect,
+      target.pod ? toggle('Previous', 'previous', 'Logs of the previous terminated container') : null,
+      toggle('Timestamps', 'timestamps', 'Prefix each line with its timestamp'),
+      el('span', { class: 'spacer' }), moreButton),
+    el('div', { class: 'dock-row' },
+      followToggle, pauseButton, includeInput, excludeInput,
+      el('span', { class: 'spacer' }),
+      searchInput, searchCount,
+      Object.assign(button('▴', () => search(-1), 'quiet compact icon-text'), { title: 'Previous match (Shift+Enter)', ariaLabel: 'Previous match' }), Object.assign(button('▾', () => search(1), 'quiet compact icon-text'), { title: 'Next match (Enter)', ariaLabel: 'Next match' })),
+    el('div', { class: 'dock-row extras' }, legend, patterns.bar));
   const root = el('div', { class: 'dock-session logs' }, toolbar, output, patterns.root);
   let socket = null; let researchTimer = null;
   output.addEventListener('scroll', () => { const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40; if (!atBottom && options.follow && document.activeElement === output) { options.follow = false; followToggle.querySelector('input').checked = false; } });

@@ -122,3 +122,19 @@ test('rendering moves each line\'s colours to their offset in the shown text, sk
   assert.deepEqual(colours, [{ style: '3', start: 6, end: 10 }]);
   assert.equal(text.slice(colours[0].start, colours[0].end), 'warn');
 });
+
+test('Copy as kubectl: the command for what the dock shows', async () => {
+  const { kubectlLogsCommand } = await import('./logs-util.js');
+  assert.equal(kubectlLogsCommand({ context: 'prod-eu', namespace: 'shop', pod: 'api-7c9-x', container: 'app', since: '3600', tail: '500', timestamps: true, follow: true }),
+    'kubectl --context=prod-eu -n shop logs api-7c9-x -c app --since=1h --tail=500 --timestamps -f');
+  // One container: no -c; all containers of a pod; previous never follows; every line is kubectl's default for a pod.
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', container: '', tail: '-1', follow: true }), 'kubectl --context=c -n n logs p -f');
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', container: '*', since: '900', tail: '100', previous: true, follow: true }), 'kubectl --context=c -n n logs p --all-containers --since=15m --tail=100 --previous');
+  // A selector: prefixed, all containers, kubectl's default tail of 10 overridden, more streams than 5 allowed.
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', selector: 'app=web,tier in (a,b)', container: '*', tail: '-1', follow: true, pods: 8 }),
+    "kubectl --context=c -n n logs -l 'app=web,tier in (a,b)' --prefix --all-containers --tail=-1 -f --max-log-requests=8");
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', selector: 'app=web', container: 'app', tail: '500', follow: false, pods: 8 }), 'kubectl --context=c -n n logs -l app=web --prefix -c app --tail=500');
+  // Odd values are quoted for the shell; a time instead of a duration.
+  assert.equal(kubectlLogsCommand({ context: "it's mine", namespace: 'n', pod: 'p', sinceTime: '2026-12-15T03:12:00Z', tail: '500' }), "kubectl --context='it'\\''s mine' -n n logs p --since-time=2026-12-15T03:12:00Z --tail=500");
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', since: '90', tail: '500' }), 'kubectl --context=c -n n logs p --since=90s --tail=500');
+});

@@ -122,3 +122,28 @@ export function podsStatus(pods) {
 
 // Containers across pods, in first-seen order.
 export const containersOfPods = pods => [...new Set((pods || []).flatMap(pod => pod.containers || []))];
+
+// The `kubectl logs` command for what the dock shows. Include and Exclude are the dock's own filters,
+// not kubectl arguments, so they are left out.
+const shellQuote = value => (/^[A-Za-z0-9_./:=,@-]+$/.test(value) ? value : `'${String(value).replace(/'/g, `'\\''`)}'`);
+const sinceText = seconds => (seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`);
+export function kubectlLogsCommand({ context, namespace, pod, selector, container, since, sinceTime, tail, previous, timestamps, follow, pods = 0 }) {
+  const args = ['kubectl'];
+  if (context) args.push(`--context=${shellQuote(context)}`);
+  if (namespace) args.push('-n', shellQuote(namespace));
+  args.push('logs');
+  if (pod) args.push(shellQuote(pod));
+  else args.push('-l', shellQuote(selector || ''), '--prefix');
+  if (!container || container === '*') { if (!pod || container === '*') args.push('--all-containers'); } else args.push('-c', shellQuote(container));
+  if (sinceTime) args.push(`--since-time=${shellQuote(sinceTime)}`);
+  else if (Number(since) > 0) args.push(`--since=${sinceText(Number(since))}`);
+  // kubectl's default tail is every line for one pod but 10 for a selector.
+  if (String(tail) !== '-1') args.push(`--tail=${Number(tail)}`); else if (!pod) args.push('--tail=-1');
+  if (previous) args.push('--previous');
+  if (timestamps) args.push('--timestamps');
+  if (follow && !previous) {
+    args.push('-f');
+    if (!pod && pods > 5) args.push(`--max-log-requests=${pods}`);
+  }
+  return args.join(' ');
+}

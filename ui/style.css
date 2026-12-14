@@ -441,7 +441,13 @@ td.mono-cell{font-family:var(--mono);font-variant-ligatures:none;font-size:11px;
 .dock-body{flex:1;min-height:0;display:flex;flex-direction:column}
 .dock-session{flex:1;min-height:0;display:flex;flex-direction:column}
 .terminal-host{flex:1;min-height:0;padding:6px 10px;overflow:hidden}
-.dock-toolbar{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--line-soft);background:var(--bg);flex-wrap:wrap}
+.dock-toolbar{display:flex;flex-direction:column;gap:4px;padding:5px 10px;border-bottom:1px solid var(--line-soft);background:var(--bg)}
+.dock-row{display:flex;align-items:center;gap:6px;min-width:0}
+.dock-row>*{flex:none}
+.dock-row>.dock-target{flex:0 1 auto;min-width:0}
+.dock-row>.spacer{flex:1 1 0}
+.dock-row.extras{flex-wrap:wrap}
+.dock-row.extras:not(:has(.log-chip,.lp-chips>*,.lp-banner:not(.hidden))){display:none}
 .dock-target{font:500 11px var(--mono);font-variant-ligatures:none;color:var(--strong);margin-right:4px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dock-select{font-size:11px;padding:3px 6px;max-width:180px}
 .dock-toggle{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer;user-select:none}
