@@ -12,6 +12,7 @@ test('last run: running, succeeded, failed, never', () => {
   assert.equal(lastRun(cronJob({}, { lastScheduleTime: ago(7), lastSuccessfulTime: ago(67) })).state, 'failed');
   assert.equal(lastRun(cronJob()).state, 'never');
   assert.equal(lastRunText(cronJob({}, { lastScheduleTime: ago(7), lastSuccessfulTime: ago(67) }), NOW), 'Failed 7m ago');
+  assert.equal(lastRunText(cronJob({}, { lastScheduleTime: ago(6 * 24 * 60 + 0.3), lastSuccessfulTime: ago(7 * 24 * 60) }), NOW), 'Failed 6d ago');
 });
 
 test('a missed run counts after the larger of 5 minutes and startingDeadlineSeconds', () => {

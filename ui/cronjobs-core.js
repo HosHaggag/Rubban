@@ -4,6 +4,8 @@ import { formatDuration } from './format.js';
 
 const MINUTE = 60_000;
 const time = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : NaN; };
+// "4h 57m", but "6d" rather than "6d 16s".
+const span = ms => formatDuration(ms, { parts: ms >= 86_400_000 ? 1 : 2 });
 
 // The last run from the CronJob's status: running (a Job is active), succeeded (the last success is
 // the last schedule), failed (scheduled later than the last success and no longer active) or never.
@@ -18,7 +20,7 @@ export function lastRun(cronJob) {
 
 export function lastRunText(cronJob, now = Date.now()) {
   const run = lastRun(cronJob);
-  const ago = Number.isFinite(run.at) ? `${formatDuration(Math.max(0, now - run.at))} ago` : '';
+  const ago = Number.isFinite(run.at) ? `${span(Math.max(0, now - run.at))} ago` : '';
   return run.state === 'running' ? `Running, started ${ago}` : run.state === 'succeeded' ? `Succeeded ${ago}` : run.state === 'failed' ? `Failed ${ago}` : 'Never ran';
 }
 

@@ -1,11 +1,12 @@
 // Per-kind table columns for every resource view, including human-readable CPU and memory
 // consumption for pods, nodes, namespaces and workloads, plus custom-resource printer columns.
 import { el, badge, age, statusOf, liveKey, liveStamp, state, link, hooks } from './kit.js';
-import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, nextCronRun, jsonPath } from './format.js';
+import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, jsonPath } from './format.js';
 export { jsonPath };
 import { indexPods } from './usage.js';
 import { workloadState, replicaCounts } from './health.js';
 import { volumeFill, usedText } from './volumes-core.js';
+import { nextRunOf, lastRun, lastRunText } from './cronjobs-core.js';
 
 // ---- Kind ↔ resource mapping ------------------------------------------------------------------
 const CORE_KINDS = {
@@ -212,17 +213,12 @@ const jobColumns = ctx => [nameColumn, namespaceColumn,
   { id: 'duration', title: 'Duration', render: item => { const ms = jobDuration(item); return Number.isFinite(ms) ? formatDuration(ms) : '—'; }, sort: jobDuration },
   controlledByColumn, ...aggregateUsageColumns(ctx), ageColumn,
   { id: 'status', title: 'Status', render: item => conditionTrue(item, 'Complete') ? badge('Complete', 'good') : conditionTrue(item, 'Failed') ? badge('Failed', 'bad') : item.spec?.suspend ? badge('Suspended', 'warn') : item.status?.active ? badge('Running', 'info') : badge('Pending', 'warn'), sort: item => conditionTrue(item, 'Complete') ? 2 : conditionTrue(item, 'Failed') ? 0 : 1 }];
-export function cronNext(item) {
-  if (item.spec?.suspend) return null;
-  const tz = item.spec?.timeZone;
-  let offset = null;
-  if (tz) { try { const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(new Date()).find(p => p.type === 'timeZoneName')?.value || ''; const m = /GMT([+-])(\d{2}):?(\d{2})?/.exec(parts); offset = m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] || 0)) : 0; } catch { offset = null; } }
-  return nextCronRun(item.spec?.schedule, new Date(), { timeZoneOffsetMinutes: offset });
-}
+export function cronNext(item) { return nextRunOf(item); }
 const cronJobColumns = () => [nameColumn, namespaceColumn,
   { id: 'schedule', title: 'Schedule', class: 'mono-cell', render: item => item.spec?.schedule || '—', sort: item => item.spec?.schedule },
   { id: 'timezone', title: 'Time zone', hidden: true, render: item => item.spec?.timeZone || 'Controller local', sort: item => item.spec?.timeZone },
-  { id: 'next', title: 'Next run', render: item => { if (item.spec?.suspend) return muted('Suspended'); const next = cronNext(item); return next ? `in ${formatDuration(next.getTime() - Date.now())}` : '—'; }, sort: item => cronNext(item)?.getTime() ?? NaN, tooltip: item => cronNext(item)?.toLocaleString() || '' },
+  { id: 'lastRun', title: 'Last run', render: item => { const run = lastRun(item); const text = lastRunText(item); return run.state === 'failed' ? el('span', { class: 'bad-text', text }) : run.state === 'never' ? muted(text) : text; }, sort: item => -(lastRun(item).at || 0), tooltip: item => (item.status?.lastScheduleTime ? `Last scheduled ${new Date(item.status.lastScheduleTime).toLocaleString()}` : '') },
+  { id: 'next', title: 'Next run', render: item => { if (item.spec?.suspend) return badge('Suspended', 'warn'); const next = cronNext(item); return next ? `in ${formatDuration(next.getTime() - Date.now())}` : muted('—'); }, sort: item => cronNext(item)?.getTime() ?? NaN, tooltip: item => { const next = cronNext(item); return next ? `${next.toLocaleString()}${item.spec?.timeZone ? '' : ' (no time zone set: the controller\'s, usually UTC)'}` : item.spec?.suspend ? '' : 'The schedule or time zone is not valid'; } },
   { id: 'suspend', title: 'Suspend', render: item => item.spec?.suspend ? badge('True', 'warn') : 'False', sort: item => (item.spec?.suspend ? 1 : 0) },
   { id: 'active', title: 'Active', class: 'num', render: item => String((item.status?.active || []).length), sort: item => (item.status?.active || []).length },
   { id: 'lastSchedule', title: 'Last schedule', render: item => item.status?.lastScheduleTime ? `${age(item.status.lastScheduleTime)} ago` : '—', sort: item => -(new Date(item.status?.lastScheduleTime).getTime() || 0) },

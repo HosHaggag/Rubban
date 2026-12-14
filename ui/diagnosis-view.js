@@ -1,7 +1,8 @@
 // The "Diagnosis" card at the top of an unhealthy pod's or workload's details: what is wrong, why,
 // and the next step one click away. Fills in after the events (and nodes, when scheduling) arrive.
-import { el, button, get, toast } from './kit.js';
+import { el, button, get, toast, hooks } from './kit.js';
 import { diagnosePod, diagnosePods, diagnoseWorkload, diagnoseDeletion } from './diagnose.js';
+import { diagnoseCronJob } from './cronjobs-core.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
 import { logsFor, rollback } from './ops.js';
@@ -34,6 +35,7 @@ function actionButtons(finding, selected, pod) {
       if (revision > 1) buttons.push(button(`Roll back to revision ${revision - 1}`, () => rollback(selected, revision - 1).catch(error => toast(error.message, true)), 'compact'));
     }
   }
+  if (finding.open) buttons.push(button(finding.open.label, () => hooks.showResource(finding.open.item, finding.open.resource), 'compact'));
   return buttons;
 }
 
@@ -70,8 +72,28 @@ function deletionCard(selected) {
   return host;
 }
 
+// A CronJob: suspended, blocked by an old run, too many missed starts, a failed last run, late.
+function cronJobCard(selected) {
+  const host = el('div', { class: 'diagnosis-slot' });
+  (async () => {
+    try {
+      const { item } = selected;
+      const [jobs, events] = await Promise.all([
+        get('/api/resources', { context: selected.context, resource: 'jobs', namespace: item.metadata.namespace }).then(r => r.items || []),
+        podEvents(selected, item.metadata?.uid),
+      ]);
+      const findings = diagnoseCronJob(item, { jobs, events });
+      if (findings.length) host.replaceChildren(card(findings, selected));
+    } catch (error) {
+      if (error?.name !== 'AbortError') host.replaceChildren(el('div', { class: 'callout warn', text: `Could not diagnose: ${error.message}` }));
+    }
+  })();
+  return host;
+}
+
 export function diagnosisCard(selected) {
   const item = selected.item; const resource = selected.resource;
+  if (resource === 'cronjobs' && !item?.metadata?.deletionTimestamp) return cronJobCard(selected);
   if (item?.metadata?.deletionTimestamp && ['pods', 'namespaces', 'persistentvolumeclaims'].includes(resource)) return deletionCard(selected);
   const isPod = resource === 'pods';
   if (!isPod && !WORKLOADS.has(resource)) return null;

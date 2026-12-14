@@ -24,10 +24,10 @@ test('feeds open only after the first render of a tab on that cluster, for every
   h.store.sync(['prod']);
   assert.equal(h.feeds.length, 0);
   h.store.contextRendered('prod');
-  assert.deepEqual(h.feeds.map(f => f.resource).sort(), ['daemonsets', 'deployments', 'jobs', 'namespaces', 'nodes', 'persistentvolumeclaims', 'pods', 'statefulsets']);
+  assert.deepEqual(h.feeds.map(f => f.resource).sort(), ['cronjobs', 'daemonsets', 'deployments', 'jobs', 'namespaces', 'nodes', 'persistentvolumeclaims', 'pods', 'statefulsets']);
   assert.ok(h.feeds.every(f => f.context === 'prod' && f.namespace === '*' && f.signal instanceof AbortSignal));
   h.store.contextRendered('prod');
-  assert.equal(h.feeds.length, 8, 'rendering again does not subscribe again');
+  assert.equal(h.feeds.length, 9, 'rendering again does not subscribe again');
 });
 
 test('Argo CD applications are watched only when the cluster has them', () => {
@@ -84,7 +84,7 @@ test('a cluster whose every feed failed is one information problem, flagged when
   assert.equal(problem.severity, 'info'); assert.equal(problem.title, 'Cluster not reachable'); assert.equal(problem.credentials, true); assert.equal(problem.resource, 'cluster');
   const before = h.feeds.length;
   h.timers.filter(t => t.ms === 30_000 && t.live).slice(1).forEach(t => t.fn()); // the first 30 s timer is the clock tick
-  assert.equal(h.feeds.length, before + 8, 'every failed kind is subscribed again');
+  assert.equal(h.feeds.length, before + 9, 'every failed kind is subscribed again');
   h.feedFor('prod', 'pods').onData([]); h.flush();
   assert.deepEqual(h.store.all(), [], 'the row goes as soon as one feed works again');
 });

@@ -173,3 +173,12 @@ test('stuck deleting: pods after 10 minutes, namespaces and claims after 5', () 
   const [c] = evaluate('persistentvolumeclaims', [pvc], ctx());
   assert.equal(c.title, 'Claim stuck deleting'); assert.match(c.detail, /kubernetes\.io\/pvc-protection/);
 });
+
+test('a CronJob that missed its last run is a warning; on time or suspended it is not', () => {
+  const cron = (status, spec = {}) => ({ metadata: { name: 'report', namespace: 'jobs', creationTimestamp: ago(30 * 24 * 60 * MIN) }, spec: { schedule: '0 * * * *', ...spec }, status });
+  const late = { ...ctx(), now: Date.parse('2026-05-01T12:07:00Z') };
+  const [p] = evaluate('cronjobs', [cron({ lastScheduleTime: '2026-05-01T11:00:00Z' })], late);
+  assert.equal(p.title, 'Missed its last run'); assert.equal(p.severity, 'warning'); assert.match(p.detail, /^A run was due 7m ago; the last one started 1h 7m ago$/);
+  assert.deepEqual(evaluate('cronjobs', [cron({ lastScheduleTime: '2026-05-01T12:00:05Z' })], late), []);
+  assert.deepEqual(evaluate('cronjobs', [cron({ lastScheduleTime: '2026-05-01T11:00:00Z' }, { suspend: true })], late), []);
+});

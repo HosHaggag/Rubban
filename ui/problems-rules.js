@@ -6,6 +6,7 @@
 
 import { formatDuration } from './format.js';
 import { volumeProblem } from './volumes-core.js';
+import { missedRun } from './cronjobs-core.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -94,6 +95,12 @@ function jobProblems(job, ctx) {
   return failed?.status === 'True' ? [make(ctx, 'jobs', job, 'failed', 'warning', 'Job failed', failed.message || failed.reason || '', failed.lastTransitionTime)] : [];
 }
 
+function cronJobProblems(cronJob, ctx) {
+  const missed = missedRun(cronJob, ctx.now);
+  if (!missed) return [];
+  return [make(ctx, 'cronjobs', cronJob, 'missed', 'warning', 'Missed its last run', `A run was due ${formatDuration(missed.late)} ago${missed.last ? `; the last one started ${formatDuration(ctx.now - missed.last.getTime())} ago` : '; it has never run'}`, missed.expected.toISOString())];
+}
+
 function namespaceProblems(ns, ctx) {
   const since = time(meta(ns).deletionTimestamp);
   if (!(ctx.now - since > GRACE)) return [];
@@ -141,7 +148,7 @@ function argoProblems(app, ctx) {
 
 const RULES = {
   pods: podProblems, deployments: (i, c) => workloadProblems('deployments', i, c), statefulsets: (i, c) => workloadProblems('statefulsets', i, c),
-  daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems,
+  daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems, cronjobs: cronJobProblems,
   'applications.argoproj.io': argoProblems,
 };
 export const RESOURCES = Object.keys(RULES);
