@@ -33,6 +33,19 @@ function imagePullHint(message = '', image = '') {
   return 'Check the image name and tag, and that the nodes can reach and authenticate to the registry.';
 }
 
+// Why the runtime could not start a container's process, from the runtime's own message (StartError,
+// RunContainerError, CreateContainerError) or the process's "exec format error".
+function startHint(message = '') {
+  const target = message.match(/exec:? "?([^":\s]+)"?:/)?.[1];
+  const name = target ? `\`${target}\`` : 'The command';
+  if (/executable file not found in \$PATH/i.test(message)) return `${name} is not on the PATH inside the image. Check \`command\` and \`args\`, or that the image installs it.`;
+  if (/exec format error/i.test(message)) return 'The program was built for another CPU architecture than the node (for example an arm64 image on amd64 nodes). Use a multi-architecture image, or one built for the node.';
+  if (/unable to start container process|exec:/i.test(message) && /no such file or directory/i.test(message)) return `${name} does not exist in the image. Check \`command\` and \`args\`, the image entrypoint and the working directory.`;
+  if (/unable to start container process|exec:/i.test(message) && /permission denied/i.test(message)) return `${name} exists but cannot be executed: make it executable in the image (chmod +x), or check \`runAsUser\` and whether it sits on a read-only or noexec mount.`;
+  return '';
+}
+const runtimeText = message => message.replace(/^.*unable to start container process: /, '').replace(/: unknown$/, '');
+
 const requestsOf = pod => {
   let cpu = 0; let memory = 0;
   for (const c of pod.spec?.containers || []) { cpu += parseCPU(c.resources?.requests?.cpu) || 0; memory += parseMemory(c.resources?.requests?.memory) || 0; }
@@ -97,8 +110,11 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
     const last = restarting ? terminated : cs.lastState?.terminated;
     const spec = specOf(cs.name);
     const label = `${cs.init ? 'Init container' : 'Container'} ${cs.name}`;
+    const startMessage = (waiting && /RunContainerError|CreateContainerError/.test(waiting.reason) ? waiting.message : (waiting?.reason === 'CrashLoopBackOff' || restarting) ? last?.message : '') || '';
     if (waiting && /ImagePullBackOff|ErrImagePull|InvalidImageName/.test(waiting.reason)) {
       findings.push({ tone: 'bad', code: 'image', container: cs.name, title: 'Image cannot be pulled', text: `${label} cannot pull \`${cs.image || spec.image}\`${waiting.message ? `: ${waiting.message.replace(/^Back-off pulling image "[^"]+": ?/, '')}` : '.'}`, hints: [imagePullHint(waiting.message, cs.image || spec.image || '')], actions: ['events', 'rollback'] });
+    } else if (startHint(startMessage)) {
+      findings.push({ tone: 'bad', code: 'start', container: cs.name, title: 'The container cannot start', text: `${label} cannot start${cs.restartCount ? ` and has restarted ${cs.restartCount} time${cs.restartCount === 1 ? '' : 's'}` : ''}: ${runtimeText(startMessage)}`, hints: [startHint(startMessage)], actions: ['events', 'yaml'] });
     } else if (waiting && /CreateContainerConfigError|CreateContainerError/.test(waiting.reason)) {
       const msg = waiting.message || '';
       const missing = msg.match(/(secret|configmap) "([^"]+)" not found/i);

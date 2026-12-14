@@ -48,3 +48,31 @@ test('an old volume event that was followed by a successful mount does not count
   const [f] = diagnosePod(creating(), { events, now: NOW });
   assert.equal(f.code, 'starting');
 });
+
+const running = (cs, extra = {}) => ({ metadata: { name: 'web-1', namespace: 'shop' }, spec: { restartPolicy: 'Always', containers: [{ name: 'app', image: 'r.io/web:1' }] }, status: { phase: 'Running', conditions: [{ type: 'PodScheduled', status: 'True' }], containerStatuses: [{ name: 'app', ready: false, restartCount: 4, ...cs }], ...extra } });
+const OCI = 'failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: ';
+
+test('start: a command that is not on the PATH is named, not "exited with code 128"', () => {
+  const [f] = diagnosePod(running({ state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off 1m20s restarting failed container=app pod=web-1_shop(4f1c)' } }, lastState: { terminated: { exitCode: 128, reason: 'StartError', message: OCI + 'exec: "gunicorn": executable file not found in $PATH: unknown', finishedAt: at(40) } } }), { now: NOW });
+  assert.equal(f.code, 'start'); assert.equal(f.tone, 'bad');
+  assert.match(f.title, /cannot start/);
+  assert.match(f.hints[0], /`gunicorn` is not on the PATH/);
+  assert.match(f.text, /restarted 4 times/);
+});
+
+test('start: a missing file and a file that cannot be executed get their own advice', () => {
+  const hint = message => diagnosePod(running({ state: { waiting: { reason: 'RunContainerError', message: OCI + message } } }), { now: NOW })[0].hints[0];
+  assert.match(hint('exec: "/app/server": stat /app/server: no such file or directory: unknown'), /`\/app\/server` does not exist in the image/);
+  assert.match(hint('exec: "/entrypoint.sh": permission denied: unknown'), /`\/entrypoint\.sh` exists but cannot be executed/);
+});
+
+test('start: CreateContainerError about the command is not reported as missing configuration', () => {
+  const [f] = diagnosePod(running({ restartCount: 0, state: { waiting: { reason: 'CreateContainerError', message: 'Error: container create failed: ' + OCI.replace('failed to create containerd task: failed to create shim task: OCI runtime create failed: ', '') + 'exec: "/app/server": stat /app/server: no such file or directory' } } }), { now: NOW });
+  assert.equal(f.code, 'start');
+});
+
+test('start: an image built for another CPU is said in those words', () => {
+  const [f] = diagnosePod(running({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 255, reason: 'Error', message: 'exec /usr/local/bin/app: exec format error' } } }), { now: NOW });
+  assert.equal(f.code, 'start');
+  assert.match(f.hints[0], /another CPU architecture/);
+});
