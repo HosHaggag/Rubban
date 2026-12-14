@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { podOf, parseFilter, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, passes, readableJson, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -72,7 +72,7 @@ const SINCE = [['', 'All time'], ['300', '5 minutes'], ['900', '15 minutes'], ['
 const TAIL = [['100', '100 lines'], ['500', '500 lines'], ['1000', '1,000 lines'], ['5000', '5,000 lines'], ['-1', 'All lines']];
 export function openLogs(target) {
   const prefs = readStore('rubban.logs.options', {});
-  const options = { container: target.container || '', previous: Boolean(target.previous), timestamps: Boolean(prefs.timestamps), wrap: prefs.wrap !== false, follow: true, since: target.since || '', tail: prefs.tail || '500' };
+  const options = { container: target.container || '', previous: Boolean(target.previous), timestamps: Boolean(prefs.timestamps), wrap: prefs.wrap !== false, json: prefs.json !== false, follow: true, since: target.since || '', tail: prefs.tail || '500' };
   // The container asked for is always in the picker, even when the pod spec at hand does not list it
   // (an init container known only from its status), so the picker never shows a blank choice.
   let containers = [...new Set([...(target.containers || []), ...(target.container && target.container !== '*' ? [target.container] : [])])];
@@ -99,7 +99,7 @@ export function openLogs(target) {
   const tailSelect = el('select', { class: 'dock-select', 'aria-label': 'Lines' }, TAIL.map(([value, label]) => el('option', { value, text: label })));
   tailSelect.value = options.tail;
   const toggle = (label, key, title) => { const node = el('label', { class: 'dock-toggle', title }, el('input', { type: 'checkbox', checked: options[key] }), label); node.querySelector('input').addEventListener('change', event => { options[key] = event.target.checked; if (key === 'wrap') { output.classList.toggle('wrap', options.wrap); savePrefs(); } else if (key === 'follow') { if (options.follow) output.scrollTop = output.scrollHeight; } else { savePrefs(); connect(); } }); return node; };
-  const savePrefs = () => writeStore('rubban.logs.options', { timestamps: options.timestamps, wrap: options.wrap, tail: options.tail });
+  const savePrefs = () => writeStore('rubban.logs.options', { timestamps: options.timestamps, wrap: options.wrap, json: options.json, tail: options.tail });
   const searchInput = el('input', { type: 'search', class: 'dock-search', placeholder: 'Search logs', 'aria-label': 'Search logs' });
   const searchCount = el('span', { class: 'dock-search-count' });
   let matches = []; let matchIndex = -1;
@@ -165,10 +165,12 @@ export function openLogs(target) {
   const notePod = pod => { if (!knownPods.has(pod)) { colors.indexOf(pod); knownPods.add(pod); drawLegend(); } };
   const pauseButton = button('Pause', () => { paused = !paused; if (!paused) { if (needsFull) renderAll(); else renderTail(); } pauseLabel(); }, 'quiet compact');
   const pauseLabel = () => { pauseButton.textContent = paused ? `Resume${lines.length > rendered ? ` (${lines.length - rendered} new)` : ''}` : 'Pause'; pauseButton.classList.toggle('active', paused); };
+  // Readable JSON lines: shown as time, level, message and fields; the buffer keeps the raw lines.
+  const lineView = () => { if (!options.json) return null; const today = new Date().toISOString().slice(0, 10); return line => readableJson(line, today); };
   const clearHighlights = () => { for (const highlight of [...slotHighlights, ...ansiHighlights.values()]) highlight.clear(); };
   function renderAll() {
     needsFull = false;
-    const { text, marks, colours } = renderLines(lines, filterOptions(), lineStyles);
+    const { text, marks, colours } = renderLines(lines, filterOptions(), lineStyles, lineView());
     clearHighlights();
     textNode.data = text; rendered = lines.length;
     addMarks(marks, 0, colours);
@@ -179,7 +181,7 @@ export function openLogs(target) {
   function renderTail() {
     if (paused) { pauseLabel(); return; }
     const fresh = lines.slice(rendered); const freshStyles = lineStyles.slice(rendered); rendered = lines.length;
-    const { text, marks, colours } = renderLines(fresh, filterOptions(), freshStyles);
+    const { text, marks, colours } = renderLines(fresh, filterOptions(), freshStyles, lineView());
     if (!text) return;
     const base = textNode.length;
     textNode.appendData(text); addMarks(marks, base, colours);
@@ -208,7 +210,6 @@ export function openLogs(target) {
 
   const followToggle = toggle('Follow', 'follow', 'Keep scrolling to the newest lines');
   const copy = task(async (text, message) => { await navigator.clipboard.writeText(text); toast(message); });
-  const lineCount = text => (text.match(/\n/g) || []).length + (text && !text.endsWith('\n') ? 1 : 0);
   const number = count => count.toLocaleString('en-US');
   const countText = count => `${number(count)} ${count === 1 ? 'line' : 'lines'}`;
   const setWrap = on => { options.wrap = on; output.classList.toggle('wrap', on); savePrefs(); };
@@ -219,11 +220,13 @@ export function openLogs(target) {
   moreButton.addEventListener('click', event => {
     event.stopPropagation();
     // Copies and Download keep the text without escape codes: the shown lines, or the whole buffer.
-    const shown = textNode.data; const all = lines.join('');
+    const shownLines = lines.filter(line => passes(line, filterOptions()));
+    const shown = shownLines.join(''); const all = lines.join('');
     const menu = popupMenu(moreButton, [
       { checkbox: true, label: 'Wrap long lines', checked: options.wrap, onChange: setWrap },
+      { checkbox: true, label: 'Readable JSON lines', checked: options.json, onChange: on => { options.json = on; savePrefs(); renderAll(); } },
       '-',
-      { label: `Copy shown lines (${number(lineCount(shown))})`, disabled: !shown, action: () => copy(shown, `${countText(lineCount(shown))} copied.`) },
+      { label: `Copy shown lines (${number(shownLines.length)})`, disabled: !shown, action: () => copy(shown, `${countText(shownLines.length)} copied.`) },
       { label: `Copy all lines (${number(lines.length)})`, disabled: !lines.length, action: () => copy(all, `${countText(lines.length)} copied.`) },
       { label: 'Copy as kubectl command', action: () => copy(kubectlCommand(), 'kubectl command copied.') },
       '-',

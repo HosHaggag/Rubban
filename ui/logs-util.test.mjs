@@ -138,3 +138,47 @@ test('Copy as kubectl: the command for what the dock shows', async () => {
   assert.equal(kubectlLogsCommand({ context: "it's mine", namespace: 'n', pod: 'p', sinceTime: '2026-12-15T03:12:00Z', tail: '500' }), "kubectl --context='it'\\''s mine' -n n logs p --since-time=2026-12-15T03:12:00Z --tail=500");
   assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', since: '90', tail: '500' }), 'kubectl --context=c -n n logs p --since=90s --tail=500');
 });
+
+test('readable JSON lines: time, level, message, then the other fields', async () => {
+  const { readableJson } = await import('./logs-util.js');
+  const line = '{"ts":"2026-12-15T10:00:03.007Z","level":"warn","msg":"request served","path":"/api/orders/2","status":404,"duration_ms":5,"user":"ضيف","ctx":{"id":"a b"},"ok":true,"none":null}\n';
+  const shown = readableJson(line, '2026-12-15');
+  assert.equal(shown.text, '10:00:03.007 WARN request served path=/api/orders/2 status=404 duration_ms=5 user=ضيف ctx={"id":"a b"} ok=true none=null\n');
+  assert.deepEqual(shown.spans, [{ style: '3', start: 13, end: 17 }]);
+  // Another day keeps its date; a pod prefix and kubectl's timestamp stay in front.
+  const prefixed = readableJson('[api-1/app] 2026-12-15T10:00:04.100000000Z {"time":"2026-12-14T23:59:59Z","severity":"ERROR","message":"disk full","note":"has space"}\n', '2026-12-15');
+  assert.equal(prefixed.text, '[api-1/app] 2026-12-15T10:00:04.100000000Z 2026-12-14T23:59:59Z ERROR disk full note="has space"\n');
+  assert.equal(prefixed.text.slice(prefixed.spans[0].start, prefixed.spans[0].end), 'ERROR');
+  assert.equal(prefixed.spans[0].style, '1');
+  // pino: numeric level and epoch milliseconds; debug is muted, info has no colour.
+  const pino = readableJson('{"level":20,"time":1765792800000,"pid":7,"msg":"cache warm"}', '2025-12-15');
+  assert.equal(pino.text, '10:00:00.000 DEBUG cache warm pid=7\n');
+  assert.equal(pino.spans[0].style, 'dim');
+  assert.deepEqual(readableJson('{"level":"info","msg":"up"}').spans, []);
+  // Not JSON objects: shown as they are.
+  for (const other of ['plain text\n', '{not json}\n', '[1,2]\n', '"string"\n', '{"a":1} trailing\n']) assert.equal(readableJson(other), null, other);
+  // No well-known keys: fields only.
+  assert.equal(readableJson('{"a":1,"b":"x"}\n').text, 'a=1 b=x\n');
+});
+
+test('Include and Exclude take field=value for JSON lines, and still match text', () => {
+  const json = '[web-1/app] {"level":"error","status":500,"req":{"method":"POST"}}\n';
+  assert.equal(parseFilter('status=500').test(json), true);
+  assert.equal(parseFilter('LEVEL=Error').test(json.replace('"level"', '"LEVEL"')), true, 'values compare without case');
+  assert.equal(parseFilter('req.method=post').test(json), true, 'nested fields by path');
+  assert.equal(parseFilter('status=404').test(json), false);
+  assert.equal(parseFilter('status=404').test('GET /x status=404 1ms\n'), true, 'logfmt text still matches as text');
+  assert.equal(passes(json, { exclude: parseFilter('level=error') }), false);
+});
+
+test('readable JSON keeps a 4 MB buffer quick to redraw', async () => {
+  const { readableJson } = await import('./logs-util.js');
+  const lines = Array.from({ length: 20000 }, (_, i) => `{"ts":"2026-12-15T10:00:${String(i % 60).padStart(2, '0')}.000Z","level":"${i % 7 ? 'info' : 'warn'}","msg":"request served","path":"/api/orders/${i}","status":200,"duration_ms":${i % 90},"trace":"${'f'.repeat(120)}"}\n`);
+  assert.ok(lines.join('').length > 4000000);
+  const view = line => readableJson(line, '2026-12-15');
+  let started = performance.now(); renderLines(lines, {}, [], view); const first = performance.now() - started;
+  started = performance.now(); renderLines(lines, { include: parseFilter('orders/1') }, [], view); const again = performance.now() - started;
+  // Generous bounds for a slow CI machine; on this laptop the first draw takes about a tenth of this.
+  assert.ok(first < 1500, `first draw ${first} ms`);
+  assert.ok(again < 1000, `redraw ${again} ms`);
+});
