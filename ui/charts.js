@@ -1,7 +1,8 @@
 // Small dependency-free SVG charts for metrics: line/area series, usage meters and donuts.
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}) => { const node = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v); return node; };
-const PALETTE = ['#3d90ce', '#4caf50', '#ff9800', '#c93dce', '#e85555', '#26a69a'];
+// Series colours are the theme's tokens, so lines keep their contrast in the light theme too.
+const PALETTE = ['var(--info)', 'var(--good)', 'var(--warn)', 'var(--magenta)', 'var(--bad)', 'var(--teal)'];
 
 function niceMax(value) {
   if (!Number.isFinite(value) || value <= 0) return 1;
@@ -47,8 +48,8 @@ export function lineChart(series, { format = v => String(v), height = 150, title
       const values = s.values.filter(p => Number.isFinite(p[1]));
       if (!values.length) return;
       const line = values.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
-      if (!s.dashed && index === 0) next.append(svgEl('path', { d: `${line}L${x(values.at(-1)[0]).toFixed(1)},${y(0)}L${x(values[0][0]).toFixed(1)},${y(0)}Z`, fill: color, 'fill-opacity': '.12', stroke: 'none' }));
-      next.append(svgEl('path', { d: line, fill: 'none', stroke: color, 'stroke-width': '1.6', 'stroke-dasharray': s.dashed ? '4 3' : '', 'stroke-linejoin': 'round' }));
+      if (!s.dashed && index === 0) next.append(svgEl('path', { d: `${line}L${x(values.at(-1)[0]).toFixed(1)},${y(0)}L${x(values[0][0]).toFixed(1)},${y(0)}Z`, style: `fill:${color}`, 'fill-opacity': '.12', stroke: 'none' }));
+      next.append(svgEl('path', { d: line, fill: 'none', style: `stroke:${color}`, 'stroke-width': '1.6', 'stroke-dasharray': s.dashed ? '4 3' : '', 'stroke-linejoin': 'round' }));
     });
     cursor = svgEl('line', { y1: pad.t, y2: height - pad.b, class: 'chart-cursor', visibility: 'hidden' });
     next.append(cursor);

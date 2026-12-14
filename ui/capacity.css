@@ -39,7 +39,7 @@
 .cap-verdict.caution{border-color:var(--warn)}
 .cap-verdict.unsafe{border-color:var(--bad)}
 .cap-verdict-head{display:block;font-size:13.5px;color:var(--strong);font-weight:600;line-height:1.45}
-.cap-verdict.safe .cap-verdict-head{color:var(--good)}
+.cap-verdict.safe .cap-verdict-head{color:var(--good-text)}
 .cap-verdict.unsafe .cap-verdict-head{color:var(--bad-text)}
 .cap-verdict.caution .cap-verdict-head{color:var(--warn-text)}
 .cap-verdict ul{margin:6px 0 0;padding-left:18px;color:var(--text);font-size:12px;line-height:1.65}

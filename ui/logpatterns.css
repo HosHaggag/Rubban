@@ -60,7 +60,7 @@
 .lp-var{color:var(--magenta);background:color-mix(in srgb,var(--magenta) 14%,transparent);border-radius:3px;padding:0 2px;font-weight:500}
 .lp-tag{display:inline-block;border-radius:3px;padding:0 5px;margin-right:6px;font:600 9.5px/16px var(--font);vertical-align:1px;white-space:nowrap}
 .lp-tag.new{background:color-mix(in srgb,var(--info) 18%,transparent);color:var(--info-text)}
-.lp-tag.spike{background:var(--bad);color:var(--on-accent)}
+.lp-tag.spike{background:var(--bad);color:var(--on-status)}
 
 .lp-count{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-variant-numeric:tabular-nums}
 .lp-count-n{color:var(--strong);font-weight:500}

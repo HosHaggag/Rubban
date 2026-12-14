@@ -4,7 +4,7 @@
 .fleet-counts{display:flex;flex-wrap:wrap;gap:8px}
 .fleet-count{border:1px solid var(--line-strong);border-radius:11px;padding:2px 11px;font-size:11.5px;font-weight:400;background:transparent;color:var(--muted)}
 .fleet-count strong{font-weight:600;color:var(--strong);font-variant-numeric:tabular-nums}
-.fleet-count.sync strong{color:var(--good)}
+.fleet-count.sync strong{color:var(--good-text)}
 .fleet-count.drift strong{color:var(--warn-text)}
 .fleet-count.missing strong{color:var(--cell)}
 .fleet-count.scale strong{color:var(--info-text)}
@@ -65,7 +65,7 @@
 .fleet-pill.drift{border-color:var(--warn);color:var(--warn-text);background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .fleet-pill.missing{border-color:var(--line-strong);color:var(--cell)}
 .fleet-pill.scale{border-color:var(--info);color:var(--info-text)}
-.fleet-pill.sync{border-color:transparent;color:var(--good)}
+.fleet-pill.sync{border-color:transparent;color:var(--good-text)}
 .fleet-extra{font-size:10.5px;margin-left:6px}
 .fleet-action{text-align:right}
 .fleet-col-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

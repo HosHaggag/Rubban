@@ -37,7 +37,7 @@
 .tone-warn .rollout-dot{background:var(--warn)}
 .tone-bad .rollout-dot{background:var(--bad)}
 .rollout-state{color:var(--strong);font-weight:600;white-space:nowrap}
-.tone-good .rollout-state{color:var(--good)}
+.tone-good .rollout-state{color:var(--good-text)}
 .tone-warn .rollout-state{color:var(--warn-text)}
 .tone-bad .rollout-state{color:var(--bad-text)}
 .rollout-when{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

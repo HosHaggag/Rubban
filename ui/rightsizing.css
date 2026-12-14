@@ -29,7 +29,7 @@
 .rs-chip.on.over{color:var(--warn-text);border-color:var(--warn)}
 .rs-chip.on.under{color:var(--bad-text);border-color:var(--bad)}
 .rs-chip.on.none{color:var(--info-text);border-color:var(--info)}
-.rs-chip.on.ok{color:var(--good);border-color:var(--good)}
+.rs-chip.on.ok{color:var(--good-text);border-color:var(--good)}
 .rs-chip-count{font-size:10.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 .rs-chip.on .rs-chip-count{color:inherit}
 
@@ -58,7 +58,7 @@
 .rs-meter .meter-fill[data-level="warn"]{background:var(--warn)}
 .rs-meter .meter-mark.request{background:var(--strong)}
 .rs-table td.rs-rec-col{min-width:170px;max-width:280px;font-size:11.5px;line-height:1.4}
-.rs-save{color:var(--good);font-variant-numeric:tabular-nums}
+.rs-save{color:var(--good-text);font-variant-numeric:tabular-nums}
 .rs-cost-up{color:var(--warn-text);font-variant-numeric:tabular-nums}
 .rs-actions-col{width:1%;white-space:nowrap}
 .rs-row-actions{display:inline-flex;align-items:center;gap:2px}
