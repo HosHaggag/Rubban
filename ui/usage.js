@@ -152,3 +152,19 @@ export function indexPods(podList) {
     },
   };
 }
+
+// The n items with the largest value, largest first, in one pass: sorting thousands of pods to keep
+// ten, with a lookup per comparison, was most of the Overview's cost on a big cluster.
+export function topBy(items, valueOf, n = 10) {
+  const top = [];
+  for (const item of items) {
+    const value = valueOf(item);
+    if (!Number.isFinite(value)) continue;
+    if (top.length === n && value <= top[n - 1].value) continue;
+    let at = top.length;
+    while (at > 0 && top[at - 1].value < value) at--;
+    top.splice(at, 0, { item, value });
+    if (top.length > n) top.pop();
+  }
+  return top.map(entry => entry.item);
+}

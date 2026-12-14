@@ -177,3 +177,12 @@ After that the next item, the sort of the list on each batch, costs under 20 ms 
 left alone. The Capacity and Rightsizing views had the same pattern and were fixed the same night
 (see the changelog). The cold first load of 10,000 pods (4 to 5 s) is the backend's list through
 `kubectl proxy` plus `encoding/json` decoding, which the Go benchmarks above already describe.
+
+The Overview, Rubban's landing page, had the same problem in a sharper form: at 10,000 pods it
+was busy 2.1–2.2 s of every 5 s. Its top-ten CPU and memory tables sorted every measured pod with
+a usage lookup inside each comparison (1,050 ms per 5 s); they now keep the top ten in one pass
+(`topBy`), and the page redraws at most once a second instead of four times. Idle long tasks:
+2,113 / 2,200 / 2,208 ms per 5 s before, 482 / 719 / 645 after. What is left is the per-redraw
+walk over every pod for the status counts, the namespace table and the issues list (about 120 ms
+a second), measured in the same profile; the Topology and Workloads overview views cost
+400–800 ms per 5 s at this size and are the next candidates.

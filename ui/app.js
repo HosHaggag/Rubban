@@ -1,5 +1,5 @@
 import { $, state, hooks, makeForm, modal, el, button, badge, actions, info, loading, toast, task, api, get, post, clusterQuery, targetOf, socketURL, readStore, writeStore, age, statusOf, liveKey, liveStamp, table, page, panel, empty, displayError, dl, link, MOD } from './kit.js';
-import { createUsage } from './usage.js';
+import { createUsage, topBy } from './usage.js';
 import { applyTheme, storedTheme, THEMES } from './theme.js';
 import { renderCluster, openSwitcher, clustersPage, importPanels, infoFor, labelFor, envFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
@@ -959,10 +959,9 @@ async function overview() {
       if (historyKey !== 'no-nodes') { historyKey = 'no-nodes'; historyHost.replaceChildren(el('p', { class: 'list-note', text: 'Usage over time also needs the node list.' })); }
     }
     if (pods && (nodes || errors.has('nodes'))) {
-      const measuredPods = pods.filter(p => usage.pod(p));
       topCtx.setPods(pods);
-      topCPU.update([...measuredPods].sort((a, b) => usage.pod(b).cpu - usage.pod(a).cpu).slice(0, 10));
-      topMemory.update([...measuredPods].sort((a, b) => usage.pod(b).memory - usage.pod(a).memory).slice(0, 10));
+      topCPU.update(topBy(pods, p => usage.pod(p)?.cpu ?? NaN, 10));
+      topMemory.update(topBy(pods, p => usage.pod(p)?.memory ?? NaN, 10));
       namespacesView.update(namespaceRows(pods));
     }
     if ((nodes || errors.has('nodes')) && pods && events) {
@@ -979,7 +978,8 @@ async function overview() {
     notes.replaceChildren(...(messages.length ? [info(messages.join(' · '), 'warn')] : []));
   }
   let pending = null;
-  const schedule = () => { if (!pending) pending = setTimeout(() => { pending = null; update(); }, 250); };
+  // A dashboard over every pod: at most one redraw a second on a busy cluster.
+  const schedule = () => { if (!pending) pending = setTimeout(() => { pending = null; update(); }, 1000); };
   signal.addEventListener('abort', () => clearTimeout(pending), { once: true });
   roleFilter.addEventListener('change', () => { writeStore('rubban.overview.nodes', roleFilter.value); historyKey = ''; update(); });
   const resync = consumeResync();
