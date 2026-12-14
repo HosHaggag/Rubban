@@ -25,6 +25,7 @@ test('detail text and the minimum query length', () => {
   assert.equal(resultDetail({ namespace: 'shop', status: 'Running 1/1' }), 'shop · Running 1/1');
   assert.equal(resultDetail({ status: 'Active' }), 'Active');
   assert.equal(resultDetail({}), '');
+  assert.equal(resultDetail({ namespace: 'shop', status: 'Running 1/1', matched: 'IP 10.4.2.17' }), 'IP 10.4.2.17 · shop · Running 1/1');
   assert.equal(searchable('p'), false);
   assert.equal(searchable(' p '), false);
   assert.equal(searchable('pa'), true);

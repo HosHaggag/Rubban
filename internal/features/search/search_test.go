@@ -317,3 +317,46 @@ func TestSearchNeverReturnsTLSSecretValues(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFindsPodsNodesAndServicesByAddressAndWorkloadsByImage(t *testing.T) {
+	podSpec := func(ip, image string) map[string]any {
+		return map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "app", "image": image}}}, "status": map[string]any{"phase": "Running", "podIP": ip, "podIPs": []any{map[string]any{"ip": ip}}}}
+	}
+	h := &searchHandler{items: map[string][]any{
+		"pods":        {item("payments-api-7d4b9c-x2k9p", "shop", nil, podSpec("10.4.2.17", "registry.example.com/team/payments:4.3.0")), item("web-10-4-2-17", "shop", nil, podSpec("10.9.9.9", "nginx:1.27"))},
+		"deployments": {item("checkout", "shop", nil, map[string]any{"spec": map[string]any{"replicas": 1.0, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "app", "image": "registry.example.com/team/payments:4.3.0"}}}}}})},
+		"cronjobs":    {item("nightly", "shop", nil, map[string]any{"spec": map[string]any{"jobTemplate": map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "job", "image": "registry.example.com/team/payments:4.3.0"}}}}}}}})},
+		"services":    {item("payments", "shop", nil, map[string]any{"spec": map[string]any{"clusterIP": "10.96.0.42", "clusterIPs": []any{"10.96.0.42"}}})},
+		"nodes":       {item("node-1", "", nil, map[string]any{"status": map[string]any{"addresses": []any{map[string]any{"type": "InternalIP", "address": "10.0.1.5"}, map[string]any{"type": "Hostname", "address": "node-1.internal"}}}})},
+		"secrets":     {item("tls", "shop", nil, map[string]any{"data": map[string]any{"ip": "MTAuNC4yLjE3"}, "metadata": map[string]any{"name": "tls", "namespace": "shop", "annotations": map[string]any{"ip": "10.4.2.17"}}})},
+	}}
+	f := searchFixture(t, h)
+	byIP := results(t, f.Get("/api/search?context=dev&q=10.4.2.17"))
+	if len(byIP) != 1 || byIP[0]["name"] != "payments-api-7d4b9c-x2k9p" || byIP[0]["matched"] != "IP 10.4.2.17" {
+		t.Fatalf("by pod IP %v", byIP)
+	}
+	if got := results(t, f.Get("/api/search?context=dev&q=10.96.0.42")); len(got) != 1 || got[0]["kind"] != "Service" || got[0]["matched"] != "IP 10.96.0.42" {
+		t.Fatalf("by cluster IP %v", got)
+	}
+	if got := results(t, f.Get("/api/search?context=dev&q=10.0.1.5")); len(got) != 1 || got[0]["kind"] != "Node" {
+		t.Fatalf("by node address %v", got)
+	}
+	byImage := results(t, f.Get("/api/search?context=dev&q=payments:4.3"))
+	names := []string{}
+	for _, r := range byImage {
+		names = append(names, fmt.Sprint(r["kind"], "/", r["name"], " ", r["matched"]))
+	}
+	// Same rank: shorter names first, as for name matches.
+	want := []string{"CronJob/nightly image …/team/payments:4.3.0", "Deployment/checkout image …/team/payments:4.3.0", "Pod/payments-api-7d4b9c-x2k9p image …/team/payments:4.3.0"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("by image %v", names)
+	}
+	// A name match ranks above an address match, and Secrets are found by name only.
+	mixed := results(t, f.Get("/api/search?context=dev&q=payments"))
+	if mixed[0]["name"] != "payments" || mixed[0]["matched"] != nil {
+		t.Fatalf("name first %v", mixed)
+	}
+	if got := results(t, f.Get("/api/search?context=dev&q=10.4.2")); len(got) != 1 || got[0]["name"] != "payments-api-7d4b9c-x2k9p" {
+		t.Fatalf("an address prefix finds the pod, the secret's annotation does not count: %v", got)
+	}
+}

@@ -5,6 +5,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -54,6 +55,11 @@ type searchEntry struct {
 	Name      string `json:"name"`
 	App       string `json:"app,omitempty"`
 	Status    string `json:"status,omitempty"`
+	// Matched says what matched when it was not the name: "IP 10.4.2.17", "image …/payments:4.3.0".
+	Matched string `json:"matched,omitempty"`
+	// Addresses (pod, node and Service IPs) and images, searched after the names; never sent.
+	addresses []string
+	images    []string
 }
 
 type kindIndex struct {
@@ -200,9 +206,79 @@ func entriesOf(k searchKind, doc kobj.Obj) []searchEntry {
 		if app == "" {
 			app = kobj.StrOf(labels["app.kubernetes.io/name"])
 		}
-		out = append(out, searchEntry{Resource: k.resource, Kind: k.kind, Namespace: kobj.StrOf(meta["namespace"]), Name: name, App: app, Status: searchStatus(k.resource, item)})
+		e := searchEntry{Resource: k.resource, Kind: k.kind, Namespace: kobj.StrOf(meta["namespace"]), Name: name, App: app, Status: searchStatus(k.resource, item)}
+		e.addresses, e.images = addressesOf(k.resource, item), imagesOf(k.resource, item)
+		out = append(out, e)
 	}
 	return out
+}
+
+// addressesOf lists the IPs a person may paste from a log line: a pod's IPs, a node's addresses, a
+// Service's cluster, external and load-balancer addresses. Secrets and the rest have none.
+func addressesOf(resource string, item kobj.Obj) []string {
+	spec, status := kobj.ObjOf(item["spec"]), kobj.ObjOf(item["status"])
+	var out []string
+	add := func(v any) {
+		if s := kobj.StrOf(v); s != "" && s != "None" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	switch resource {
+	case "pods":
+		add(status["podIP"])
+		for _, ip := range kobj.ListOf(status["podIPs"]) {
+			add(kobj.ObjOf(ip)["ip"])
+		}
+	case "nodes":
+		for _, a := range kobj.ListOf(status["addresses"]) {
+			add(kobj.ObjOf(a)["address"])
+		}
+	case "services":
+		add(spec["clusterIP"])
+		for _, ip := range kobj.ListOf(spec["clusterIPs"]) {
+			add(ip)
+		}
+		for _, ip := range kobj.ListOf(spec["externalIPs"]) {
+			add(ip)
+		}
+		for _, in := range kobj.ListOf(kobj.ObjOf(status["loadBalancer"])["ingress"]) {
+			add(kobj.ObjOf(in)["ip"])
+			add(kobj.ObjOf(in)["hostname"])
+		}
+	}
+	return out
+}
+
+// imagesOf lists the container images of a pod or a workload's pod template.
+func imagesOf(resource string, item kobj.Obj) []string {
+	podSpec := kobj.ObjOf(item["spec"])
+	switch resource {
+	case "pods":
+	case "deployments", "statefulsets", "daemonsets", "jobs":
+		podSpec = kobj.ObjOf(kobj.ObjOf(podSpec["template"])["spec"])
+	case "cronjobs":
+		podSpec = kobj.ObjOf(kobj.ObjOf(kobj.ObjOf(kobj.ObjOf(podSpec["jobTemplate"])["spec"])["template"])["spec"])
+	default:
+		return nil
+	}
+	var out []string
+	for _, field := range []string{"containers", "initContainers"} {
+		for _, c := range kobj.ListOf(podSpec[field]) {
+			if img := kobj.StrOf(kobj.ObjOf(c)["image"]); img != "" && !slices.Contains(out, img) {
+				out = append(out, img)
+			}
+		}
+	}
+	return out
+}
+
+// shortImage keeps the last two path parts of a long image name: "…/team/payments:4.3.0".
+func shortImage(image string) string {
+	parts := strings.Split(image, "/")
+	if len(parts) <= 2 {
+		return image
+	}
+	return "…/" + strings.Join(parts[len(parts)-2:], "/")
 }
 
 // indexOf returns the (at most 20 s old) name index of one kind. Concurrent callers share one list.
@@ -244,8 +320,10 @@ func matchRank(text, needle string) int {
 	return rank
 }
 
-// rankEntry scores an entry (lower is better): a name match beats a label match of the same quality.
-func rankEntry(e searchEntry, needle string) int {
+// rankEntry scores an entry (lower is better): a name match beats a label match of the same quality
+// (0 to 5); an address that equals or starts with the text comes next (6), an image last (7 to 9).
+// matched says what matched when it was not the name or the app label.
+func rankEntry(e searchEntry, needle string) (rank int, matched string) {
 	best := -1
 	if r := matchRank(strings.ToLower(e.Name), needle); r >= 0 {
 		best = r * 2
@@ -255,7 +333,20 @@ func rankEntry(e searchEntry, needle string) int {
 			best = r*2 + 1
 		}
 	}
-	return best
+	if best >= 0 {
+		return best, ""
+	}
+	for _, a := range e.addresses {
+		if strings.HasPrefix(strings.ToLower(a), needle) {
+			return 6, "IP " + a
+		}
+	}
+	for _, img := range e.images {
+		if r := matchRank(strings.ToLower(img), needle); r >= 0 {
+			return 7 + r, "image " + shortImage(img)
+		}
+	}
+	return -1, ""
 }
 
 type searchHit struct {
@@ -271,7 +362,8 @@ func searchEntries(entries [][]searchEntry, query string, limit int) ([]searchEn
 	var hits []searchHit
 	for order, list := range entries {
 		for _, e := range list {
-			if r := rankEntry(e, needle); r >= 0 {
+			if r, matched := rankEntry(e, needle); r >= 0 {
+				e.Matched = matched
 				hits = append(hits, searchHit{e, r, order})
 			}
 		}

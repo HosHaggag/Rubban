@@ -15,6 +15,7 @@ export function groupByKind(results) {
 }
 
 // The small text under a result: namespace and status.
-export const resultDetail = result => [result.namespace, result.status].filter(Boolean).join(' · ');
+// What matched (an IP or an image) leads when it was not the name.
+export const resultDetail = result => [result.matched, result.namespace, result.status].filter(Boolean).join(' · ');
 
 export const searchable = query => query.trim().length >= 2;
