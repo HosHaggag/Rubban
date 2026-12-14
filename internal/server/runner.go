@@ -52,11 +52,18 @@ type processes struct {
 
 func (p *processes) add(proc *os.Process) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	if p.done {
+		p.mu.Unlock()
+		// Close has already ended the others: a child that started while it ran must not outlive it.
+		// (Kill may start taskkill on Windows, so not under the lock.)
+		procutil.Kill(proc)
+		return
+	}
 	if p.set == nil {
 		p.set = map[*os.Process]struct{}{}
 	}
 	p.set[proc] = struct{}{}
+	p.mu.Unlock()
 }
 
 func (p *processes) remove(proc *os.Process) {
