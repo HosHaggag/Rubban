@@ -141,3 +141,11 @@ test('jobs: past the backoff limit or the deadline', () => {
   assert.equal(deadline.code, 'job-deadline');
   assert.match(deadline.text, /600 s/);
 });
+
+test('scheduling: the scheduler\'s reasons are listed one per line, with the change that helps most', () => {
+  const pending = { metadata: { name: 'web-1', namespace: 'shop' }, spec: { containers: [{ name: 'app', resources: { requests: { cpu: '500m' } } }] }, status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: '0/5 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 4 Insufficient cpu. preemption: 0/5 nodes are available: 1 Preemption is not helpful for scheduling, 4 No preemption victims found for incoming pod.' }] } };
+  const nodes = [{ status: { allocatable: { cpu: '4', memory: '16Gi' } } }];
+  const [f] = diagnosePod(pending, { nodes, now: NOW });
+  assert.equal(f.code, 'unschedulable');
+  assert.deepEqual(f.hints, ['4 of 5 nodes: not enough free CPU for its requests', '1 of 5 nodes: a taint it does not tolerate (node-role.kubernetes.io/control-plane)', 'The biggest group (4 of 5 nodes): Lower its CPU request, free CPU (scale something down) or add nodes. The other nodes have other reasons, listed above.']);
+});

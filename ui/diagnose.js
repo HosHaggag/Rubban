@@ -1,6 +1,7 @@
 // Plain-language diagnosis of why a pod (or a workload's pods) is not healthy: what is wrong, the
 // most likely cause and what to do next. Pure: works on Kubernetes objects and events, no DOM.
 import { parseCPU, parseMemory, formatCPU, formatBytes } from './format.js';
+import { schedulingReasons, reasonLine } from './scheduling.js';
 
 const SIGNALS = { 137: 'SIGKILL', 143: 'SIGTERM', 139: 'SIGSEGV', 134: 'SIGABRT' };
 const ago = (time, now) => {
@@ -65,6 +66,16 @@ function schedulingFinding(pod, condition, nodes) {
   if (/unbound immediate PersistentVolumeClaims|persistentvolumeclaim .* not found|volume node affinity/i.test(message)) hints.push('It waits for a volume: the PersistentVolumeClaim is not bound (check its StorageClass) or the volume lives in another zone.');
   if (/didn't have free ports|port/i.test(message) && /free ports/i.test(message)) hints.push('It needs a host port that is already taken on every node.');
   if (/Too many pods/i.test(message)) hints.push('The nodes are at their pod limit: add nodes or raise maxPods.');
+  // The scheduler's own reasons, one plain line each with how many nodes it rules out, and the one
+  // change that would help most. A request no node can ever fit stays first: nothing else matters then.
+  const parsed = schedulingReasons(message);
+  if (parsed?.reasons.length) {
+    const never = hints.filter(h => /no node can ever fit|but the largest node has only/.test(h));
+    const lines = parsed.reasons.map(reason => reasonLine(reason, parsed.total));
+    hints.length = 0;
+    hints.push(...never, ...lines);
+    if (parsed.advice && !never.length) hints.push(parsed.advice);
+  }
   if (!hints.length) hints.push('The scheduler could not place it yet. Its message above names the reason for each node.');
   return { tone: 'bad', code: 'unschedulable', title: 'Cannot be scheduled', text: message || 'No node can run this pod.', hints, actions: ['events'] };
 }
