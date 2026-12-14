@@ -7,6 +7,7 @@ import { indexPods } from './usage.js';
 import { workloadState, replicaCounts } from './health.js';
 import { volumeFill, usedText } from './volumes-core.js';
 import { nextRunOf, lastRun, lastRunText } from './cronjobs-core.js';
+import { certExpiry } from './certs-core.js';
 
 // ---- Kind ↔ resource mapping ------------------------------------------------------------------
 const CORE_KINDS = {
@@ -274,10 +275,22 @@ const namespaceColumns = ctx => [nameColumn,
 const configMapColumns = () => [nameColumn, namespaceColumn,
   { id: 'keys', title: 'Keys', class: 'wrap', render: item => joinLimited([...Object.keys(item.data || {}), ...Object.keys(item.binaryData || {})], 4) || '—', sort: item => Object.keys(item.data || {}).length },
   labelsColumn, ageColumn];
+// A TLS Secret's certificate expiry: "in 41 days", amber within 14 days, red within 3 or expired.
+export function certCell(info) {
+  const expiry = certExpiry(info?.notAfter);
+  if (!expiry) return info?.error ? muted('unreadable') : muted('—');
+  const text = expiry.ms < 0 ? expiry.text.replace(/^expired/, 'Expired') : expiry.text.replace(/^expires /, '');
+  return el('span', { class: expiry.level === 'critical' ? 'bad-text' : expiry.level === 'warning' ? 'warn-text' : '', text });
+}
+function certTooltip(info) {
+  if (!info?.notAfter) return info?.error || '';
+  return [`Valid until ${new Date(info.notAfter).toLocaleString()}`, info.dnsNames?.length ? `Names: ${info.dnsNames.join(', ')}` : '', info.subject ? `Subject: ${info.subject}` : '', info.issuer ? `Issuer: ${info.issuer}${info.selfSigned ? ' (self-signed)' : ''}` : ''].filter(Boolean).join('\n');
+}
 const secretColumns = () => [nameColumn, namespaceColumn,
   { id: 'labels', title: 'Labels', class: 'wrap', render: item => joinLimited(Object.entries(item.metadata?.labels || {}).map(([k, v]) => `${k}=${v}`), 2) || '—' },
   { id: 'keys', title: 'Keys', class: 'wrap', render: item => joinLimited(item.dataKeys || [], 4) || '—', sort: item => (item.dataKeys || []).length },
   { id: 'type', title: 'Type', render: item => item.type || 'Opaque', sort: item => item.type },
+  { id: 'expires', title: 'Expires', render: item => certCell(item.tlsCertificate), sort: item => certExpiry(item.tlsCertificate?.notAfter)?.at ?? NaN, tooltip: item => certTooltip(item.tlsCertificate) },
   ageColumn];
 function quotaUsage(item) {
   const hard = item.status?.hard || item.spec?.hard || {}; const used = item.status?.used || {};

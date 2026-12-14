@@ -1,6 +1,6 @@
 // The problems inbox: one set of live feeds per cluster that has a tab open, judged by problems-rules.js.
 // No DOM here; app.js passes liveList in and draws the result.
-import { RESOURCES, evaluate, bySeverity, counts } from './problems-rules.js';
+import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts } from './problems-rules.js';
 
 const DEBOUNCE_MS = 200;
 const TICK_MS = 30_000;
@@ -10,7 +10,7 @@ const SNOOZE_KEY = 'rubban.problems.snoozed';
 const VOLUMES_MS = 60_000;
 
 
-export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = () => false, readStore = (key, fallback) => fallback, writeStore = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onChange = () => {} }) {
+export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = () => false, hasCertManager = () => false, readStore = (key, fallback) => fallback, writeStore = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onChange = () => {} }) {
   const entries = new Map(); // context -> { abort, raw: Map(resource -> items), seen: Map(id -> ms), errors: Map(resource -> error), subscribed, problems, retry: Map }
   const rendered = new Set();
   let wanted = new Set();
@@ -24,7 +24,8 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     if (!entry) return;
     const asked = new Set();
     const at = now();
-    const ctx = { context, now: at, volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
+    const owned = new Set((entry.raw.get('certificates.cert-manager.io') || []).map(cert => `${cert.metadata?.namespace}/${cert.spec?.secretName}`));
+    const ctx = { context, now: at, ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
     const problems = [];
     for (const [resource, items] of entry.raw) problems.push(...evaluate(resource, items, ctx));
     for (const id of [...entry.seen.keys()]) if (!asked.has(id)) entry.seen.delete(id);
@@ -46,7 +47,7 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
   function schedule() { if (!debounce) debounce = setTimer(() => { debounce = null; recomputeAll(); }, DEBOUNCE_MS); }
 
   function subscribe(context, entry, resource) {
-    liveList({ resource, context, namespace: '*', signal: entry.abort.signal,
+    liveList({ resource, context, namespace: '*', ...(RESOURCE_OPTIONS[resource] || {}), signal: entry.abort.signal,
       onData: items => { entry.errors.delete(resource); entry.raw.set(resource, items); schedule(); },
       onError: error => {
         entry.errors.set(resource, { message: error?.message || 'Unknown error', code: error?.code, status: error?.status });
@@ -76,6 +77,7 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     pollVolumes(context, entry);
     for (const resource of RESOURCES) {
       if (resource === 'applications.argoproj.io') { if (!hasArgo(context)) continue; entry.argo = true; }
+      if (resource === 'certificates.cert-manager.io') { if (!hasCertManager(context)) continue; entry.certManager = true; }
       entry.subscribed++;
       subscribe(context, entry, resource);
     }
@@ -97,6 +99,7 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
       for (const context of wanted) if (rendered.has(context) && !entries.has(context)) { start(context); changed = true; }
       // Argo CD may have been discovered after the feeds started.
       for (const [context, entry] of entries) if (hasArgo(context) && !entry.argo) { entry.argo = true; entry.subscribed++; subscribe(context, entry, 'applications.argoproj.io'); }
+      for (const [context, entry] of entries) if (hasCertManager(context) && !entry.certManager) { entry.certManager = true; entry.subscribed++; subscribe(context, entry, 'certificates.cert-manager.io'); }
       if (changed) { lastSignature = signature(); onChange(); }
       if (entries.size && !tickTimer) tickTimer = setTimer(function tick() { recomputeAll(); tickTimer = entries.size ? setTimer(tick, TICK_MS) : null; }, TICK_MS);
     },

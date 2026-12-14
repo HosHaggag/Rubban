@@ -7,6 +7,7 @@
 import { formatDuration, parseQuantity, formatCPU, formatBytes } from './format.js';
 import { volumeProblem } from './volumes-core.js';
 import { missedRun } from './cronjobs-core.js';
+import { secretCertProblem, certificateProblem } from './certs-core.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -122,6 +123,18 @@ function quotaProblems(quota, ctx) {
   return [make(ctx, 'resourcequotas', quota, 'quota', full ? 'critical' : 'warning', full ? 'Quota used up' : 'Quota almost used up', rows.map(text).join(' · ').slice(0, 400))];
 }
 
+// TLS Secrets (the feed asks for type=kubernetes.io/tls only). A Secret that a cert-manager Certificate
+// writes is reported through the Certificate instead (ctx.ownedByCertificate).
+function secretProblems(secret, ctx) {
+  if (ctx.ownedByCertificate?.(meta(secret).namespace, meta(secret).name)) return [];
+  const p = secretCertProblem(secret, ctx.now);
+  return p ? [make(ctx, 'secrets', secret, 'certificate', p.severity, p.title, p.detail, secret.tlsCertificate?.notAfter || null)] : [];
+}
+function certificateProblems(cert, ctx) {
+  const p = certificateProblem(cert, ctx.now);
+  return p ? [make(ctx, 'certificates.cert-manager.io', cert, 'certificate', p.severity, p.title, p.detail, cert.status?.notAfter || null)] : [];
+}
+
 function namespaceProblems(ns, ctx) {
   const since = time(meta(ns).deletionTimestamp);
   if (!(ctx.now - since > GRACE)) return [];
@@ -170,9 +183,12 @@ function argoProblems(app, ctx) {
 const RULES = {
   pods: podProblems, deployments: (i, c) => workloadProblems('deployments', i, c), statefulsets: (i, c) => workloadProblems('statefulsets', i, c),
   daemonsets: (i, c) => workloadProblems('daemonsets', i, c), jobs: jobProblems, persistentvolumeclaims: pvcProblems, nodes: nodeProblems, namespaces: namespaceProblems, cronjobs: cronJobProblems, resourcequotas: quotaProblems,
-  'applications.argoproj.io': argoProblems,
+  secrets: secretProblems,
+  'applications.argoproj.io': argoProblems, 'certificates.cert-manager.io': certificateProblems,
 };
 export const RESOURCES = Object.keys(RULES);
+// Feed options per resource: only TLS Secrets are worth watching for Problems.
+export const RESOURCE_OPTIONS = { secrets: { fieldSelector: 'type=kubernetes.io/tls' } };
 
 // Problems of one resource kind. ctx: { context, now (ms), firstSeen?(id) -> ms }.
 export function evaluate(resource, items, ctx) {

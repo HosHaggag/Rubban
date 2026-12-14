@@ -196,3 +196,16 @@ test('a ResourceQuota at 90 % warns with what is left; at 100 % new pods will be
   assert.match(claims.detail, /new volume claims will be refused/);
   assert.deepEqual(evaluate('resourcequotas', [quota({ pods: '10' }, { pods: '8' })], ctx()), []);
 });
+
+test('TLS certificates: Secrets and cert-manager Certificates, and a Secret a Certificate owns is not reported twice', async () => {
+  const { RESOURCE_OPTIONS } = await import('./problems-rules.js');
+  assert.deepEqual(RESOURCE_OPTIONS.secrets, { fieldSelector: 'type=kubernetes.io/tls' }, 'only TLS Secrets are watched');
+  const soon = new Date(NOW + 2 * 24 * 60 * MIN).toISOString();
+  const secret = name => ({ metadata: { name, namespace: 'shop' }, type: 'kubernetes.io/tls', tlsCertificate: { notAfter: soon, dnsNames: ['shop.example.com'] } });
+  const [p] = evaluate('secrets', [secret('shop-tls')], ctx());
+  assert.equal(p.severity, 'critical'); assert.equal(p.title, 'Certificate expiring');
+  assert.deepEqual(evaluate('secrets', [secret('api-tls')], ctx({ ownedByCertificate: (ns, name) => ns === 'shop' && name === 'api-tls' })), []);
+  const cert = { metadata: { name: 'api', namespace: 'shop' }, spec: { secretName: 'api-tls', dnsNames: ['api.example.com'] }, status: { notAfter: soon, conditions: [{ type: 'Ready', status: 'True' }] } };
+  const [c] = evaluate('certificates.cert-manager.io', [cert], ctx());
+  assert.equal(c.severity, 'critical'); assert.equal(c.resource, 'certificates.cert-manager.io');
+});

@@ -323,6 +323,7 @@ const problemsStore = createProblemStore({
   liveList, readStore, writeStore,
   fetchVolumes: (context, signal) => api('/api/volumes', { query: { context }, signal }),
   hasArgo: context => Boolean(cacheOf(context).crds?.some(crd => crd.metadata?.name === 'applications.argoproj.io')),
+  hasCertManager: context => Boolean(cacheOf(context).crds?.some(crd => crd.metadata?.name === 'certificates.cert-manager.io')),
   onChange: () => problemsChanged(),
 });
 let problemsPageRefresh = null;
@@ -558,7 +559,7 @@ function liveBadge() {
 // while the watch keeps it current. Fatal errors and snapshots are not kept.
 const FEED_LINGER_MS = 5 * 60 * 1000;
 const feeds = new Map();
-function openFeed(key, { context, namespace, resource }) {
+function openFeed(key, { context, namespace, resource, fieldSelector }) {
   const feed = { key, items: new Map(), synced: false, status: null, listeners: new Set(), closed: false, snapshot: false };
   let staging = null; let socket = null; let attempt = 0; let resyncNext = false;
   let retryTimer = null; let flushTimer = null; let lingerTimer = null;
@@ -585,13 +586,13 @@ function openFeed(key, { context, namespace, resource }) {
     feed.snapshot = true;
     setStatus({ state: 'snapshot', message: message || 'Live updates are unavailable; showing a snapshot. Use Refresh to update.' });
     try {
-      const result = await get('/api/resources', { context, namespace, resource }, { signal: abort.signal });
+      const result = await get('/api/resources', { context, namespace, resource, fieldSelector }, { signal: abort.signal });
       feed.items = new Map((result.items || []).map(item => [liveKey(item), item])); changed = new Set(feed.items.keys()); feed.synced = true; emit();
     } catch (error) { if (!abort.signal.aborted) fail(error); }
   }
   function connect() {
     if (feed.closed) return;
-    const ws = new WebSocket(socketURL('/api/watch', { context, namespace, resource, resync: resyncNext ? '1' : undefined }));
+    const ws = new WebSocket(socketURL('/api/watch', { context, namespace, resource, fieldSelector, resync: resyncNext ? '1' : undefined }));
     resyncNext = false; socket = ws;
     ws.onmessage = event => {
       if (socket !== ws) return;
@@ -644,11 +645,11 @@ function openFeed(key, { context, namespace, resource }) {
   feed.start = resync => { resyncNext = resync; connect(); };
   return feed;
 }
-function liveList({ resource, context = state.context, namespace = state.namespace, signal, onData, onStatus, onError, resync = false }) {
+function liveList({ resource, context = state.context, namespace = state.namespace, fieldSelector, signal, onData, onStatus, onError, resync = false }) {
   if (signal?.aborted) return;
-  const key = JSON.stringify([context, namespace, resource]);
+  const key = JSON.stringify(fieldSelector ? [context, namespace, resource, fieldSelector] : [context, namespace, resource]);
   let feed = feeds.get(key);
-  if (!feed || feed.closed) { feed = openFeed(key, { context, namespace, resource }); feeds.set(key, feed); feed.start(resync); }
+  if (!feed || feed.closed) { feed = openFeed(key, { context, namespace, resource, fieldSelector }); feeds.set(key, feed); feed.start(resync); }
   else if (resync) feed.resync();
   const listener = { onData, onStatus, onError };
   feed.subscribe(listener);

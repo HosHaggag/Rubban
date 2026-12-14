@@ -3,7 +3,7 @@
 import { state, hooks, el, button, badge, info, loading, get, post, table, dl, link, chips, section, age, dateText, statusOf, liveKey, task, toast, confirmAction, makeForm, modal, copyButton, targetOf } from './kit.js';
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, selectorText, formatDuration, certificateSummary } from './format.js';
 import { meter } from './charts.js';
-import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell } from './kinds.js';
+import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell, certCell } from './kinds.js';
 import { rowMenu, forwardDialog, logsFor, shell, rollback, setDefaultClass, kubeconfigDialog, openExternal } from './ops.js';
 import { muted, refLink, kindRef, metaSection, conditionsList, tolerationsTable, simpleTable, jsonBlock, affinitySummary, consumption, podsSection, metricsView } from './detail-common.js';
 import { podQueries, namespaceQueries, nodeQueries, pvcQueries, ingressQueries, podPattern } from './promql.js';
@@ -446,7 +446,7 @@ function ingressOverview(selected) {
       ['Backend', r => backendLink(r.path.backend)],
       ['Link', r => { const tls = (spec.tls || []).some(t => (t.hosts || []).includes(r.rule.host)); const host = r.rule.host || lbs[0]; if (!host || host.includes('*')) return '—'; const url = `${tls ? 'https' : 'http'}://${host}${r.path.path || '/'}`; return link(url, () => openExternal(url)); }],
     ]) : muted('No rules; all traffic goes to the default backend.')),
-    (spec.tls || []).length ? section('TLS', simpleTable(spec.tls, [['Hosts', t => (t.hosts || []).join(', ') || '(all)'], ['Secret', t => (t.secretName ? refLink('Secret', t.secretName, selected.namespace) : '—')]])) : '',
+    (spec.tls || []).length ? section('TLS', simpleTable(spec.tls, [['Hosts', t => (t.hosts || []).join(', ') || '(all)'], ['Secret', t => (t.secretName ? refLink('Secret', t.secretName, selected.namespace) : '—')], ['Certificate', t => (t.secretName ? secretExpiry(selected, t.secretName) : '—')]])) : '',
   ];
 }
 function peerText(peer, namespace) {
@@ -535,6 +535,15 @@ function configMapOverview(selected) {
     cm.immutable ? info('This ConfigMap is immutable; its data cannot be changed.', 'warn') : '',
   ];
 }
+// The expiry of the certificate in an Ingress's TLS Secret, filled in when the Secret has been read
+// (its derived fields only; the Secret's values are never fetched for this).
+function secretExpiry(selected, name) {
+  const cell = el('span', { class: 'muted', text: '…' });
+  get('/api/resource', { context: selected.context, resource: 'secrets', namespace: selected.namespace, name })
+    .then(secret => cell.replaceWith(secret.tlsCertificate ? certCell(secret.tlsCertificate) : muted(secret.type === 'kubernetes.io/tls' ? 'unreadable' : 'not a TLS Secret')))
+    .catch(error => cell.replaceWith(muted(error.status === 404 ? 'Secret not found' : 'cannot be read')));
+  return cell;
+}
 function certificateRows(pem) {
   const blocks = String(pem).match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
   return blocks.map(certificateSummary).filter(Boolean);
@@ -570,6 +579,7 @@ function secretOverview(selected) {
   };
   const revealButton = button('Reveal values', task(async () => { data = await secretData(selected.context, selected.namespace, secret.metadata.name); revealButton.hidden = true; renderRevealed(); }), 'compact');
   return [
+    secret.tlsCertificate ? section('Certificate', dl([['Expires', el('span', {}, certCell(secret.tlsCertificate), ` · ${new Date(secret.tlsCertificate.notAfter).toLocaleString()}`)], ['Valid from', dateText(secret.tlsCertificate.notBefore)], ['Names', (secret.tlsCertificate.dnsNames || []).join(', ')], ['Subject', secret.tlsCertificate.subject || ''], ['Issuer', `${secret.tlsCertificate.issuer || ''}${secret.tlsCertificate.selfSigned ? ' (self-signed)' : ''}`], ['Note', secret.tlsCertificate.error || '']])) : '',
     section('Secret', dl([['Type', secret.type || 'Opaque'], ['Service account', secret.metadata?.annotations?.['kubernetes.io/service-account.name'] ? refLink('ServiceAccount', secret.metadata.annotations['kubernetes.io/service-account.name'], selected.namespace) : ''], ['Immutable', secret.immutable ? 'Yes' : '']])),
     section(`Data (${keys.length})`, el('div', {}, info('Values stay hidden until you reveal them. They are fetched for this view only and never cached on disk.'), body, el('div', { class: 'form-actions' }, revealButton))),
     certHost,

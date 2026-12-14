@@ -35,7 +35,7 @@ Rubban (رُبّان) is Arabic for a ship's captain, a nod to Kubernetes, which
 
 ### What is wrong, in every cluster
 
-The **Problems** page, the warning button in the left rail, lists crash loops, image pull errors, out-of-memory kills, pods that cannot be scheduled or never become ready, workloads below their replica count, failed Jobs, pending volume claims, volumes that are 85 % or 95 % full (bytes or inodes), pods, claims and namespaces stuck deleting, CronJobs that missed a run, ResourceQuotas at 90 % or used up, unhealthy nodes, and Argo CD applications that are degraded or out of sync, for every cluster that has a tab open. A row opens the resource in the right cluster, opens its logs, or snoozes it for an hour.
+The **Problems** page, the warning button in the left rail, lists crash loops, image pull errors, out-of-memory kills, pods that cannot be scheduled or never become ready, workloads below their replica count, failed Jobs, pending volume claims, volumes that are 85 % or 95 % full (bytes or inodes), pods, claims and namespaces stuck deleting, CronJobs that missed a run, ResourceQuotas at 90 % or used up, TLS certificates that expire within 14 days, unhealthy nodes, and Argo CD applications that are degraded or out of sync, for every cluster that has a tab open. A row opens the resource in the right cluster, opens its logs, or snoozes it for an hour.
 
 ### What changed?
 
@@ -136,7 +136,7 @@ Rubban does not create clusters or credentials. It uses the same kubeconfig and 
 | **kubectl** | Every cluster read and action | `kubectl version --client` |
 | The credential plugin your clusters use | Log-in to the cluster: `gke-gcloud-auth-plugin` for GKE, `aws` for EKS, `kubelogin` for AKS | `kubectl get ns` works in a terminal |
 | **helm** (optional) | The Helm pages | `helm version` |
-| **metrics-server** in the cluster (optional) | Problems page | `list` and `watch` on pods, deployments, statefulsets, daemonsets, jobs, cronjobs, persistentvolumeclaims, resourcequotas, namespaces and nodes (and Argo CD applications), in all namespaces, for every cluster with a tab open |
+| **metrics-server** in the cluster (optional) | Problems page | `list` and `watch` on pods, deployments, statefulsets, daemonsets, jobs, cronjobs, persistentvolumeclaims, resourcequotas, namespaces and nodes (and Argo CD applications and cert-manager Certificates when installed), and Secrets of type `kubernetes.io/tls` (for certificate expiry; their values never leave Rubban's backend), in all namespaces, for every cluster with a tab open |
 | Live CPU and memory | `kubectl top nodes` |
 | **Prometheus**, Thanos or VictoriaMetrics in the cluster (optional) | Usage history and the Metrics tabs | Rubban finds it on its own |
 
