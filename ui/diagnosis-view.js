@@ -8,7 +8,7 @@ import { openExpand } from './volume-expand.js';
 import { diagnoseNode, diagnoseService, diagnoseIngress, diagnosePendingClaim, diagnoseHPA } from './diagnose-objects.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
 import { selectorText, matchesSelector } from './format.js';
-import { logsFor, rollback } from './ops.js';
+import { logsFor, rollback, cronJobAction } from './ops.js';
 
 const WORKLOADS = new Set(['deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs']);
 // `code` spans for the parts of a sentence written in backticks.
@@ -32,6 +32,8 @@ function actionButtons(finding, selected, pod) {
     if (action === 'previous-logs' && target.resource === 'pods') buttons.push(button('Logs of the crashed run', () => logsFor(target, { previous: true, container: finding.container }), 'compact primary'));
     if (action === 'logs') buttons.push(button(target.resource === 'pods' ? 'Logs' : 'Logs (all pods)', () => logsFor(target, finding.container ? { container: finding.container } : {}), 'compact'));
     if (action === 'events') buttons.push(button('Events', () => document.getElementById('resource-tab-events')?.click(), 'compact'));
+    if (action === 'suspend' && selected.resource === 'cronjobs') buttons.push(button('Suspend', () => cronJobAction(selected, 'suspend').catch(error => toast(error.message, true)), 'compact'));
+    if (action === 'resume' && selected.resource === 'cronjobs') buttons.push(button('Resume', () => cronJobAction(selected, 'resume').catch(error => toast(error.message, true)), 'compact primary'));
     if (action === 'expand') buttons.push(button('Expand…', () => openExpand(selected.context, selected.namespace, selected.item.metadata.name).catch(error => toast(error.message, true)), 'compact primary'));
     if (action === 'yaml') buttons.push(button('Edit YAML', () => document.getElementById('resource-tab-yaml')?.click(), 'compact'));
     if (action === 'rollback' && selected.resource === 'deployments') {

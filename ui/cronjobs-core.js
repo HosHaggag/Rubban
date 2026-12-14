@@ -50,7 +50,7 @@ export function diagnoseCronJob(cronJob, { jobs = [], events = [], now = Date.no
   const spec = cronJob?.spec || {};
   if (!parseCron(spec.schedule)) findings.push({ tone: 'bad', code: 'cron-invalid', title: 'The schedule is not valid', text: `\`${spec.schedule || ''}\` is not a schedule Kubernetes accepts, so it never runs.`, hints: ['Five fields: minute, hour, day of month, month, day of week (or a macro such as @hourly).'], actions: ['yaml'] });
   else if (!validTimeZone(spec.timeZone)) findings.push({ tone: 'bad', code: 'cron-timezone', title: 'The time zone is not known', text: `spec.timeZone \`${spec.timeZone}\` is not a time zone name, so it never runs.`, hints: ['Use an IANA name such as `Europe/Berlin` or `Asia/Riyadh`.'], actions: ['yaml'] });
-  if (spec.suspend) findings.push({ tone: 'warn', code: 'cron-suspended', title: 'Suspended', text: 'spec.suspend is true: no new runs start; a run already going continues.', hints: ['Resume it (set spec.suspend to false) when it should run again.'], actions: ['yaml'] });
+  if (spec.suspend) findings.push({ tone: 'warn', code: 'cron-suspended', title: 'Suspended', text: 'spec.suspend is true: no new runs start; a run already going continues.', hints: ['Resume it when it should run again.'], actions: ['resume'] });
   const mine = jobs.filter(job => ownedBy(job, cronJob));
   const active = new Set((cronJob.status?.active || []).map(ref => ref.name));
   if (spec.concurrencyPolicy === 'Forbid' && active.size) {
@@ -65,7 +65,7 @@ export function diagnoseCronJob(cronJob, { jobs = [], events = [], now = Date.no
   if (missed) findings.push({ tone: 'bad', code: 'cron-missed', title: 'Too many missed start times', text: missed.message, hints: ['The controller stopped counting missed runs and will not start this one until the next schedule. Set or lower spec.startingDeadlineSeconds, and check the controller and the cluster clock.'], actions: ['events', 'yaml'] });
   const newest = mine.filter(j => Number.isFinite(time(j.metadata?.creationTimestamp))).sort((a, b) => time(b.metadata.creationTimestamp) - time(a.metadata.creationTimestamp))[0];
   const failed = newest && jobFailed(newest);
-  if (failed) findings.push({ tone: 'bad', code: 'cron-last-failed', title: 'The last run failed', text: `Job ${newest.metadata.name}: ${failed.reason ? `${failed.reason}: ` : ''}${failed.message || 'failed'}.`, hints: ['Its pods\' logs say why.'], actions: ['events'], open: { resource: 'jobs', item: newest, label: `Open Job ${newest.metadata.name}` } });
+  if (failed) findings.push({ tone: 'bad', code: 'cron-last-failed', title: 'The last run failed', text: `Job ${newest.metadata.name}: ${failed.reason ? `${failed.reason}: ` : ''}${failed.message || 'failed'}.`, hints: ['Its pods\' logs say why. Suspend the CronJob if the next runs would fail the same way.'], actions: ['events', ...(spec.suspend ? [] : ['suspend'])], open: { resource: 'jobs', item: newest, label: `Open Job ${newest.metadata.name}` } });
   const late = missedRun(cronJob, now);
   if (late && !missed && !findings.some(f => f.code === 'cron-forbid')) findings.push({ tone: 'warn', code: 'cron-late', title: 'Missed its last run', text: `A run was due ${formatDuration(late.late)} ago${late.last ? `; the last one started ${formatDuration(now - late.last.getTime())} ago` : ''}.`, hints: ['Its events and the controller\'s say why; a startingDeadlineSeconds that is too short also makes the controller skip late runs.'], actions: ['events'] });
   const rank = { bad: 0, warn: 1 };
