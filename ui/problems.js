@@ -1,7 +1,7 @@
 // The problems inbox: one set of live feeds per cluster that has a tab open, judged by problems-rules.js.
 // No DOM here; app.js passes liveList in and draws the result.
 import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts } from './problems-rules.js';
-import { waitsForFirstConsumer, claimsInUse } from './diagnose-objects.js';
+import { waitsForFirstConsumer, claimsInUse, workloadOf } from './diagnose-objects.js';
 import { groupProblems, workloadProblemId } from './problems-group.js';
 
 // Problems follow the feeds within a second; recomputing every pod more often costs a busy cluster dearly.
@@ -12,6 +12,21 @@ const SNOOZE_MS = 60 * 60_000;
 const SNOOZE_KEY = 'rubban.problems.snoozed';
 const VOLUMES_MS = 60_000;
 
+
+const WORKLOAD_RESOURCE = { Deployment: 'deployments', StatefulSet: 'statefulsets', DaemonSet: 'daemonsets' };
+// When the newest pod of each workload was created, as "resource|namespace|name" -> ms.
+function newestPodPerWorkload(pods) {
+  const out = new Map();
+  for (const pod of pods) {
+    const w = workloadOf(pod); const resource = w && WORKLOAD_RESOURCE[w.kind];
+    const created = Date.parse(pod.metadata?.creationTimestamp);
+    if (!resource || !Number.isFinite(created)) continue;
+    const key = `${resource}|${w.namespace}|${w.name}`;
+    if (!(out.get(key) >= created)) out.set(key, created);
+  }
+  return out;
+}
+const eventTime = event => Date.parse(event.series?.lastObservedTime || event.lastTimestamp || event.eventTime || event.metadata?.creationTimestamp) || 0;
 
 export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = () => false, hasCertManager = () => false, readStore = (key, fallback) => fallback, writeStore = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onChange = () => {} }) {
   const entries = new Map(); // context -> { abort, raw: Map(resource -> items), seen: Map(id -> ms), errors: Map(resource -> error), subscribed, problems, retry: Map }
@@ -30,7 +45,16 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     const owned = new Set((entry.raw.get('certificates.cert-manager.io') || []).map(cert => `${cert.metadata?.namespace}/${cert.spec?.secretName}`));
     const classes = entry.raw.get('storageclasses') || []; const pods = entry.raw.get('pods') || []; const refusals = entry.raw.get('events') || [];
     let inUse = null; // the claims pods use, read from the pods once per recompute and only when a claim asks
-    const ctx = { context, now: at, failedCreate: () => refusals, waitsForFirstConsumer: pvc => waitsForFirstConsumer(pvc, classes, pods, inUse ??= claimsInUse(pods)), ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
+    // A refusal counts only when no pod of the workload was created after it: once one was, the
+    // controller got through, and an hour-old FailedCreate event must not name the wrong cause.
+    let born = null;
+    const failedCreate = (resource, item) => {
+      if (!refusals.length) return refusals;
+      born ??= newestPodPerWorkload(pods);
+      const since = born.get(`${resource}|${item.metadata?.namespace}|${item.metadata?.name}`);
+      return since ? refusals.filter(event => eventTime(event) > since) : refusals;
+    };
+    const ctx = { context, now: at, failedCreate, waitsForFirstConsumer: pvc => waitsForFirstConsumer(pvc, classes, pods, inUse ??= claimsInUse(pods)), ownedByCertificate: (namespace, name) => owned.has(`${namespace}/${name}`), volume: (namespace, name) => entry.volumes?.get(`${namespace}/${name}`) || null, firstSeen: id => { asked.add(id); if (!entry.seen.has(id)) entry.seen.set(id, at); return entry.seen.get(id); } };
     const problems = [];
     for (const [resource, items] of entry.raw) problems.push(...evaluate(resource, items, ctx));
     for (const id of [...entry.seen.keys()]) if (!asked.has(id)) entry.seen.delete(id);

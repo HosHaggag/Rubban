@@ -202,3 +202,18 @@ test('idle WaitForFirstConsumer claims read the pods once per recompute, not onc
   assert.deepEqual(h.store.all().map(p => p.name), ['used'], 'a claim a pod uses and that is still Pending is listed; the idle ones are normal');
   assert.ok(reads <= 2, `the pod's spec was read ${reads} times for five claims`);
 });
+
+test('a refusal that pods were created after no longer names the cause of a workload that is down (D-009)', () => {
+  const h = harness();
+  h.store.sync(['prod']); h.store.contextRendered('prod');
+  const deployment = { metadata: { name: 'api', namespace: 'shop', uid: 'd-1', creationTimestamp: '2026-05-01T10:00:00Z' }, spec: { replicas: 2 }, status: { replicas: 2, availableReplicas: 0, conditions: [{ type: 'Available', status: 'False', lastTransitionTime: '2026-05-01T11:00:00Z' }] } };
+  const refusal = time => ({ reason: 'FailedCreate', type: 'Warning', message: 'Error creating: pods "api-7c66c444db-x" is forbidden: exceeded quota: compute-quota', lastTimestamp: time, involvedObject: { kind: 'ReplicaSet', name: 'api-7c66c444db', namespace: 'shop' } });
+  const pod = { ...crashing('api-7c66c444db-00000'), metadata: { name: 'api-7c66c444db-00000', namespace: 'shop', creationTimestamp: '2026-05-01T11:30:00Z', labels: { 'pod-template-hash': '7c66c444db' }, ownerReferences: [{ kind: 'ReplicaSet', name: 'api-7c66c444db', controller: true }] } };
+  h.feedFor('prod', 'deployments').onData([deployment]);
+  h.feedFor('prod', 'pods').onData([pod]);
+  h.feedFor('prod', 'events').onData([refusal('2026-05-01T11:10:00Z')]); h.flush();
+  const title = () => h.store.all().find(p => p.resource === 'deployments')?.title;
+  assert.equal(title(), '0/2 available', 'the quota let a pod through at 11:30, so the 11:10 refusal is over');
+  h.feedFor('prod', 'events').onData([refusal('2026-05-01T11:50:00Z')]); h.flush();
+  assert.equal(title(), 'Pods cannot be created', 'a refusal after the newest pod still counts');
+});
