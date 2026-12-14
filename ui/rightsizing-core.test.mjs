@@ -265,3 +265,15 @@ test('totals and namespace groups add up', () => {
   const groups = byNamespace(list);
   assert.deepEqual(groups.map(g => [g.namespace, g.workloads]), [['shop', 1], ['pay', 2]]);
 });
+
+test('the page signature changes only with what the page shows', async () => {
+  const { analysesSignature } = await import('./rightsizing-core.js');
+  const make = (cpu = '120m', used = 0.012) => {
+    const a = analyzeWorkload(deployment([container('app', { cpu, memory: '128Mi' })], { usage: new Map([['app', usageOf(used, 20 * Mi)]]) }));
+    return { ...a, key: 'Deployment/shop/web', text: recommendationText(a), live: { cpu: 0.01, memory: 10 * Mi, measured: 1, pending: 0 } };
+  };
+  assert.equal(analysesSignature([make()]), analysesSignature([make()]), 'rebuilt from the same data');
+  assert.notEqual(analysesSignature([make('200m')]), analysesSignature([make()]));
+  assert.notEqual(analysesSignature([make('120m', 0.2)]), analysesSignature([make()]));
+  assert.equal(formatMoney(1234.5, 'USD'), '$1,235'); assert.equal(formatMoney(12.345, 'EUR'), '€12.35'); assert.equal(formatMoney(5, 'SAR'), formatMoney(5, 'SAR'));
+});

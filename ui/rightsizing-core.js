@@ -97,11 +97,23 @@ export function monthlyCost(cpuCores, memoryBytes, prices) {
   const cpu = finite(cpuCores) ? cpuCores : 0; const memory = finite(memoryBytes) ? memoryBytes : 0;
   return (cpu * prices.cpu + (memory / GI) * prices.memory) * HOURS_PER_MONTH;
 }
+// Building an Intl.NumberFormat costs far more than formatting with one: keep one per currency and precision.
+const moneyFormats = new Map();
+function moneyFormat(currency, digits) {
+  const key = `${currency}|${digits}`;
+  if (!moneyFormats.has(key)) {
+    let format = null;
+    try { format = new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }); } catch { /* Not an ISO code. */ }
+    moneyFormats.set(key, format);
+  }
+  return moneyFormats.get(key);
+}
 export function formatMoney(value, currency = DEFAULT_PRICES.currency) {
   if (!finite(value)) return '—';
   const digits = Math.abs(value) >= 100 ? 0 : 2;
   if (/^[A-Za-z]{3}$/.test(currency)) {
-    try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase(), minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value); } catch { /* Not an ISO code: fall through. */ }
+    const format = moneyFormat(currency.toUpperCase(), digits);
+    if (format) return format.format(value);
   }
   const text = Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return `${value < 0 ? '-' : ''}${currency}${/^[A-Za-z]/.test(currency) ? ' ' : ''}${text}`;
@@ -444,3 +456,13 @@ export function largestNode(nodes) {
   }
   return cpu || memory ? { cpu, memory } : null;
 }
+
+// Everything the Rightsizing page shows of the analyses, as one string: the page repaints only when it
+// changes, so a pod change that alters no number on screen costs nothing.
+export function analysesSignature(analyses) {
+  const r = n => (finite(n) ? Math.round(n * 1000) / 1000 : '');
+  return analyses.map(a => [a.key, a.status, a.text, a.pods, a.replicas, a.flags.join(','), r(a.cost), r(a.savings), r(a.desiredCost), r(a.requested?.cpu), r(a.requested?.memory),
+    r(a.live?.cpu), r(a.live?.memory), a.live?.measured, a.live?.pending, a.applicable ? 1 : 0,
+    a.containers.map(c => JSON.stringify([c.name, c.next, c.usage?.cpu, c.usage?.memory, c.usage?.source])).join(',')].join('|')).join('\n');
+}
+

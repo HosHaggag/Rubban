@@ -126,7 +126,10 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
   const errors = new Map();
   let analyses = []; let largest = null; let usedNow = { cpu: 0, memory: 0, measured: false };
   let pending = null;
-  function schedule() { if (!pending) pending = setTimeout(recompute, 250); }
+  // Recommendations do not need to follow every pod change: at most one recompute a second, and a
+  // repaint only when something on the page changed (analysesSignature).
+  let painted = '';
+  function schedule() { if (!pending) pending = setTimeout(recompute, 1000); }
   signal.addEventListener('abort', () => clearTimeout(pending), { once: true });
 
   function usageFor(kind, workload) {
@@ -162,6 +165,9 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
       }
     }
     analyses = list;
+    const signature = `${core.analysesSignature(list)}#${JSON.stringify(samples.coverage(context) || null)}#${history?.provider ? 1 : 0}#${usage.available}`;
+    if (signature === painted) return;
+    painted = signature;
     paint();
   }
 
