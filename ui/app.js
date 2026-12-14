@@ -239,7 +239,7 @@ function navigation() {
         const badgeCount = node.section === 'forwards' ? forwardsPoller.count : 0;
         const item = button([level === 0 ? el('span', { class: 'nav-chevron-spacer' }) : null, level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title }), badgeCount ? el('span', { class: 'nav-badge', title: `${badgeCount} active port forward${badgeCount === 1 ? '' : 's'}`, text: String(badgeCount) }) : null], go, `nav-item nav-level-${level}${selected ? ' selected' : ''}`);
         item.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); go(event); } });
-        item.title = `Click to open · ${MOD}+click to open in a new tab`;
+        item.title = `${node.title} · ${MOD}+click opens it in a new tab`;
         out.push(item);
         if (selected) out.at(-1).setAttribute('aria-current', 'page');
         continue;
