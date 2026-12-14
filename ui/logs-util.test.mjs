@@ -51,11 +51,11 @@ test('colours are handed out in order and stay with their pod', () => {
 
 test('chunks are split into whole lines, the unfinished rest is carried', () => {
   let state = splitLines('', 'one\ntwo\nthr');
-  assert.deepEqual(state, { lines: ['one\n', 'two\n'], rest: 'thr' });
+  assert.deepEqual(state, { lines: ['one\n', 'two\n'], styles: [null, null], rest: 'thr' });
   state = splitLines(state.rest, 'ee\nfour');
-  assert.deepEqual(state, { lines: ['three\n'], rest: 'four' });
-  assert.deepEqual(splitLines('', 'no newline'), { lines: [], rest: 'no newline' });
-  assert.deepEqual(splitLines('', '\n\n'), { lines: ['\n', '\n'], rest: '' });
+  assert.deepEqual(state, { lines: ['three\n'], styles: [null], rest: 'four' });
+  assert.deepEqual(splitLines('', 'no newline'), { lines: [], styles: [], rest: 'no newline' });
+  assert.deepEqual(splitLines('', '\n\n'), { lines: ['\n', '\n'], styles: [null, null], rest: '' });
 });
 
 test('rendering keeps the lines that pass and marks the pod prefixes by offset', () => {
@@ -87,4 +87,38 @@ test('colour codes are removed, so search and Include filters see the words (T-0
   assert.equal(split.rest, 'a \u001b[3', 'a sequence cut by the chunk waits in the rest');
   assert.deepEqual(splitLines(split.rest, '1mred\u001b[0m\n').lines, ['a red\n']);
   assert.equal(stripAnsi('waiting \u001b[3'), 'waiting ', 'an unfinished line shown after a pause drops its cut sequence');
+});
+
+test('ANSI colours: codes removed, colours kept as ranges of the clean text', async () => {
+  const { parseAnsi, ANSI_STYLES } = await import('./logs-util.js');
+  const span = (style, start, end) => ({ style, start, end });
+  assert.deepEqual(parseAnsi('plain\n'), { text: 'plain\n', spans: [] });
+  // A typical logger line: level coloured, a dim timestamp, reset.
+  assert.deepEqual(parseAnsi('\u001b[32mINFO\u001b[0m \u001b[2m00:33\u001b[0m done\n'), { text: 'INFO 00:33 done\n', spans: [span('2', 0, 4), span('dim', 5, 10)] });
+  // Bright colours share the basic token; bold with a colour is the colour, bold alone is 'bold'; 22 ends bold, not the colour.
+  assert.deepEqual(parseAnsi('\u001b[91mE\u001b[1;34mB\u001b[22mC\u001b[39m \u001b[1mS\u001b[m').spans, [span('1', 0, 1), span('4', 1, 3), span('bold', 4, 5)]);
+  // 256 and true colour, backgrounds and reverse are dropped cleanly with their arguments.
+  assert.deepEqual(parseAnsi('\u001b[38;5;196mx\u001b[48;2;10;20;30;33my\u001b[7mz\u001b[0m'), { text: 'xyz', spans: [span('3', 1, 3)] });
+  // Cursor moves, erase, window titles and hyperlinks leave no text and no colour.
+  assert.deepEqual(parseAnsi('\u001b[2K\u001b[1Gup \u001b]0;title\u0007\u001b]8;;http://x\u001b\\\\link\u001b]8;;\u001b\\\\'), { text: 'up \\link\\', spans: [] });
+  // Adjacent ranges of one style merge.
+  assert.deepEqual(parseAnsi('\u001b[31ma\u001b[31mb').spans, [span('1', 0, 2)]);
+  for (const s of parseAnsi('\u001b[30ma\u001b[35mb\u001b[36mc\u001b[37md').spans) assert.ok(ANSI_STYLES.includes(s.style));
+});
+
+test('a colour code split across two frames is parsed once the line is complete', () => {
+  const first = splitLines('', '[web-1/app] \u001b[3');
+  assert.deepEqual(first.lines, []);
+  const second = splitLines(first.rest, '1mfailed\u001b[0m ok\nnext\n');
+  assert.deepEqual(second.lines, ['[web-1/app] failed ok\n', 'next\n']);
+  assert.deepEqual(second.styles, [[{ style: '1', start: 12, end: 18 }], null]);
+});
+
+test('rendering moves each line\'s colours to their offset in the shown text, skipping filtered lines', () => {
+  const lines = ['skip me\n', '[a/c] \u001b[33mwarn\u001b[0m x\n'].map(raw => splitLines('', raw));
+  const { text, marks, colours } = renderLines(lines.map(l => l.lines[0]), { exclude: parseFilter('skip') }, lines.map(l => l.styles[0]));
+  assert.equal(text, '[a/c] warn x\n');
+  assert.deepEqual(marks, [{ pod: 'a', start: 0, end: 5 }]);
+  assert.deepEqual(colours, [{ style: '3', start: 6, end: 10 }]);
+  assert.equal(text.slice(colours[0].start, colours[0].end), 'warn');
 });

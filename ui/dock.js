@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { podOf, parseFilter, createPodColors, splitLines, stripAnsi, renderLines, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -118,8 +118,10 @@ export function openLogs(target) {
     matchIndex = step === 0 && matchIndex < 0 ? found.length - 1 : (matchIndex + step + found.length) % found.length;
     if (highlightSupported) {
       const ranges = found.map(start => { const range = new Range(); range.setStart(textNode, start); range.setEnd(textNode, start + query.length); return range; });
-      highlightOwner = session; CSS.highlights.set('rubban-log-match', new Highlight(...ranges));
-      CSS.highlights.set('rubban-log-current', new Highlight(ranges[matchIndex]));
+      highlightOwner = session;
+      // Above the pod and ANSI colours, which use the default priority 0.
+      CSS.highlights.set('rubban-log-match', Object.assign(new Highlight(...ranges), { priority: 1 }));
+      CSS.highlights.set('rubban-log-current', Object.assign(new Highlight(ranges[matchIndex]), { priority: 2 }));
       const rect = ranges[matchIndex].getBoundingClientRect(); const box = output.getBoundingClientRect();
       if (rect.top < box.top || rect.bottom > box.bottom) { options.follow = false; followToggle.querySelector('input').checked = false; output.scrollTop += rect.top - box.top - box.height / 2; }
     }
@@ -129,14 +131,24 @@ export function openLogs(target) {
   searchInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? -1 : 1); } });
 
   // ---- the raw buffer, filters, pause and pod colours
-  const lines = []; let rendered = 0; let rest = ''; let restTimer = null; let bytes = 0; let needsFull = false;
+  const lines = []; const lineStyles = []; let rendered = 0; let rest = ''; let restTimer = null; let bytes = 0; let needsFull = false;
   const colors = createPodColors(POD_COLORS);
   const hiddenPods = new Set(); const knownPods = new Set();
   let include = null; let exclude = null; let paused = false; let pods = [];
   const slotHighlights = highlightSupported ? Array.from({ length: POD_COLORS }, () => new Highlight()) : [];
-  const registerPodHighlights = () => { if (!highlightSupported) return; podOwner = session; slotHighlights.forEach((highlight, slot) => CSS.highlights.set(`rubban-pod-${slot}`, highlight)); };
-  const addMarks = (marks, base) => {
+  // Colours the container wrote (ANSI codes), one highlight per style, registered with the pod colours.
+  const ansiHighlights = highlightSupported ? new Map(ANSI_STYLES.map(style => [style, new Highlight()])) : new Map();
+  const registerPodHighlights = () => {
     if (!highlightSupported) return;
+    podOwner = session; slotHighlights.forEach((highlight, slot) => CSS.highlights.set(`rubban-pod-${slot}`, highlight));
+    ansiHighlights.forEach((highlight, style) => CSS.highlights.set(`rubban-ansi-${style}`, highlight));
+  };
+  const addMarks = (marks, base, colours = []) => {
+    if (!highlightSupported) return;
+    for (const span of colours) {
+      const range = new Range(); range.setStart(textNode, base + span.start); range.setEnd(textNode, base + span.end);
+      ansiHighlights.get(span.style).add(range);
+    }
     for (const mark of marks) {
       const range = new Range(); range.setStart(textNode, base + mark.start); range.setEnd(textNode, base + mark.end);
       slotHighlights[colors.indexOf(mark.pod)].add(range);
@@ -153,35 +165,35 @@ export function openLogs(target) {
   const notePod = pod => { if (!knownPods.has(pod)) { colors.indexOf(pod); knownPods.add(pod); drawLegend(); } };
   const pauseButton = button('Pause', () => { paused = !paused; if (!paused) { if (needsFull) renderAll(); else renderTail(); } pauseLabel(); }, 'quiet compact');
   const pauseLabel = () => { pauseButton.textContent = paused ? `Resume${lines.length > rendered ? ` (${lines.length - rendered} new)` : ''}` : 'Pause'; pauseButton.classList.toggle('active', paused); };
-  const clearHighlights = () => { for (const highlight of slotHighlights) highlight.clear(); };
+  const clearHighlights = () => { for (const highlight of [...slotHighlights, ...ansiHighlights.values()]) highlight.clear(); };
   function renderAll() {
     needsFull = false;
-    const { text, marks } = renderLines(lines, filterOptions());
+    const { text, marks, colours } = renderLines(lines, filterOptions(), lineStyles);
     clearHighlights();
     textNode.data = text; rendered = lines.length;
-    addMarks(marks, 0);
+    addMarks(marks, 0, colours);
     if (options.follow) output.scrollTop = output.scrollHeight;
     if (searchInput.value) { matchIndex = -1; search(0); }
     pauseLabel();
   }
   function renderTail() {
     if (paused) { pauseLabel(); return; }
-    const fresh = lines.slice(rendered); rendered = lines.length;
-    const { text, marks } = renderLines(fresh, filterOptions());
+    const fresh = lines.slice(rendered); const freshStyles = lineStyles.slice(rendered); rendered = lines.length;
+    const { text, marks, colours } = renderLines(fresh, filterOptions(), freshStyles);
     if (!text) return;
     const base = textNode.length;
-    textNode.appendData(text); addMarks(marks, base);
+    textNode.appendData(text); addMarks(marks, base, colours);
     if (options.follow) output.scrollTop = output.scrollHeight;
   }
   function ingest(chunk) {
     const split = splitLines(rest, chunk); rest = split.rest;
-    for (const line of split.lines) { lines.push(line); bytes += line.length; const info = podOf(line); if (info) notePod(info.pod); }
+    split.lines.forEach((line, i) => { lines.push(line); lineStyles.push(split.styles[i]); bytes += line.length; const info = podOf(line); if (info) notePod(info.pod); });
     patterns.ingest(split.lines);
-    clearTimeout(restTimer); restTimer = rest ? setTimeout(() => { if (rest) { const line = stripAnsi(rest); lines.push(line); patterns.ingest([line]); bytes += line.length; rest = ''; renderTail(); } }, 300) : null;
+    clearTimeout(restTimer); restTimer = rest ? setTimeout(() => { if (rest) { const { text: line, spans } = parseAnsi(rest); lines.push(line); lineStyles.push(spans.length ? spans : null); patterns.ingest([line]); bytes += line.length; rest = ''; renderTail(); } }, 300) : null;
     if (bytes > 4000000) {
       // Drop the oldest lines down to 3 MB and draw again.
       let drop = 0; while (bytes > 3000000 && drop < lines.length) bytes -= lines[drop++].length;
-      lines.splice(0, drop); rendered = Math.max(0, rendered - drop);
+      lines.splice(0, drop); lineStyles.splice(0, drop); rendered = Math.max(0, rendered - drop);
       if (paused) needsFull = true; else renderAll();
       return;
     }
@@ -206,7 +218,7 @@ export function openLogs(target) {
     searchInput, searchCount,
     Object.assign(button('▴', () => search(-1), 'quiet compact icon-text'), { title: 'Previous match (Shift+Enter)', ariaLabel: 'Previous match' }), Object.assign(button('▾', () => search(1), 'quiet compact icon-text'), { title: 'Next match (Enter)', ariaLabel: 'Next match' }),
     button('Download', () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, textNode.data), 'quiet compact'),
-    button('Clear', () => { lines.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); }, 'quiet compact'));
+    button('Clear', () => { lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); }, 'quiet compact'));
   const root = el('div', { class: 'dock-session logs' }, toolbar, output, patterns.root);
   let socket = null; let researchTimer = null;
   output.addEventListener('scroll', () => { const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40; if (!atBottom && options.follow && document.activeElement === output) { options.follow = false; followToggle.querySelector('input').checked = false; } });
@@ -220,7 +232,7 @@ export function openLogs(target) {
     } else if (message.type === 'reader' && message.state === 'started') setStatus(session, podsStatus(pods), 'good');
   }
   function connect() {
-    socket?.close(); lines.length = 0; rendered = 0; rest = ''; bytes = 0; pods = []; patterns.reset(); renderAll();
+    socket?.close(); lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; pods = []; patterns.reset(); renderAll();
     options.container = containerSelect.value; options.since = sinceSelect.value; options.tail = tailSelect.value;
     const query = { context: target.context, namespace: target.namespace, tail: options.tail, timestamps: options.timestamps ? 'true' : undefined, since: options.since || undefined, follow: 'true' };
     if (target.pod) Object.assign(query, { pod: target.pod, container: options.container || undefined, previous: options.previous ? 'true' : undefined });
@@ -240,7 +252,7 @@ export function openLogs(target) {
   }
   containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', connect); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
   const session = { kind: 'logs', context: target.context, title: target.title || `${target.pod}${options.container && options.container !== '*' ? ` · ${options.container}` : ''}`, root,
-    dispose: () => { socket?.close(); socket = null; clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); podOwner = null; } } },
+    dispose: () => { socket?.close(); socket = null; clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); ansiHighlights.forEach((_, style) => CSS.highlights.delete(`rubban-ansi-${style}`)); podOwner = null; } } },
     copy: () => window.getSelection()?.toString() || textNode.data, onShow: () => { registerPodHighlights(); if (options.follow) output.scrollTop = output.scrollHeight; } };
   add(session);
   registerPodHighlights();
