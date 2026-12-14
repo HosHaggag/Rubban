@@ -213,6 +213,15 @@ function allNav() {
   allNavMemo = { crds: state.crds, discovery: state.discovery, list };
   return list;
 }
+// Views that work without a cluster. Any other view opened with no cluster says so and opens the
+// cluster switcher, instead of leaving the welcome page as if the click did nothing.
+const GLOBAL_PAGES = ['settings', 'ai', 'forwards', 'helm-charts', 'clusters', 'problems', 'fleet'];
+function needsCluster(section, label) {
+  if (state.context || GLOBAL_PAGES.includes(section)) return false;
+  toast(`Pick a cluster first: ${label} needs one.`);
+  openSwitcher();
+  return true;
+}
 function navigation() {
   const filter = $('#nav-search').value.trim().toLowerCase();
   const tab = activeTab();
@@ -223,7 +232,7 @@ function navigation() {
       if (node.section) {
         if (!selfMatch) continue;
         const selected = sameView(node, tab);
-        const go = event => openView(node.section, node.resource, node.tabTitle || node.title, { newTab: event.ctrlKey || event.metaKey || event.button === 1 });
+        const go = event => needsCluster(node.section, node.tabTitle || node.title) || openView(node.section, node.resource, node.tabTitle || node.title, { newTab: event.ctrlKey || event.metaKey || event.button === 1 });
         const badgeCount = node.section === 'forwards' ? forwardsPoller.count : 0;
         const item = button([level === 0 ? el('span', { class: 'nav-chevron-spacer' }) : null, level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title }), badgeCount ? el('span', { class: 'nav-badge', title: `${badgeCount} active port forward${badgeCount === 1 ? '' : 's'}`, text: String(badgeCount) }) : null], go, `nav-item nav-level-${level}${selected ? ' selected' : ''}`);
         item.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); go(event); } });
@@ -760,8 +769,7 @@ async function render() {
   const id = ++state.renderId;
   const tab = activeTab();
   $('#status-message').textContent = state.context ? (state.namespace === '*' ? 'all namespaces' : state.namespace) : 'Ready';
-  const globalPages = ['settings', 'ai', 'forwards', 'helm-charts', 'clusters', 'problems', 'fleet'];
-  if (!state.context && !globalPages.includes(tab.section)) { $('#main').replaceChildren(welcome()); return; }
+  if (!state.context && !GLOBAL_PAGES.includes(tab.section)) { $('#main').replaceChildren(welcome()); return; }
   $('#main').replaceChildren(loading());
   try {
     let node;
@@ -1385,7 +1393,7 @@ async function metricsPage() {
   return root;
 }
 function createManifest(kind) {
-  if (!state.context) { toast('Choose a cluster context before creating resources.', true); return; }
+  if (!state.context) { toast('Pick a cluster first: Create needs one.'); openSwitcher(); return; }
   const target = { context: state.context, namespace: state.namespace === '*' ? '' : state.namespace };
   const ns = target.namespace || 'default';
   const editor = el('textarea', { class: 'editor tall', 'aria-label': 'Resource YAML', spellcheck: 'false', placeholder: 'Paste Kubernetes YAML here, or pick a template…' });
@@ -1783,7 +1791,7 @@ $('#nav-search').addEventListener('input', event => navigation(event.target.valu
 $('#refresh').addEventListener('click', refreshView);
 $('#reload-contexts').addEventListener('click', task(reloadContexts));
 $('#workspace-button').addEventListener('click', () => openView('overview'));
-document.querySelectorAll('[data-section]').forEach(node => node.addEventListener('click', () => openView(node.dataset.section)));
+document.querySelectorAll('[data-section]').forEach(node => node.addEventListener('click', () => needsCluster(node.dataset.section, node.getAttribute('aria-label') || node.dataset.section) || openView(node.dataset.section)));
 $('#create-manifest').addEventListener('click', () => createManifest());
 // The sidebar folds away (Ctrl+B) to give lists the whole window; the choice is remembered.
 function setSidebar(collapsed) { $('#app').classList.toggle('sidebar-collapsed', collapsed); $('#sidebar-toggle').setAttribute('aria-expanded', String(!collapsed)); writeStore('rubban.sidebarCollapsed', collapsed); }
