@@ -1190,3 +1190,34 @@ func TestCollectionPath(t *testing.T) {
 		t.Fatal(encodeURIComponent("system:node/a b+c"))
 	}
 }
+
+func TestALingerExpiryThatFiresAsSomeoneSubscribesKeepsTheWatch(t *testing.T) {
+	// The linger timer can fire just as a new subscriber takes the watch's lock: Stop then reports
+	// false, and the expiry runs after the subscriber was added. It must not stop a watch that has a
+	// listener again, or that socket keeps its last snapshot and never hears from the watch again.
+	var expire func()
+	old := afterFunc
+	afterFunc = func(d time.Duration, f func()) *time.Timer {
+		expire = f
+		return time.AfterFunc(time.Hour, func() {})
+	}
+	t.Cleanup(func() { afterFunc = old })
+	h := newHarness(t, nil)
+	h.api.Put("ADDED", configMap("a"))
+	rec, unsub := h.watch("configmaps", "default", WatchOptions{})
+	_, pos := rec.next(t, 0, isKind("reset"))
+	rec.next(t, pos, isState("live"))
+	unsub()
+	if expire == nil {
+		t.Fatal("no linger timer was armed")
+	}
+	again, unsub2 := h.watch("configmaps", "default", WatchOptions{})
+	defer unsub2()
+	_, pos = again.next(t, 0, isKind("reset"))
+	expire() // the timer that had already fired
+	if n := len(h.live.Stats().Watches); n != 1 {
+		t.Fatalf("the watch stopped under its new subscriber: %d watches", n)
+	}
+	h.api.Put("ADDED", configMap("b"))
+	again.next(t, pos, isKind("changes"))
+}

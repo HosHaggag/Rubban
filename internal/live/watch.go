@@ -197,6 +197,9 @@ func newResourceWatch(parent context.Context, key, kubeContext string, target Re
 	return w
 }
 
+// afterFunc schedules the linger expiry; tests replace it to fire the expiry at a chosen moment.
+var afterFunc = func(d time.Duration, f func()) *time.Timer { return time.AfterFunc(d, f) }
+
 func call(fn func()) {
 	defer func() { _ = recover() }() // A failing subscriber must not stop the stream.
 	fn()
@@ -238,7 +241,7 @@ func (w *ResourceWatch) subscribe(l Listener) (func(), bool) {
 			if len(w.listeners) > 0 || w.stopped {
 				return
 			}
-			w.lingerTimer = time.AfterFunc(w.tm.Linger, w.stop)
+			w.lingerTimer = afterFunc(w.tm.Linger, w.stopIfIdle)
 		})
 	}, true
 }
@@ -274,9 +277,15 @@ func (w *ResourceWatch) resync() {
 	}
 }
 
-func (w *ResourceWatch) stop() {
+func (w *ResourceWatch) stop() { w.stopWhen(false) }
+
+// stopIfIdle is the linger expiry. The timer may have fired just as a subscriber arrived (Stop then
+// cannot cancel it), so the watch stops only if it still has no listener, checked under the lock.
+func (w *ResourceWatch) stopIfIdle() { w.stopWhen(true) }
+
+func (w *ResourceWatch) stopWhen(idleOnly bool) {
 	w.mu.Lock()
-	if w.stopped {
+	if w.stopped || (idleOnly && len(w.listeners) > 0) {
 		w.mu.Unlock()
 		return
 	}
