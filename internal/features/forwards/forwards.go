@@ -256,6 +256,12 @@ func forwardArgs(spec Spec, localPort int) []string {
 // read from its output. keep marks a forward the user created: it survives kubectl dying and a restart
 // of Rubban.
 func (s *fwdState) start(spec Spec, localPort int, keep bool) (*portForward, error) {
+	return s.startOrReuse(spec, localPort, keep, false)
+}
+
+// startOrReuse is start; with reuse, a live forward to the same target is returned instead of a new
+// one, checked under the same lock as the start so concurrent callers share one kubectl.
+func (s *fwdState) startOrReuse(spec Spec, localPort int, keep, reuse bool) (*portForward, error) {
 	b := s.b
 	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
@@ -268,6 +274,13 @@ func (s *fwdState) start(spec Spec, localPort int, keep bool) (*portForward, err
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil, apierr.New("Backend is closed", 503)
+	}
+	if reuse {
+		for _, item := range s.list {
+			if item.spec == spec && item.active() {
+				return item, nil
+			}
+		}
 	}
 	if localPort != 0 {
 		for _, other := range s.list {
@@ -650,20 +663,9 @@ func (s *fwdState) statusOf(f *portForward) string {
 
 // ready returns a ready forward for the target: an existing live one, or a new kubectl started now.
 func (s *fwdState) ready(ctx context.Context, spec Spec) (*portForward, error) {
-	s.mu.Lock()
-	var f *portForward
-	for _, item := range s.list {
-		if item.spec == spec && item.active() {
-			f = item
-			break
-		}
-	}
-	s.mu.Unlock()
-	if f == nil {
-		var err error
-		if f, err = s.start(spec, 0, false); err != nil {
-			return nil, err
-		}
+	f, err := s.startOrReuse(spec, 0, false, true)
+	if err != nil {
+		return nil, err
 	}
 	deadline := time.Now().Add(25 * time.Second)
 	for s.statusOf(f) == "starting" && time.Now().Before(deadline) && ctx.Err() == nil && !s.b.IsClosed() {

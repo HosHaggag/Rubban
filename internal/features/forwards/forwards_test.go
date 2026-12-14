@@ -526,3 +526,32 @@ func TestConcurrentForwardRestartsStartOnlyOneNewChild(t *testing.T) {
 		t.Fatalf("%d kubectl children left running of %d started", alive, spawner.count())
 	}
 }
+
+func TestConcurrentConsoleOpensShareOneKubectl(t *testing.T) {
+	// Opening the same console twice at once (a double click, a re-mount) must not start a second
+	// kubectl that nothing uses or stops.
+	f, spawner := fwdFixture(t, nil)
+	s := stateOf(f.B)
+	spec := Spec{Context: "dev", Namespace: "mq", Resource: "services", Name: "orders", RemotePort: 15672}
+	const callers = 32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _ = s.ready(ctx, spec)
+		}()
+	}
+	close(start)
+	fwdWaitFor(t, "a kubectl", func() bool { return spawner.count() >= 1 })
+	time.Sleep(50 * time.Millisecond)
+	spawner.child(0).say("Forwarding from 127.0.0.1:41234 -> 15672\n")
+	wg.Wait()
+	if n := spawner.count(); n != 1 {
+		t.Fatalf("%d kubectl port-forwards for one console", n)
+	}
+}
