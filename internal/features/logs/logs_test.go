@@ -409,4 +409,8 @@ func TestMultiLogsCutAnEndlessLineOnlyBetweenCharacters(t *testing.T) {
 			t.Fatalf("frame %d is not valid UTF-8", i)
 		}
 	}
+	// Valid, and nothing lost: the character at the cut arrives whole, not as U+FFFD.
+	if all := lc.all(); strings.Contains(all, "\uFFFD") || !strings.Contains(all, "xé") && !strings.Contains(all, "x\n[web-1/app] é") {
+		t.Fatalf("the character at the cut was damaged: %q", all[maxPartialLine-8:maxPartialLine+24])
+	}
 }
