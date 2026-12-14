@@ -103,6 +103,11 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   const statuses = [...(status.initContainerStatuses || []).map(s => ({ ...s, init: true })), ...(status.containerStatuses || [])];
   const recent = [...events].sort((a, b) => new Date(b.lastTimestamp || b.eventTime || b.metadata?.creationTimestamp || 0) - new Date(a.lastTimestamp || a.eventTime || a.metadata?.creationTimestamp || 0));
   if (status.reason === 'Evicted') findings.push({ tone: 'bad', code: 'evicted', title: 'Evicted from its node', text: status.message || 'The kubelet evicted this pod.', hints: ['Evictions usually mean the node ran short of memory or disk. The pod is not restarted; its controller creates a replacement elsewhere.'], actions: ['events'] });
+  const preempted = (status.conditions || []).find(c => c.type === 'DisruptionTarget' && c.status === 'True' && c.reason === 'PreemptionByScheduler');
+  const preemptedEvent = recent.find(e => e.reason === 'Preempted');
+  if (preempted || preemptedEvent) findings.push({ tone: 'warn', code: 'preempted', title: 'Removed for a higher-priority pod', text: preemptedEvent?.message || preempted.message || 'The scheduler preempted this pod.', hints: ['The scheduler removed this pod to make room for a pod with a higher priority. Its controller creates a replacement, which may have to wait for room. Give this workload a higher PriorityClass, or add capacity.'], actions: ['events'] });
+  const livenessKill = recent.find(e => (e.reason === 'Unhealthy' && /Liveness probe/i.test(e.message || '')) || (e.reason === 'Killing' && /failed liveness probe/i.test(e.message || '')));
+  const livenessFailure = recent.find(e => e.reason === 'Unhealthy' && /Liveness probe/i.test(e.message || ''));
   for (const cs of statuses) {
     const waiting = cs.state?.waiting; const terminated = cs.state?.terminated;
     // Between two restarts a crash-looping container shows as terminated: that run is the one to explain.
@@ -126,7 +131,7 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
       const limits = { memory: spec.resources?.limits?.memory };
       findings.push({ tone: 'bad', code: last?.reason === 'OOMKilled' ? 'oom' : 'crashloop', container: cs.name, title: last?.reason === 'OOMKilled' ? 'Out of memory, restarting' : 'Crash loop: the container keeps exiting',
         text: `${label}${last ? ` exited with code ${code}${last.reason ? ` (${last.reason})` : ''}${finished ? ` ${finished}` : ''}` : ' keeps failing'} and has restarted ${cs.restartCount} time${cs.restartCount === 1 ? '' : 's'}. Kubernetes waits longer before each restart.`,
-        hints: [exitHint(code, last?.reason, limits)].filter(Boolean), actions: ['previous-logs', 'events'] });
+        hints: [livenessKill && last?.reason !== 'OOMKilled' ? `The kubelet restarted it because its liveness probe failed${livenessFailure ? ` (\`${livenessFailure.message}\`)` : ''}, not because the app stopped on its own. Give the app more time to answer (initialDelaySeconds, failureThreshold), or fix the probe.` : '', exitHint(code, last?.reason, limits)].filter(Boolean), actions: ['previous-logs', 'events'] });
     } else if (terminated && terminated.exitCode !== 0 && pod.spec?.restartPolicy !== 'Always') {
       findings.push({ tone: 'bad', code: 'failed', container: cs.name, title: 'Container failed', text: `${label} exited with code ${terminated.exitCode}${terminated.reason ? ` (${terminated.reason})` : ''}${terminated.message ? `: ${terminated.message}` : ''}.`, hints: [exitHint(terminated.exitCode, terminated.reason, { memory: spec.resources?.limits?.memory })].filter(Boolean), actions: ['logs', 'events'] });
     } else if (last?.reason === 'OOMKilled' && cs.restartCount > 0) {
@@ -148,7 +153,11 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   if (status.phase === 'Pending') {
     const scheduled = (status.conditions || []).find(c => c.type === 'PodScheduled');
     if (scheduled?.status === 'False') findings.push(schedulingFinding(pod, scheduled, nodes));
-    else if (!findings.length && startupFinding(recent)) findings.push(startupFinding(recent));
+    else if (!findings.length && statuses.some(cs => cs.init && cs.state?.running)) {
+      const cs = statuses.find(c => c.init && c.state?.running);
+      const since = cs.state.running.startedAt ? ago(cs.state.running.startedAt, now).replace(/ ago$/, '') : '';
+      findings.push({ tone: 'warn', code: 'init-running', container: cs.name, title: 'Waiting for an init container', text: `Init container ${cs.name} has been running${since ? ` for ${since}` : ''}; the app containers start only after it finishes.`, hints: ['Its logs show what it is waiting for, often a database or another service it cannot reach yet.'], actions: ['logs', 'events'] });
+    } else if (!findings.length && startupFinding(recent)) findings.push(startupFinding(recent));
     else if (!findings.length) {
       const pulling = recent.find(e => e.reason === 'Pulling');
       findings.push({ tone: 'warn', code: 'starting', title: 'Starting', text: pulling ? pulling.message : 'Containers are being created.', hints: ['If this takes long, look at the events: a large image, a slow registry or a volume that cannot attach are common causes.'], actions: ['events'] });

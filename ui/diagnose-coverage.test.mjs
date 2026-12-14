@@ -76,3 +76,28 @@ test('start: an image built for another CPU is said in those words', () => {
   assert.equal(f.code, 'start');
   assert.match(f.hints[0], /another CPU architecture/);
 });
+
+test('init: an init container that never finishes is the reason the pod waits', () => {
+  const pod = creating({ status: { initContainerStatuses: [{ name: 'wait-for-db', ready: false, restartCount: 0, state: { running: { startedAt: at(1200) } } }], containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { waiting: { reason: 'PodInitializing' } } }] } });
+  pod.spec.initContainers = [{ name: 'wait-for-db', image: 'busybox:1.36' }];
+  const [f] = diagnosePod(pod, { events: [event('Started', 'Started container wait-for-db', 1190, 'Normal')], now: NOW });
+  assert.equal(f.code, 'init-running'); assert.equal(f.container, 'wait-for-db');
+  assert.match(f.text, /Init container wait-for-db has been running for 20 min/);
+  assert.deepEqual(f.actions, ['logs', 'events']);
+});
+
+test('liveness: a crash loop caused by the liveness probe says so first', () => {
+  const events = [event('Unhealthy', 'Liveness probe failed: HTTP probe failed with statuscode: 500', 50), event('Killing', 'Container app failed liveness probe, will be restarted', 45, 'Normal')];
+  const [f] = diagnosePod(running({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 137, reason: 'Error', finishedAt: at(44) } } }), { events, now: NOW });
+  assert.equal(f.code, 'crashloop');
+  assert.match(f.hints[0], /liveness probe failed/);
+  assert.match(f.hints[0], /statuscode: 500/);
+});
+
+test('preemption: a pod removed for a higher-priority pod is explained', () => {
+  const pod = { metadata: { name: 'batch-1', namespace: 'jobs' }, spec: { containers: [{ name: 'work' }] }, status: { phase: 'Failed', conditions: [{ type: 'DisruptionTarget', status: 'True', reason: 'PreemptionByScheduler', message: 'default-scheduler: preempting to accommodate a higher priority pod' }] } };
+  const [f] = diagnosePod(pod, { events: [event('Preempted', 'Preempted by pod 8d0b3c2e-1f4a-4b6c-9d7e-2a3b4c5d6e7f on node node-3', 60, 'Normal')], now: NOW });
+  assert.equal(f.code, 'preempted');
+  assert.match(f.title, /higher-priority pod/);
+  assert.match(f.text, /Preempted by pod .* on node node-3/);
+});
