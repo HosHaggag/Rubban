@@ -51,6 +51,7 @@
 - **Other websites get nothing from Rubban's local ports.** A web page open in your browser could include the RabbitMQ console's sign-in script, which carries a one-time login token, or send requests to the console through Rubban's local proxy; both now get "Cross-site request refused", as does any request another site makes to Rubban itself without an Origin header. Opening the console inside Rubban and following a link to it are unchanged.
 - **Ctrl+K shows a failing pod as failing.** A crash-looping pod read "Running 0/1" in the search results while the Pods list, Problems and its details said CrashLoopBackOff. Results now use the Status column's word: the container's waiting or failure reason (CrashLoopBackOff, ImagePullBackOff, CreateContainerConfigError, init containers first), Terminating while it is being deleted, else the phase, with the ready count kept ("CrashLoopBackOff 0/1").
 - **Coloured logs read as text.** A container that colours its output showed the codes in the log dock ("□[32mINFO□[0m worker 1 …"), and Search and Include did not match the words between them. The dock now removes the codes, so lines read "INFO worker 1 …", filters match them and Download saves clean text.
+- **Ctrl+K no longer calls healthy pods Completed.** A running pod with a finished init container (istio-init, a migration step) read "Completed 2/2" in the search results; it now reads "Running 2/2" like the Status column.
 
 ## 0.14.1: Updates install on Windows again
 

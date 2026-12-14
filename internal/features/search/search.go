@@ -4,6 +4,7 @@ package search
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -143,7 +144,7 @@ func podWord(item, status kobj.Obj) string {
 			state := kobj.ObjOf(kobj.ObjOf(cs)["state"])
 			reason := kobj.StrOf(kobj.ObjOf(state["waiting"])["reason"])
 			terminated := kobj.ObjOf(state["terminated"])
-			if code, ok := terminated["exitCode"].(float64); reason == "" && len(terminated) > 0 && (!ok || code != 0) {
+			if reason == "" && len(terminated) > 0 && !zeroExit(terminated["exitCode"]) {
 				if reason = kobj.StrOf(terminated["reason"]); reason == "" {
 					reason = "Error"
 				}
@@ -154,6 +155,23 @@ func podWord(item, status kobj.Obj) string {
 		}
 	}
 	return kobj.StrOf(status["phase"])
+}
+
+// zeroExit reports an exit code of 0. Objects from the live layer carry numbers as json.Number, so a
+// type check for float64 alone would call every finished container (a completed init container
+// included) a failure.
+func zeroExit(v any) bool {
+	switch code := v.(type) {
+	case json.Number:
+		return code.String() == "0"
+	case float64:
+		return code == 0
+	case int:
+		return code == 0
+	case int64:
+		return code == 0
+	}
+	return false
 }
 
 // searchStatus is the short status text of a search result.

@@ -1,6 +1,7 @@
 package search
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -81,6 +82,10 @@ func TestSearchStatusText(t *testing.T) {
 		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Succeeded", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"terminated": kobj.Obj{"reason": "Completed", "exitCode": 0.0}}}}}}, "Succeeded 0/1"},
 		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Pending", "initContainerStatuses": []any{kobj.Obj{"state": kobj.Obj{"waiting": kobj.Obj{"reason": "CreateContainerConfigError"}}}}, "containerStatuses": []any{kobj.Obj{"ready": false}}}}, "CreateContainerConfigError 0/1"},
 		{"pods", kobj.Obj{"metadata": kobj.Obj{"deletionTimestamp": "2026-12-15T00:00:00Z"}, "status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": true}}}}, "Terminating 1/1"},
+		// D-011: the live layer decodes numbers as json.Number; a finished init container (exit 0) is not a failure.
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Running", "initContainerStatuses": []any{kobj.Obj{"ready": true, "state": kobj.Obj{"terminated": kobj.Obj{"reason": "Completed", "exitCode": json.Number("0")}}}}, "containerStatuses": []any{kobj.Obj{"ready": true, "state": kobj.Obj{"running": kobj.Obj{}}}}}}, "Running 1/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Succeeded", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"terminated": kobj.Obj{"reason": "Completed", "exitCode": json.Number("0")}}}}}}, "Succeeded 0/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"terminated": kobj.Obj{"reason": "Error", "exitCode": json.Number("2")}}}}}}, "Error 0/1"},
 		{"deployments", kobj.Obj{"spec": kobj.Obj{"replicas": 3.0}, "status": kobj.Obj{"readyReplicas": 2.0}}, "2/3 ready"},
 		{"deployments", kobj.Obj{"status": kobj.Obj{}}, "0/1 ready"},
 		{"daemonsets", kobj.Obj{"status": kobj.Obj{"numberReady": 4.0, "desiredNumberScheduled": 5.0}}, "4/5 ready"},
