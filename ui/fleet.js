@@ -124,8 +124,11 @@ export function fleetPage() {
   filtersNode.append(search, namespaceSelect, kindSelect, sortSelect,
     el('label', { class: 'inline-label', title: 'Hide rows that are the same in every cluster' }, onlyDiff, ' Only drift'),
     el('span', { class: 'fleet-filter-sep' }),
-    el('label', { class: 'inline-label' }, helmBox, ' Helm releases'),
-    el('label', { class: 'inline-label' }, argoBox, ' Argo CD'));
+    // Which extra matrices to show: one group, so a narrow window wraps both rather than leaving
+    // "Argo CD" alone on a second line.
+    el('span', { class: 'fleet-filter-group', role: 'group', 'aria-label': 'Also show' },
+      el('label', { class: 'inline-label' }, helmBox, ' Helm releases'),
+      el('label', { class: 'inline-label' }, argoBox, ' Argo CD')));
   search.addEventListener('input', () => { view.text = search.value; draw(); });
   namespaceSelect.addEventListener('change', () => { view.namespace = namespaceSelect.value; draw(); });
   kindSelect.addEventListener('change', () => { view.kind = kindSelect.value; draw(); });

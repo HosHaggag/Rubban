@@ -15,6 +15,7 @@
 .fleet-pair-names strong{font-weight:600}
 .fleet-filters{gap:10px;align-items:center}
 .fleet-search{width:260px;font-size:12px;padding:5px 9px}
+.fleet-filter-group{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
 .fleet-filter-sep{width:1px;height:18px;background:var(--line)}
 .fleet-body{display:flex;flex-direction:column;gap:14px}
 .fleet-body > .callout{margin:0}
