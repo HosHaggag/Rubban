@@ -288,6 +288,7 @@ To turn the start-up check off, set `RUBBAN_SKIP_SHELL_ENV=1` (for example with 
 | Show or hide the terminal dock | Ctrl+\` | Ctrl+\` |
 | Filter the sidebar | / | / |
 | Close the details panel | Esc | Esc |
+| Move between rows of a list (with a row focused) | ↑ ↓ · PageUp PageDown · Home End | ↑ ↓ · PageUp PageDown · Home End |
 
 Logs opened for a workload follow all of its pods: each pod has its own colour and a chip in the toolbar to hide it, **Include** and **Exclude** accept text or `/regex/`, and **Pause** holds the view while new lines are still collected (up to about 4 MB are kept). **Patterns** (next to **Lines**) groups the lines into templates with counts, pods and a trend, and flags new and spiking ones; click a row to filter the lines to it, **Hide** to leave it out, and remove the `pattern:` chip to see everything again.
 
@@ -465,7 +466,7 @@ Rubban never writes to your own kubeconfig; imported kubeconfigs are separate co
 | The terminal says "command-pipe fallback" | A pseudo-terminal could not be created. Full-screen programs (vim, top) will not work there. On Windows this needs Windows 10 version 1809 or later; otherwise you set `RUBBAN_DISABLE_PTY=1` deliberately. |
 | A local terminal for a cluster ignores your aliases | This is intentional. A cluster-scoped terminal skips shell startup files so a profile cannot switch `KUBECONFIG`. A terminal opened with no cluster selected loads your normal profile. |
 | Something went wrong and you want to report it | Open **Help › Open log folder** and attach `rubban.log`. It contains no secret values. |
-| Long names are cut off with `…` | Columns are sized to fit the panel. Hover a cell to see its full value, widen the window, or hide columns you do not need with **Columns**. |
+| Long names are cut off with `…` | Columns are sized to fit the panel; the name and the status are kept whole, and when there is no room the least important columns are hidden first (**Columns · 2 hidden** says how many). Hover a cell to see its full value, widen the window, or pick columns with **Columns**. |
 | A list still shows old data after a change made elsewhere | Lists update live. If the connection was interrupted, press **Refresh** on the page to list everything again. |
 | Start fresh | Quit Rubban and delete its data folder ([section 7](#7-where-rubban-keeps-its-data)). |
 
