@@ -1,7 +1,7 @@
 // Argo CD application management: the Manage view (status cards, filters, bulk actions and an
 // errors list) and the Application details (problems, last operation, resources, history) with
 // refresh, hard refresh, sync, terminate, auto-sync, rollback and delete.
-import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, link, popupMenu } from './kit.js';
+import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, link, popupMenu, empty } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { simpleTable, refLink, kindRef, conditionsList, muted } from './detail-common.js';
 
@@ -344,10 +344,17 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
   const subscribe = (namespace, resync) => liveList({ resource: APPS, namespace, signal, resync, onStatus: value => status.track('apps', value),
     onData: (items, change) => { apps = items.sort((a, b) => a.metadata.name.localeCompare(b.metadata.name)); apply(change); syncSelected(change); },
     onError: error => {
-      if (error.status === 404 || /doesn't have a resource type|could not find the requested resource/.test(error.message)) view.replaceWith(el('div', { class: 'empty-state' }, el('h2', { text: 'Argo CD is not installed in this cluster' }), el('p', { text: 'Rubban manages Argo CD through its Application resources. Install Argo CD here, or switch to the cluster where Argo CD runs.' })));
+      if (error.status === 404 || /doesn't have a resource type|could not find the requested resource/.test(error.message)) notInstalled(empty('Argo CD is not installed in this cluster', 'Rubban manages Argo CD through its Application resources. Install Argo CD here, or switch to the cluster where Argo CD runs.', null, '⑂'));
       else if (namespace === '*' && (error.status === 403 || /forbidden/i.test(error.message))) { notice.replaceChildren(info('You cannot list Argo CD applications in all namespaces, so this view shows the argocd namespace.')); subscribe('argocd', false); }
       else view.replaceWith(info(error.message, 'error'));
     } });
+  // Without Argo CD there is nothing to count, filter or list: the explanation replaces it all (and
+  // the live chip, which would only say "Error").
+  function notInstalled(explanation) {
+    for (const child of [...root.children].slice(1)) child.remove();
+    status.remove();
+    root.append(explanation);
+  }
   subscribe('*', consumeResync());
   tickAges([view, errorsView], signal);
   return root;
