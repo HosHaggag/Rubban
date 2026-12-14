@@ -391,15 +391,20 @@ function problemsPage() {
     const actionsNode = el('span', { class: 'problem-actions' },
       problem.credentials ? button('Sign in again', event => { event.stopPropagation(); signIn(problem.context).catch(error => toast(error.message, true)); }, 'compact') : null,
       problem.resource === 'pods' ? button('Logs', event => { event.stopPropagation(); task(() => podLogsOf(problem))(); }, 'compact quiet') : null,
+      problem.pods?.length ? el('button', { type: 'button', class: 'compact quiet', text: 'Logs', title: `Logs of ${problem.pods[0].name}${problem.pods.length > 1 ? `, the first of its ${problem.pods.length} failing pods` : ', its failing pod'}`, onclick: event => { event.stopPropagation(); task(() => podLogsOf(problem.pods[0]))(); } }) : null,
       problem.resource === 'cluster' ? null : button('Open', event => { event.stopPropagation(); task(() => openProblem(problem))(); }, 'compact quiet'),
       problem.resource === 'cluster' ? null : el('button', { type: 'button', class: 'compact quiet tl-problem-action', title: 'What changed? The timeline of the 30 minutes before this problem started', 'aria-label': 'What changed?', onclick: event => { event.stopPropagation(); task(() => whatChanged(problem))(); } }, icon('timeline', 'ui-svg'), el('span', { class: 'tl-problem-label', text: 'What changed?' })),
       problem.resource === 'persistentvolumeclaims' && problem.id.endsWith('|full') && !(problem.members?.length > 1) ? button('Expand…', event => { event.stopPropagation(); task(() => openExpand(problem.context, problem.namespace, problem.name))(); }, 'compact quiet') : null,
       canSnapshotProblem(problem) ? button('Snapshot', event => { event.stopPropagation(); snapshotProblem(problem); }, 'compact quiet') : null,
       button('Snooze 1 h', event => { event.stopPropagation(); for (const member of problem.members || [problem]) problemsStore.snooze(member.id); }, 'compact quiet'));
     const many = (problem.members?.length || 1) > 1;
-    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'button', tabindex: '0', title: many ? `${problem.detail || ''}\n\n${problem.members.map(member => member.name).join('\n')}` : problem.detail },
+    // A workload row that took its failing pods in: "Deployment · 2 Pods", the pods named in the tooltip.
+    const pods = problem.pods || [];
+    const kindText = pods.length ? `${kindLabel(problem.resource)} · ${pods.length} ${kindLabel('pods')}${pods.length === 1 ? '' : 's'}` : many ? `${problem.members.length} ${kindLabel(problem.resource)}s of ${problem.owner}` : kindLabel(problem.resource);
+    const tooltip = pods.length ? `${problem.detail || ''}\n\n${pods.map(member => member.name).join('\n')}` : many ? `${problem.detail || ''}\n\n${problem.members.map(member => member.name).join('\n')}` : problem.detail;
+    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'button', tabindex: '0', title: tooltip },
       el('i', { class: `severity-dot ${problem.severity}`, title: problem.severity }),
-      el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: many ? `${problem.members.length} ${kindLabel(problem.resource)}s of ${problem.owner}` : kindLabel(problem.resource) }), el('strong', { text: many ? problem.owner : problem.name })),
+      el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: kindText }), el('strong', { text: many ? problem.owner : problem.name })),
       el('span', { class: 'problem-ns muted', text: problem.namespace }),
       el('span', { class: 'problem-title' }, el('span', { text: problem.title }), problem.detail ? el('small', { class: 'muted', text: problem.detail }) : null),
       el('span', { class: 'problem-since muted', text: problem.since ? age(problem.since) : '' }),
@@ -420,8 +425,8 @@ function problemsPage() {
     if (problemFilters.context && !contexts.includes(problemFilters.context)) { problemFilters.context = ''; fillClusters(); draw(); return; }
     if (!shown.length && problemsStore.all().length) { list.replaceChildren(empty('No problems match these filters', 'Change the severity, cluster or namespace filter to see the others.', undefined, '⌕')); return; }
     if (!shown.length) { list.replaceChildren(empty(contexts.length ? `Nothing to report in ${contexts.length} cluster${contexts.length === 1 ? '' : 's'}` : 'No clusters are being watched yet', contexts.length ? 'Pods, workloads, nodes and Argo CD applications look healthy.' : 'Open a cluster and its problems appear here.', undefined, contexts.length ? '✓' : '◈')); return; }
-    const totals = totalsOf(shown);
     const grouped = groupProblems(shown);
+    const totals = totalsOf(grouped);
     const stat = (value, label, tone) => el('div', { class: `problem-stat ${tone}` }, el('b', { text: String(value) }), el('span', { text: label }));
     const nodes = [el('div', { class: 'problem-summary' }, stat(totals.critical, 'critical', 'critical'), stat(totals.warning, `warning${totals.warning === 1 ? '' : 's'}`, 'warning'), totals.info ? stat(totals.info, 'info', 'info') : null,
       el('span', { class: 'muted problem-scope', text: `${grouped.length} item${grouped.length === 1 ? '' : 's'} to look at · ${totals.namespaces.size} namespace${totals.namespaces.size === 1 ? '' : 's'} · ${totals.clusters.size} cluster${totals.clusters.size === 1 ? '' : 's'}` }))];

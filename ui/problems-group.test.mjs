@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupProblems, workloadOfPod, totalsOf } from './problems-group.js';
+import { groupProblems, workloadOfPod, totalsOf, workloadProblemId } from './problems-group.js';
 
 const p = (name, title, severity = 'critical', extra = {}) => ({ id: `${name}|${title}`, context: 'prod', resource: 'pods', namespace: 'shop', name, severity, title, ...extra });
 
@@ -23,10 +23,10 @@ test('a restart warning is folded into the same pod\'s crash-loop row', () => {
   assert.deepEqual(groups.map(g => g.title), ['CrashLoopBackOff', '3 restarts']);
 });
 
-test('critical first, and totals count every problem', () => {
+test('critical first, and totals count the rows they are given', () => {
   const list = [p('a-1', 'Job failed', 'warning', { resource: 'jobs', name: 'a' }), p('b-6dcd857f99-aaaaa', 'ImagePullBackOff')];
   assert.equal(groupProblems(list)[0].severity, 'critical');
-  const totals = totalsOf(list);
+  const totals = totalsOf(groupProblems(list));
   assert.equal(totals.critical, 1); assert.equal(totals.warning, 1); assert.equal(totals.clusters.size, 1);
 });
 
@@ -42,4 +42,54 @@ test('pods group by their real owner; a pod without one is its own row', () => {
   assert.deepEqual(rows, ['unschedulable-claim:1', 'unschedulable-ports:1', 'unschedulable:1', 'web:1', 'web:2']);
   // Records without owner information (older callers) still fall back to the name.
   assert.equal(groupProblems([p('edge-gateway-v99v8', undefined, 'CrashLoopBackOff'), p('edge-gateway-x7k2p', undefined, 'CrashLoopBackOff')]).length, 1);
+});
+
+// A Deployment that is only "N/M available" and the pods that explain it.
+const deploy = (name, title = '1/2 available', extra = {}) => ({ id: `prod|deployments|shop|${name}|unavailable`, context: 'prod', resource: 'deployments', namespace: 'shop', name, severity: 'critical', title, detail: 'Fewer replicas are available than requested', since: '2026-12-14T10:00:00Z', ...extra });
+const pod = (name, workload, title, extra = {}) => ({ id: `prod|pods|shop|${name}|waiting-CrashLoopBackOff`, context: 'prod', resource: 'pods', namespace: 'shop', name, severity: 'critical', title, detail: 'CrashLoopBackOff · it ran out of memory', workload, ...extra });
+
+test('a workload row takes its failing pods in: titled by the cause, the count kept second', () => {
+  const groups = groupProblems([deploy('api'), pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
+  assert.equal(groups.length, 1, 'one row for the incident');
+  const [row] = groups;
+  assert.equal(row.resource, 'deployments', 'opening it opens the workload');
+  assert.equal(row.name, 'api');
+  assert.equal(row.title, 'Out of memory, restarting');
+  assert.match(row.detail, /^1\/2 available · CrashLoopBackOff/);
+  assert.equal(row.id, 'prod|deployments|shop|api|unavailable');
+  assert.deepEqual(row.pods.map(m => m.name), ['api-7c66c444db-00000'], 'Logs reaches the failing pod');
+  assert.deepEqual(row.members.map(m => m.id), [row.id], 'Snooze snoozes the workload row');
+  assert.equal(totalsOf(groups).critical, 1, 'the counts are of incidents');
+});
+
+test('the row keeps its id when the pods are replaced', () => {
+  const before = groupProblems([deploy('api'), pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
+  const after = groupProblems([deploy('api'), pod('api-7c66c444db-99999', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
+  assert.equal(after[0].id, before[0].id);
+  assert.equal(workloadProblemId(pod('api-x', { kind: 'Deployment', name: 'api' }, 'x')), before[0].id, 'a pod names the row that shows it');
+  assert.equal(workloadProblemId(pod('job-x', { kind: 'Job', name: 'nightly' }, 'x')), '');
+});
+
+test('one row per cause; pods of other workloads and bare pods stay apart', () => {
+  const groups = groupProblems([deploy('api', '0/3 available'),
+    pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting'), pod('api-7c66c444db-00001', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting'),
+    pod('api-7c66c444db-00002', { kind: 'Deployment', name: 'api' }, 'ImagePullBackOff'),
+    pod('web-6dcd857f99-aaaaa', { kind: 'Deployment', name: 'web' }, 'ImagePullBackOff'), pod('lonely', null, 'Unschedulable')]);
+  const rows = groups.map(g => `${g.resource}:${g.name}:${g.title}:${(g.pods || g.members).length}`).sort();
+  assert.deepEqual(rows, ['deployments:api:ImagePullBackOff:1', 'deployments:api:Out of memory, restarting:2', 'pods:lonely:Unschedulable:1', 'pods:web-6dcd857f99-aaaaa:ImagePullBackOff:1']);
+});
+
+test('a workload whose cause is its own is left as it is, and so are its pods', () => {
+  const groups = groupProblems([deploy('api', 'Pods cannot be created', { detail: '1/2 available · exceeded quota' }), pod('api-7c66c444db-00000', { kind: 'Deployment', name: 'api' }, 'Out of memory, restarting')]);
+  assert.deepEqual(groups.map(g => g.resource).sort(), ['deployments', 'pods']);
+  assert.equal(groups.find(g => g.resource === 'deployments').title, 'Pods cannot be created');
+});
+
+test('a StatefulSet in another namespace or cluster does not take pods that are not its own', () => {
+  const sts = deploy('db', '1/3 available', { id: 'prod|statefulsets|shop|db|unavailable', resource: 'statefulsets' });
+  const elsewhere = pod('db-0', { kind: 'StatefulSet', name: 'db' }, 'Out of memory, restarting', { namespace: 'other' });
+  const mine = pod('db-1', { kind: 'StatefulSet', name: 'db' }, 'Out of memory, restarting');
+  const groups = groupProblems([sts, elsewhere, mine]);
+  assert.deepEqual(groups.map(g => `${g.resource}:${g.namespace}`).sort(), ['pods:other', 'statefulsets:shop']);
+  assert.equal(groups.find(g => g.resource === 'statefulsets').pods[0].name, 'db-1');
 });

@@ -1,6 +1,7 @@
 // Groups the Problems inbox so it reads like a to-do list: the pods of one workload that fail the
 // same way become one row ("checkout-worker · 2 pods"), and a pod's "keeps restarting" warning is
-// folded into its crash-loop row. Pure: no DOM.
+// folded into its crash-loop row. A workload that is only "N/M available" because of its failing pods
+// becomes one row per cause, titled by the cause, with those pods inside. Pure: no DOM.
 
 // The workload a pod belongs to, from its generated name (Deployment: name-<rs hash>-<pod hash>;
 // StatefulSet: name-<ordinal>; DaemonSet and Job: name-<hash>).
@@ -29,9 +30,47 @@ export function groupProblems(problems) {
     group.members.push(problem);
     if (problem.since && (!group.since || new Date(problem.since) < new Date(group.since))) group.since = problem.since;
   }
-  return [...groups.values()].sort((a, b) => (RANK[a.severity] ?? 3) - (RANK[b.severity] ?? 3) || a.context.localeCompare(b.context) || (a.namespace || '').localeCompare(b.namespace || '') || a.owner.localeCompare(b.owner));
+  return foldIntoWorkloads([...groups.values()]).sort((a, b) => (RANK[a.severity] ?? 3) - (RANK[b.severity] ?? 3) || a.context.localeCompare(b.context) || (a.namespace || '').localeCompare(b.namespace || '') || a.owner.localeCompare(b.owner));
 }
 
+// The workload resource a pod's owner kind names, for the kinds whose "N/M available" row a pod explains.
+const WORKLOAD_RESOURCE = { Deployment: 'deployments', StatefulSet: 'statefulsets', DaemonSet: 'daemonsets' };
+const AVAILABLE = /^\d+\/\d+ available$/;
+
+// The id of the "N/M available" problem of the workload a pod belongs to, or '' when it has none of
+// those kinds. A snooze of that row also hides the pods it absorbs, whatever their names become.
+export function workloadProblemId(problem) {
+  const resource = problem?.resource === 'pods' ? WORKLOAD_RESOURCE[problem.workload?.kind] : '';
+  return resource ? [problem.context, resource, problem.namespace || '', problem.workload.name, 'unavailable'].join('|') : '';
+}
+
+// A workload row that says only "N/M available" takes the rows of its failing pods: one row per cause,
+// with the workload's id (stable while pods are replaced), the cause as the title and the count kept as
+// the second fact. A workload whose cause is its own ("Pods cannot be created") is left as it is.
+function foldIntoWorkloads(rows) {
+  const symptoms = new Map();
+  for (const row of rows) if (row.resource !== 'pods' && row.id.endsWith('|unavailable') && AVAILABLE.test(row.title)) symptoms.set(row.id, row);
+  if (!symptoms.size) return rows;
+  const causes = new Map(); // workload row id -> pod groups
+  for (const row of rows) {
+    const id = workloadProblemId(row);
+    if (id && symptoms.has(id)) { if (!causes.has(id)) causes.set(id, []); causes.get(id).push(row); }
+  }
+  const out = [];
+  for (const row of rows) {
+    if (row.resource === 'pods' && causes.has(workloadProblemId(row))) continue;
+    const pods = causes.get(row.id);
+    if (!row.id || !pods || row.resource === 'pods') { out.push(row); continue; }
+    for (const group of pods) {
+      out.push({ ...row, title: group.title, detail: [row.title, group.detail].filter(Boolean).join(' · '), owner: row.name, since: earliest(row.since, group.since),
+        members: [row], pods: group.members });
+    }
+  }
+  return out;
+}
+const earliest = (a, b) => (!a ? b : !b ? a : new Date(b) < new Date(a) ? b : a);
+
+// Severity counts of the rows (incidents), with the clusters and namespaces they are in.
 export function totalsOf(problems) {
   const totals = { critical: 0, warning: 0, info: 0, clusters: new Set(), namespaces: new Set() };
   for (const p of problems) { totals[p.severity] = (totals[p.severity] || 0) + 1; totals.clusters.add(p.context); if (p.namespace) totals.namespaces.add(`${p.context}/${p.namespace}`); }

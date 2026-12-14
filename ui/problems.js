@@ -2,6 +2,7 @@
 // No DOM here; app.js passes liveList in and draws the result.
 import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts } from './problems-rules.js';
 import { waitsForFirstConsumer } from './diagnose-objects.js';
+import { groupProblems, workloadProblemId } from './problems-group.js';
 
 // Problems follow the feeds within a second; recomputing every pod more often costs a busy cluster dearly.
 const DEBOUNCE_MS = 1000;
@@ -93,6 +94,11 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     entries.delete(context);
   }
 
+  // A snoozed problem is hidden; so is a pod whose workload's "N/M available" row is snoozed, since that
+  // row is where the pod is shown (its replacements get new names, the workload keeps its id).
+  // The snoozes are read once per list, not once per problem.
+  const visible = list => { const map = snoozed(); const at = now(); const off = id => (map[id] || 0) > at; return list.filter(problem => !off(problem.id) && !(problem.resource === 'pods' && off(workloadProblemId(problem)))); };
+
   const api = {
     // Called whenever tabs change: subscribe for new clusters (once rendered), drop the ones no tab shows.
     sync(contexts) {
@@ -108,9 +114,10 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     },
     // The first render of a tab on this cluster has happened: the feeds may open.
     contextRendered(context) { if (context && !rendered.has(context)) { rendered.add(context); api.sync(wanted); } },
-    all() { return [...entries.values()].flatMap(entry => entry.problems).filter(problem => !isSnoozed(problem.id)).sort((a, b) => a.context.localeCompare(b.context) || bySeverity(a, b)); },
-    countsFor(context) { return counts((entries.get(context)?.problems || []).filter(problem => !isSnoozed(problem.id))); },
-    totals() { return counts(api.all()); },
+    all() { return visible([...entries.values()].flatMap(entry => entry.problems)).sort((a, b) => a.context.localeCompare(b.context) || bySeverity(a, b)); },
+    // The counts are of incidents, the rows Problems shows: a workload and the pods that explain it are one.
+    countsFor(context) { return counts(groupProblems(visible(entries.get(context)?.problems || []))); },
+    totals() { return counts(groupProblems(api.all())); },
     contexts() { return [...entries.keys()]; },
     snooze(id) {
       const map = snoozed();

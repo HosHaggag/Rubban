@@ -171,3 +171,18 @@ test('Secrets are watched for TLS ones only, and cert-manager Certificates when 
   assert.equal(h.feedFor('prod', 'secrets').fieldSelector, 'type=kubernetes.io/tls');
   assert.ok(!h.feeds.some(f => f.resource === 'certificates.cert-manager.io'));
 });
+
+test('a workload and the pods that explain it count as one incident, and a snooze of it outlives pod replacement', () => {
+  const h = harness();
+  h.store.sync(['prod']); h.store.contextRendered('prod');
+  const deployment = { metadata: { name: 'api', namespace: 'shop', creationTimestamp: '2026-05-01T10:00:00Z' }, spec: { replicas: 2 }, status: { replicas: 2, availableReplicas: 1, conditions: [{ type: 'Available', status: 'False', lastTransitionTime: '2026-05-01T11:00:00Z' }] } };
+  const owned = name => { const pod = crashing(name); pod.metadata.ownerReferences = [{ kind: 'ReplicaSet', name: 'api-7c66c444db', controller: true }]; pod.metadata.labels = { 'pod-template-hash': '7c66c444db' }; return pod; };
+  h.feedFor('prod', 'deployments').onData([deployment]);
+  h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-00000')]); h.flush();
+  assert.equal(h.store.all().length, 2, 'two problems underneath');
+  assert.deepEqual(h.store.countsFor('prod'), { critical: 1, warning: 0, info: 0 });
+  assert.deepEqual(h.store.totals(), { critical: 1, warning: 0, info: 0 });
+  h.store.snooze('prod|deployments|shop|api|unavailable');
+  h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-11111')]); h.flush();
+  assert.deepEqual(h.store.all(), [], 'the replacement pod stays under the snoozed row');
+});
