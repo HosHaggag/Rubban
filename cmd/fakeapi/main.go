@@ -29,6 +29,7 @@ func main() {
 	incidents := flag.Bool("incidents", false, "also serve the incidents namespace: one workload for every failure Rubban explains (a demo cluster)")
 	ctxName := flag.String("context", "fakeapi", "name of the context (and its cluster and user) in the kubeconfig; two servers with different names can share one KUBECONFIG list")
 	variant := flag.String("variant", "", "\"staging\": the drift a staging twin has against a server seeded the same way (image tags, replicas, a missing app, a ConfigMap)")
+	gitops := flag.Bool("gitops", false, "also serve Helm releases (platform namespace), Argo CD with Applications (argocd namespace) and a chart repository at /_fakeapi/charts/")
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
 	flag.Parse()
@@ -64,6 +65,10 @@ func main() {
 		default:
 			fmt.Fprintf(os.Stderr, "unknown -variant %q (want staging)\n", *variant)
 			os.Exit(2)
+		}
+		if *gitops {
+			livetest.SeedGitOps(server, time.Now(), *variant == "staging")
+			what += fmt.Sprintf(", Helm releases in %s, Argo CD Applications in %s and a chart repository at %s", livetest.PlatformNamespace, livetest.ArgoNamespace, server.BaseURL()+livetest.ChartsPath)
 		}
 		if *incidents {
 			livetest.SeedIncidents(server, time.Now())

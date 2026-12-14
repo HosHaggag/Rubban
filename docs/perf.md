@@ -55,6 +55,19 @@ or are pinned at their maximum. It doubles as a demo cluster.
 `-print-incidents` lists them with the Problems title each is expected to show
 (`livetest.Incidents`). Lists and watches honour `fieldSelector` and `labelSelector`.
 
+### Helm releases and Argo CD (`-gitops`)
+
+`-gitops` adds release Secrets in the `platform` namespace, stored the way Helm stores them
+(ingress-nginx with three revisions, cert-manager, payments-api whose last upgrade failed), the
+ConfigMap each release manages, the three Argo CD CRDs and Applications in `argocd` (guestbook synced
+with auto-sync, storefront out of sync and degraded, billing with a comparison error), and a chart
+repository at `<server>/_fakeapi/charts/`. `helm repo add fake http://127.0.0.1:18080/_fakeapi/charts/`
+makes Upgrade and Install work offline; `helm upgrade`, `rollback` and `uninstall` work against the
+fake (it reads the protobuf Helm writes Secrets in). An operation written to an Application (sync,
+rollback) is finished a moment later as the Argo CD controller would. With `-variant staging`:
+ingress-nginx is one revision ahead on chart 4.12.0, cert-manager is missing, storefront targets
+v1.9.0-rc.1 and there is an extra Application, preview-env.
+
 Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
 apply`/`diff` can be tried against it: create, replace, merge and strategic merge patches (lists of
 named items merged by name), server-side apply, delete, `dryRun=All`, aggregated discovery with its

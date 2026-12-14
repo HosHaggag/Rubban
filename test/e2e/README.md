@@ -6,14 +6,20 @@ dark theme:
 - every view: each sidebar entry (groups expanded), each rail button, the views only Ctrl+K
   reaches, and the logs of a short and a long, non-ASCII pod log. A view fails when its pane is
   blank or still loading, or when it throws, logs a console error or makes a failed request
-  (HTTP 400 or more, a network error, a WebSocket frame the browser refuses) that the fake cluster
-  does not explain (Fleet asks for Argo CD Applications, which it does not serve);
+  (HTTP 400 or more, a network error, a WebSocket frame the browser refuses);
 - every scenario of the fake server's `incidents` namespace (`go run ./cmd/fakeapi
   -print-incidents`): its row and title on Problems, and its Diagnosis card with the expected
-  title and a next step.
+  title and a next step;
+- with two fake clusters, `prod` (tagged production) and `staging` (with drift): tabs, the coloured
+  line, Fleet, Compare, Problems, Ctrl+K and the production guard; actions started from
+  cross-cluster surfaces (Problems rows, Ctrl+K, Fleet) checked in each fake server's request log;
+  and Helm Upgrade, Roll back and Uninstall, Argo CD Sync, Roll back and Delete, a bulk delete and a
+  drawer race, each opened on one cluster while the other comes to the front (tab keys, Ctrl+K, a
+  click on the other tab): every write must reach the intended server and none the other. Helm
+  checks need `helm` on the PATH and are skipped, with a note, without it.
 
 ```bash
-npm run test:e2e                      # about three minutes
+npm run test:e2e                      # about eight minutes
 npm run test:e2e -- --themes dark     # one theme
 npm run test:e2e -- --shots /tmp/e2e  # keep a screenshot of every view and incident
 ```
@@ -45,7 +51,8 @@ interrupted) it stops the processes it started, with their children, and removes
 | File | What it does |
 |---|---|
 | `run.mjs` | Entry point: starts the stack, runs both checks per theme, prints failures. |
-| `stack.mjs` | Builds and starts the fake API server (`-incidents`) and `rubban web`, isolated. |
+| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops`) and `rubban web`, isolated. |
+| `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

@@ -4,10 +4,9 @@
 // request (HTTP >= 400, network error, broken WebSocket frame) that is not on the EXPECTED list.
 import { sleep } from './cdp.mjs';
 
-// Problems the fake cluster causes on purpose (kinds it does not serve), keyed by view.
-const EXPECTED = {
-  'nav: Fleet': [/applications\.argoproj\.io/, /status of 404/], // Argo CD is not installed
-};
+// Problems the fake cluster causes on purpose (kinds it does not serve), keyed by view. None today:
+// with -gitops it serves Argo CD too.
+const EXPECTED = {};
 
 const norm = s => String(s || '').replace(/127\.0\.0\.1:\d+/g, 'HOST').replace(/token=[a-f0-9]+/g, 'token=T');
 const describe = p => [

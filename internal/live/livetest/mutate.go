@@ -29,6 +29,17 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, info resourceInfo
 		send(w, 400, status(400, "BadRequest", "reading the body: "+err.Error()))
 		return
 	}
+	// client-go's typed clients write Secrets and ConfigMaps in protobuf (Helm's release storage
+	// does): read those two, answer 415 for anything else, as an API server would for an unknown
+	// format. (A DELETE carries DeleteOptions in protobuf; its body is not read.)
+	if (r.Method == http.MethodPost || r.Method == http.MethodPut) && strings.HasPrefix(r.Header.Get("Content-Type"), "application/vnd.kubernetes.protobuf") {
+		obj, err := decodeProtobuf(body)
+		if err != nil {
+			send(w, 415, status(415, "UnsupportedMediaType", err.Error()))
+			return
+		}
+		body, _ = json.Marshal(obj)
+	}
 	key := fmt.Sprintf("%s/%s/%s", info.kind, namespace, name)
 	s.mu.Lock()
 	current, exists := s.store[key]
@@ -128,7 +139,11 @@ func (s *Server) finish(w http.ResponseWriter, code int, obj Object, info resour
 		send(w, code, obj)
 		return
 	}
-	send(w, code, s.Put(typ, obj))
+	stored := s.Put(typ, obj)
+	send(w, code, stored)
+	if info.kind == "Application" && typ != "DELETED" && stored["operation"] != nil {
+		go s.completeArgoOperation(namespace, fmt.Sprint(meta["name"]))
+	}
 }
 
 func status(code int, reason, message string) Object {

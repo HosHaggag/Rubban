@@ -87,6 +87,7 @@ type Server struct {
 	historyFloor    int                   // resourceVersion of the newest event dropped from history
 	metrics         bool                  // serve metrics.k8s.io and the self reviews (SeedCluster)
 	summaries       map[string]Object     // node -> kubelet summary with volumes (SeedIncidents)
+	charts          bool                  // serve the chart repository at ChartsPath (SeedGitOps)
 }
 
 // New starts the server on a random loopback port.
@@ -153,6 +154,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == RecordedPath {
 		s.serveRecorded(w, r)
 		return
+	}
+	if strings.HasPrefix(r.URL.Path, ChartsPath) && r.Method == http.MethodGet {
+		s.mu.Lock()
+		charts := s.charts
+		s.mu.Unlock()
+		if charts {
+			s.serveCharts(w, r)
+			return
+		}
 	}
 	s.mu.Lock()
 	s.reqSeq++

@@ -14,6 +14,7 @@ import { smokeIncidents } from './incidents.mjs';
 import { checkRefusal } from './refusal.mjs';
 import { smokeClusters } from './clusters.mjs';
 import { smokeCrossCluster } from './crosscluster.mjs';
+import { smokeGitOps } from './gitops.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -71,7 +72,7 @@ try {
   stack.stop(); stack = null;
   if (!args.includes('--no-clusters')) {
     // Phase two: two clusters, prod and staging with drift, in one light-theme browser.
-    stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents'] }, { name: 'staging', flags: ['-variant', 'staging'] }] });
+    stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents', '-gitops'] }, { name: 'staging', flags: ['-variant', 'staging', '-gitops'] }] });
     console.log(`two clusters up at ${stack.url} (contexts: prod, staging only)`);
     const b = await launch({ theme: 'light', browser });
     try {
@@ -92,6 +93,19 @@ try {
         failures.push(...cross.failures);
         console.log(`cross-cluster: ${cross.done.length} actions checked at request level`);
       } finally { await b2.close(); }
+      // Another fresh browser for Helm and Argo CD dialogs, bulk delete and the drawer race.
+      const b3 = await launch({ theme: 'light', browser });
+      try {
+        const page3 = await b3.newPage();
+        await page3.goto(stack.url); await page3.waitFor('#context-switcher', { visible: false }); await sleep(1500);
+        if (await page3.count('.tour-card')) await page3.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
+        await sleep(500);
+        const gitops = await smokeGitOps(page3, { apiUrls: stack.apiUrls, url: stack.url, token: stack.token });
+        failures.push(...gitops.failures);
+        for (const p of page3.problems().exceptions) failures.push(`[gitops] exception ${p.text.split('\n')[0]}`);
+        const skipped = gitops.done.find(d => /skipped/.test(d.label));
+        console.log(`gitops: ${gitops.done.length} Helm, Argo CD, bulk and drawer actions checked at request level${skipped ? ` (${skipped.label}: ${skipped.note})` : ''}`);
+      } finally { await b3.close(); }
       console.log(`two clusters: ${failures.length} failure(s)`);
       for (const f of failures) console.log('  ' + f);
       if (failures.length) code = 1;

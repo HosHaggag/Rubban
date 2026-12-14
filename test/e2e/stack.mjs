@@ -46,7 +46,7 @@ async function waitFor(what, test, timeoutMs, logs) {
 // extraKubeconfig (tests of the refusal only): one more kubeconfig in the list.
 // clusters: one fake API server per entry, each with its own context name and extra flags; the
 // default is the single `fakeapi` cluster with the incidents scenario.
-export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents'] }], extraKubeconfig = '' } = {}) {
+export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops'] }], extraKubeconfig = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rubban-e2e-'));
   const home = join(dir, 'home'); const data = join(dir, 'data');
   mkdirSync(home); mkdirSync(data);
