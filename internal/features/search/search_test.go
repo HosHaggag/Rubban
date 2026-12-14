@@ -73,6 +73,14 @@ func TestSearchStatusText(t *testing.T) {
 	}{
 		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": true}, kobj.Obj{"ready": false}}}}, "Running 1/2"},
 		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Pending"}}, "Pending"},
+		// U-004: the word of the Pods list's Status column, not the phase, with the ready count.
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"waiting": kobj.Obj{"reason": "CrashLoopBackOff", "message": "back-off 5m0s restarting failed container=app"}}, "lastState": kobj.Obj{"terminated": kobj.Obj{"reason": "OOMKilled", "exitCode": 137.0}}}}}}, "CrashLoopBackOff 0/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Pending", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"waiting": kobj.Obj{"reason": "ImagePullBackOff"}}}}}}, "ImagePullBackOff 0/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Pending", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"waiting": kobj.Obj{"reason": "ContainerCreating"}}}}}}, "Pending 0/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"terminated": kobj.Obj{"reason": "Error", "exitCode": 1.0}}}}}}, "Error 0/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Succeeded", "containerStatuses": []any{kobj.Obj{"ready": false, "state": kobj.Obj{"terminated": kobj.Obj{"reason": "Completed", "exitCode": 0.0}}}}}}, "Succeeded 0/1"},
+		{"pods", kobj.Obj{"status": kobj.Obj{"phase": "Pending", "initContainerStatuses": []any{kobj.Obj{"state": kobj.Obj{"waiting": kobj.Obj{"reason": "CreateContainerConfigError"}}}}, "containerStatuses": []any{kobj.Obj{"ready": false}}}}, "CreateContainerConfigError 0/1"},
+		{"pods", kobj.Obj{"metadata": kobj.Obj{"deletionTimestamp": "2026-12-15T00:00:00Z"}, "status": kobj.Obj{"phase": "Running", "containerStatuses": []any{kobj.Obj{"ready": true}}}}, "Terminating 1/1"},
 		{"deployments", kobj.Obj{"spec": kobj.Obj{"replicas": 3.0}, "status": kobj.Obj{"readyReplicas": 2.0}}, "2/3 ready"},
 		{"deployments", kobj.Obj{"status": kobj.Obj{}}, "0/1 ready"},
 		{"daemonsets", kobj.Obj{"status": kobj.Obj{"numberReady": 4.0, "desiredNumberScheduled": 5.0}}, "4/5 ready"},

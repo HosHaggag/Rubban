@@ -132,13 +132,37 @@ func conditionTrue(item kobj.Obj, kind string) bool {
 	return false
 }
 
+// podWord is the word the Pods list's Status column shows (ui/status.js): Terminating, else the first
+// container's waiting reason or failed termination reason (init containers first), else the phase.
+func podWord(item, status kobj.Obj) string {
+	if kobj.StrOf(kobj.ObjOf(item["metadata"])["deletionTimestamp"]) != "" {
+		return "Terminating"
+	}
+	for _, list := range []any{status["initContainerStatuses"], status["containerStatuses"]} {
+		for _, cs := range kobj.ListOf(list) {
+			state := kobj.ObjOf(kobj.ObjOf(cs)["state"])
+			reason := kobj.StrOf(kobj.ObjOf(state["waiting"])["reason"])
+			terminated := kobj.ObjOf(state["terminated"])
+			if code, ok := terminated["exitCode"].(float64); reason == "" && len(terminated) > 0 && (!ok || code != 0) {
+				if reason = kobj.StrOf(terminated["reason"]); reason == "" {
+					reason = "Error"
+				}
+			}
+			if reason != "" && reason != "ContainerCreating" && reason != "PodInitializing" {
+				return reason
+			}
+		}
+	}
+	return kobj.StrOf(status["phase"])
+}
+
 // searchStatus is the short status text of a search result.
 func searchStatus(resource string, item kobj.Obj) string {
 	status := kobj.ObjOf(item["status"])
 	spec := kobj.ObjOf(item["spec"])
 	switch resource {
 	case "pods":
-		phase := kobj.StrOf(status["phase"])
+		phase := podWord(item, status)
 		statuses := kobj.ListOf(status["containerStatuses"])
 		if len(statuses) == 0 {
 			return phase
