@@ -182,3 +182,30 @@ test('readable JSON keeps a 4 MB buffer quick to redraw', async () => {
   assert.ok(first < 1500, `first draw ${first} ms`);
   assert.ok(again < 1000, `redraw ${again} ms`);
 });
+
+test('Since takes a duration, a time today or an instant; Go to time finds the first line at or after it', async () => {
+  const { parseSince, parseInstant, findLineAt } = await import('./logs-util.js');
+  const now = new Date(2026, 11, 15, 10, 0, 0); // local time
+  assert.deepEqual(parseSince('2h30m', now), { since: '9000', label: 'Since 2h30m' });
+  assert.deepEqual(parseSince('1d', now), { since: '86400', label: 'Since 1d' });
+  assert.match(parseSince('0s', now).error, /at least one second/);
+  assert.match(parseSince('31d', now).error, /30 days/);
+  const morning = parseSince('03:12', now);
+  assert.equal(new Date(morning.sinceTime).getTime(), new Date(2026, 11, 15, 3, 12).getTime());
+  assert.equal(morning.label, 'Since 03:12');
+  // A time later than now is yesterday's, and says so.
+  const late = parseSince('23:40', now);
+  assert.equal(new Date(late.sinceTime).getTime(), new Date(2026, 11, 14, 23, 40).getTime());
+  assert.equal(late.label, 'Since yesterday 23:40');
+  assert.deepEqual(parseSince('2026-12-14T03:12:00Z', now), { sinceTime: '2026-12-14T03:12:00.000Z', label: 'Since 2026-12-14T03:12:00Z', yesterday: false });
+  assert.match(parseSince('2027-01-01T00:00:00Z', now).error, /not come yet/);
+  for (const bad of ['', 'soon', '25:00', '3h foo', '2026-12-14 03:12']) assert.ok(parseSince(bad, now).error, bad);
+  assert.equal(parseInstant('03:12:30', now).at.getSeconds(), 30);
+
+  const text = 'no stamp\n[api-1/app] 2026-12-15T07:00:00.123456789Z first\n[api-2/app] 2026-12-15T07:05:00Z second\n2026-12-15T07:06:00Z third\n';
+  const found = findLineAt(text, new Date('2026-12-15T07:01:00Z'));
+  assert.equal(text.slice(found.start, found.end), '2026-12-15T07:05:00Z');
+  assert.equal(text.slice(findLineAt(text, new Date('2026-12-15T07:00:00Z')).start).slice(0, 10), '2026-12-15', 'at counts as after');
+  assert.deepEqual(findLineAt(text, new Date('2026-12-15T08:00:00Z')), { newest: '2026-12-15T07:06:00Z' });
+  assert.deepEqual(findLineAt('plain\n', new Date()), { newest: '' });
+});

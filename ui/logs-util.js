@@ -217,3 +217,55 @@ export function readableJson(line, today = '') {
   for (const [key, value] of Object.entries(fields)) if (key !== timeKey && key !== levelKey && key !== messageKey) parts.push(`${key}=${valueText(value)}`);
   return { text: `${head}${parts.join(' ')}\n`, spans };
 }
+
+// ---- Since a free value, and going to a time
+// A clock time today (03:12 or 03:12:30; one later than now means yesterday) or an RFC 3339 instant.
+export function parseInstant(text, now = new Date()) {
+  const value = text.trim();
+  const clock = /^(\d{1,2}):(\d\d)(?::(\d\d))?$/.exec(value);
+  if (clock) {
+    const [hours, minutes, seconds] = clock.slice(1).map(part => Number(part || 0));
+    if (hours > 23 || minutes > 59 || seconds > 59) return { error: 'Not a time of day.' };
+    const at = new Date(now); at.setHours(hours, minutes, seconds, 0);
+    const yesterday = at > now;
+    if (yesterday) at.setDate(at.getDate() - 1);
+    return { at, yesterday };
+  }
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(value) && !Number.isNaN(Date.parse(value))) return { at: new Date(value), yesterday: false };
+  return { error: 'Use a time today (03:12) or a date and time (2026-12-14T03:12:00Z).' };
+}
+// The Since box: a duration (2h30m, 45m, 90s) as seconds, or a time as an instant for --since-time.
+export function parseSince(text, now = new Date()) {
+  const value = text.trim().toLowerCase();
+  const duration = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
+  if (value && duration) {
+    const [days = 0, hours = 0, minutes = 0, seconds = 0] = duration.slice(1).map(part => Number(part || 0));
+    const total = days * 86400 + hours * 3600 + minutes * 60 + seconds;
+    if (total < 1) return { error: 'The duration must be at least one second.' };
+    if (total > 30 * 86400) return { error: 'Logs can be asked for at most 30 days back.' };
+    return { since: String(total), label: `Since ${value}` };
+  }
+  const instant = parseInstant(text, now);
+  if (instant.error) return { error: 'Use a duration (2h30m, 45m), a time today (03:12) or a date and time (2026-12-14T03:12:00Z).' };
+  if (instant.at > now) return { error: 'That time has not come yet.' };
+  const clock = /^\d/.test(text.trim()) && !text.includes('T');
+  return { sinceTime: instant.at.toISOString(), label: `Since ${clock ? `${instant.yesterday ? 'yesterday ' : ''}${text.trim()}` : text.trim()}`, yesterday: instant.yesterday };
+}
+// The first shown line stamped at or after `at` (kubectl's --timestamps, after any pod prefix): the
+// offsets of its timestamp in the text, or { newest } with the latest stamp when no line is that late.
+export function findLineAt(text, at) {
+  const target = at.getTime(); let newest = ''; let start = 0;
+  while (start < text.length) {
+    let end = text.indexOf('\n', start); if (end < 0) end = text.length;
+    const line = text.slice(start, Math.min(end, start + 300));
+    const pod = podOf(line); const offset = pod ? pod.prefix + 1 : 0;
+    const stamp = KUBECTL_TIME.exec(line.slice(offset));
+    if (stamp) {
+      const value = stamp[0].trim();
+      if (Date.parse(value) >= target) return { start: start + offset, end: start + offset + value.length };
+      newest = value;
+    }
+    start = end + 1;
+  }
+  return { newest };
+}

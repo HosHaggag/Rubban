@@ -1,8 +1,8 @@
 // Bottom dock with tabbed sessions: pod/workload logs and terminals (pod exec, attach, node
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
-import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, state, hooks } from './kit.js';
+import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { podOf, parseFilter, passes, readableJson, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -94,8 +94,11 @@ export function openLogs(target) {
   };
   fillContainers();
   containerSelect.value = options.container || (target.pod ? containers[0] || '' : '');
-  const sinceSelect = el('select', { class: 'dock-select', 'aria-label': 'Since' }, SINCE.map(([value, label]) => el('option', { value, text: label })));
+  // A free Since value (Custom…) shows as its own selected option until the tab closes.
+  const appliedOption = el('option', { value: 'applied', hidden: true });
+  const sinceSelect = el('select', { class: 'dock-select', 'aria-label': 'Since' }, SINCE.map(([value, label]) => el('option', { value, text: label })), appliedOption, el('option', { value: 'custom', text: 'Custom…' }));
   sinceSelect.value = options.since;
+  let customSince = null; let sinceBefore = sinceSelect.value;
   const tailSelect = el('select', { class: 'dock-select', 'aria-label': 'Lines' }, TAIL.map(([value, label]) => el('option', { value, text: label })));
   tailSelect.value = options.tail;
   const toggle = (label, key, title) => { const node = el('label', { class: 'dock-toggle', title }, el('input', { type: 'checkbox', checked: options[key] }), label); node.querySelector('input').addEventListener('change', event => { options[key] = event.target.checked; if (key === 'wrap') { output.classList.toggle('wrap', options.wrap); savePrefs(); } else if (key === 'follow') { if (options.follow) output.scrollTop = output.scrollHeight; } else { savePrefs(); connect(); } }); return node; };
@@ -214,8 +217,51 @@ export function openLogs(target) {
   const countText = count => `${number(count)} ${count === 1 ? 'line' : 'lines'}`;
   const setWrap = on => { options.wrap = on; output.classList.toggle('wrap', on); savePrefs(); };
   const kubectlCommand = () => kubectlLogsCommand({ context: target.context, namespace: target.namespace, pod: target.pod, selector: target.selector, container: target.pod ? options.container : options.container || '*',
-    since: options.since, tail: options.tail, previous: options.previous, timestamps: options.timestamps, follow: options.follow, pods: pods.length });
+    since: options.since, sinceTime: options.sinceTime, tail: options.tail, previous: options.previous, timestamps: options.timestamps, follow: options.follow, pods: pods.length });
   const clearBuffer = () => { lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); };
+  // A one-field popup under a control: Enter or the button applies (onApply returns an error to keep it
+  // open), Escape or a click elsewhere closes it; focus goes back to the control either way.
+  function ask(anchor, { label, placeholder, help, action, onApply, onCancel }) {
+    const input = el('input', { type: 'text', class: 'dock-search', placeholder, 'aria-label': label, autocomplete: 'off', spellcheck: 'false' });
+    const note = el('div', { class: 'dock-ask-help', text: help });
+    const form = el('form', { class: 'dock-ask', 'aria-label': label }, el('div', { class: 'dock-ask-row' }, el('span', { text: label }), input, el('button', { type: 'submit', class: 'compact primary' }, action)), note);
+    let done = false;
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const error = onApply(input.value);
+      input.classList.toggle('invalid', Boolean(error));
+      if (error) { note.textContent = error; return; }
+      done = true; closeMenus(); anchor.focus();
+    });
+    popup(anchor, form); input.focus();
+    new MutationObserver((_, observer) => { if (!form.isConnected) { observer.disconnect(); if (!done) { onCancel?.(); anchor.focus(); } } }).observe(document.body, { childList: true });
+  }
+  function askSince() {
+    ask(sinceSelect, { label: 'Since', placeholder: '2h30m', action: 'Show', help: 'A duration (2h30m, 45m), a time today (03:12) or a date and time (2026-12-14T03:12:00Z).',
+      onApply: value => {
+        const parsed = parseSince(value);
+        if (parsed.error) return parsed.error;
+        customSince = parsed; appliedOption.textContent = parsed.label; appliedOption.hidden = false;
+        sinceSelect.value = sinceBefore = 'applied'; connect();
+        return null;
+      },
+      onCancel: () => { sinceSelect.value = sinceBefore; } });
+  }
+  function goToTime() {
+    ask(moreButton, { label: 'Go to time', placeholder: '03:12', action: 'Go', help: 'A time today (03:12 or 03:12:30) or a date and time (2026-12-14T03:12:00Z).',
+      onApply: value => {
+        const parsed = parseInstant(value);
+        if (parsed.error) return parsed.error;
+        const found = findLineAt(textNode.data, parsed.at);
+        if (found.start === undefined) return found.newest ? `No line at or after ${value.trim()}; the newest is ${new Date(found.newest).toLocaleTimeString('en-GB')}.` : 'No line here has a timestamp yet.';
+        options.follow = false; followToggle.querySelector('input').checked = false;
+        const range = new Range(); range.setStart(textNode, found.start); range.setEnd(textNode, found.end);
+        if (highlightSupported) { highlightOwner = session; CSS.highlights.delete('rubban-log-match'); CSS.highlights.set('rubban-log-current', Object.assign(new Highlight(range), { priority: 2 })); }
+        const rect = range.getBoundingClientRect(); const box = output.getBoundingClientRect();
+        output.scrollTop += rect.top - box.top - box.height / 3;
+        return null;
+      } });
+  }
   const moreButton = el('button', { type: 'button', class: 'quiet compact dock-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More log options' }, 'More ▾');
   moreButton.addEventListener('click', event => {
     event.stopPropagation();
@@ -225,6 +271,7 @@ export function openLogs(target) {
     const menu = popupMenu(moreButton, [
       { checkbox: true, label: 'Wrap long lines', checked: options.wrap, onChange: setWrap },
       { checkbox: true, label: 'Readable JSON lines', checked: options.json, onChange: on => { options.json = on; savePrefs(); renderAll(); } },
+      { label: 'Go to time…', disabled: !options.timestamps, title: options.timestamps ? '' : 'Turn on Timestamps first', action: goToTime },
       '-',
       { label: `Copy shown lines (${number(shownLines.length)})`, disabled: !shown, action: () => copy(shown, `${countText(shownLines.length)} copied.`) },
       { label: `Copy all lines (${number(lines.length)})`, disabled: !lines.length, action: () => copy(all, `${countText(lines.length)} copied.`) },
@@ -265,8 +312,10 @@ export function openLogs(target) {
   }
   function connect() {
     socket?.close(); lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; pods = []; patterns.reset(); renderAll();
-    options.container = containerSelect.value; options.since = sinceSelect.value; options.tail = tailSelect.value;
-    const query = { context: target.context, namespace: target.namespace, tail: options.tail, timestamps: options.timestamps ? 'true' : undefined, since: options.since || undefined, follow: 'true' };
+    options.container = containerSelect.value; options.tail = tailSelect.value;
+    const custom = sinceSelect.value === 'applied' ? customSince : null;
+    options.since = custom ? custom.since || '' : sinceSelect.value; options.sinceTime = custom?.sinceTime || '';
+    const query = { context: target.context, namespace: target.namespace, tail: options.tail, timestamps: options.timestamps ? 'true' : undefined, since: options.since || undefined, sinceTime: options.sinceTime || undefined, follow: 'true' };
     if (target.pod) Object.assign(query, { pod: target.pod, container: options.container || undefined, previous: options.previous ? 'true' : undefined });
     else Object.assign(query, { selector: target.selector, container: options.container || '*' });
     if (options.previous) query.follow = 'false';
@@ -282,7 +331,7 @@ export function openLogs(target) {
     ws.addEventListener('close', event => { if (socket === ws) setStatus(session, `Stream ended${event.reason && event.code !== 1000 ? ` · ${event.reason}` : ''}`, 'done'); });
     ws.addEventListener('error', () => { if (socket === ws) setStatus(session, 'Log connection failed', 'bad'); });
   }
-  containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', connect); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
+  containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', () => { if (sinceSelect.value === 'custom') askSince(); else { sinceBefore = sinceSelect.value; connect(); } }); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
   const session = { kind: 'logs', context: target.context, title: target.title || `${target.pod}${options.container && options.container !== '*' ? ` · ${options.container}` : ''}`, root,
     dispose: () => { socket?.close(); socket = null; clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); ansiHighlights.forEach((_, style) => CSS.highlights.delete(`rubban-ansi-${style}`)); podOwner = null; } } },
     copy: () => window.getSelection()?.toString() || textNode.data, onShow: () => { registerPodHighlights(); if (options.follow) output.scrollTop = output.scrollHeight; } };

@@ -42,6 +42,7 @@ type multiLog struct {
 	follow, timestamps, previous bool
 	tail                         int64
 	since                        int64
+	sinceTime                    string // kubectl's --since-time value, or ""
 	maxReaders                   int
 }
 
@@ -94,6 +95,11 @@ func parseMultiLog(query map[string]string) (multiLog, error) {
 			return m, err
 		}
 	}
+	if query["sinceTime"] != "" {
+		if m.sinceTime, err = sinceTime(query); err != nil {
+			return m, err
+		}
+	}
 	max, err := validate.Integer(get("maxRequests"), "max log requests", 1, 50, validate.Fallback(20))
 	if err != nil {
 		return m, err
@@ -112,6 +118,8 @@ func (m multiLog) readerArgs(pod, container string, restarted bool) []string {
 		args = append(args, fmt.Sprintf("--tail=%d", m.tail))
 		if m.since > 0 {
 			args = append(args, fmt.Sprintf("--since=%ds", m.since))
+		} else if m.sinceTime != "" {
+			args = append(args, "--since-time="+m.sinceTime)
 		}
 	}
 	if m.timestamps {

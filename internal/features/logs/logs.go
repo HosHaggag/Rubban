@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/procutil"
@@ -102,12 +103,36 @@ func Args(query map[string]string) ([]string, error) {
 		}
 		args = append(args, fmt.Sprintf("--since=%ds", n))
 	}
+	if query["sinceTime"] != "" {
+		at, err := sinceTime(query)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--since-time="+at)
+	}
 	if p := query["previous"]; p == "true" {
 		args = append(args, "--previous=true")
 	} else if p != "" && p != "false" {
 		return nil, apierr.Bad("Invalid previous-log flag")
 	}
 	return args, nil
+}
+
+// sinceTime is the sinceTime argument (an RFC 3339 instant) as kubectl's --since-time value, in UTC.
+// It cannot be combined with since, and a time in the future (more than a minute of clock skew) is
+// refused rather than answered with no lines.
+func sinceTime(query map[string]string) (string, error) {
+	if query["since"] != "" {
+		return "", apierr.Bad("Give since or sinceTime, not both")
+	}
+	at, err := time.Parse(time.RFC3339Nano, query["sinceTime"])
+	if err != nil {
+		return "", apierr.Bad("Since time must be an RFC 3339 instant such as 2026-12-15T03:12:00Z")
+	}
+	if at.After(time.Now().Add(time.Minute)) {
+		return "", apierr.Bad("Since time is in the future")
+	}
+	return at.UTC().Format(time.RFC3339), nil
 }
 
 func init() {

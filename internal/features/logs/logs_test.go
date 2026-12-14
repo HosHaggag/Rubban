@@ -340,6 +340,9 @@ func TestMultiLogsRejectBadRequestsWithoutStartingKubectl(t *testing.T) {
 		"bad container":  logQuery("container", "-x;y"),
 		"bad tail":       logQuery("tail", "lots"),
 		"bad since":      logQuery("since", "0"),
+		"bad since time": logQuery("sinceTime", "03:12"),
+		"future time":    logQuery("sinceTime", time.Now().Add(time.Hour).Format(time.RFC3339)),
+		"both since":     logQuery("since", "60", "sinceTime", "2026-12-01T03:12:00Z"),
 		"bad previous":   logQuery("previous", "maybe"),
 		"too many reads": logQuery("maxRequests", "51"),
 		"no context":     {"namespace": {"apps"}, "selector": {"app=web"}},
@@ -412,5 +415,31 @@ func TestMultiLogsCutAnEndlessLineOnlyBetweenCharacters(t *testing.T) {
 	// Valid, and nothing lost: the character at the cut arrives whole, not as U+FFFD.
 	if all := lc.all(); strings.Contains(all, "\uFFFD") || !strings.Contains(all, "xé") && !strings.Contains(all, "x\n[web-1/app] é") {
 		t.Fatalf("the character at the cut was damaged: %q", all[maxPartialLine-8:maxPartialLine+24])
+	}
+}
+
+func TestLogsSinceTimeBecomesSinceTimeInUTC(t *testing.T) {
+	args, err := Args(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "tail": "10", "sinceTime": "2026-12-01T06:12:30.5+03:00"})
+	if err != nil || !slices.Contains(args, "--since-time=2026-12-01T03:12:30Z") {
+		t.Fatalf("args %v, err %v", args, err)
+	}
+	for _, bad := range []map[string]string{{"sinceTime": "yesterday"}, {"sinceTime": "2026-12-01T03:12:00Z", "since": "60"}, {"sinceTime": time.Now().Add(time.Hour).Format(time.RFC3339)}, {"sinceTime": "2026-12-01T03:12:00Z --all"}} {
+		q := map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1"}
+		for k, v := range bad {
+			q[k] = v
+		}
+		if _, err := Args(q); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	m, err := parseMultiLog(map[string]string{"context": "dev", "namespace": "apps", "selector": "app=web", "sinceTime": "2026-12-01T03:12:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args := m.readerArgs("web-1", "app", false); !slices.Contains(args, "--since-time=2026-12-01T03:12:00Z") {
+		t.Errorf("reader args %v", args)
+	}
+	if args := m.readerArgs("web-1", "app", true); slices.Contains(args, "--since-time=2026-12-01T03:12:00Z") {
+		t.Errorf("a restarted reader asks for the last seconds only: %v", args)
 	}
 }

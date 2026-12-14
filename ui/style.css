@@ -818,6 +818,11 @@ input.narrow{width:70px;padding:4px 8px}
 ::highlight(rubban-ansi-dim){color:var(--muted)}
 .dock-search.narrow{width:110px}
 .dock-search.invalid{border-color:var(--bad)}
+.dock-ask{display:flex;flex-direction:column;gap:6px;padding:8px 10px;max-width:420px}
+.dock-ask-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.dock-ask-row .dock-search{width:200px}
+.dock-ask-help{font-size:11px;color:var(--muted)}
+.dock-ask:has(.invalid) .dock-ask-help{color:var(--bad-text)}
 .log-legend{display:inline-flex;flex-wrap:wrap;gap:4px}
 .log-chip{border:1px solid currentColor;border-radius:9px;padding:0 8px;font:10.5px var(--mono);font-variant-ligatures:none;background:transparent}
 .log-chip.off{opacity:.4;text-decoration:line-through}
