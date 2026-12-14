@@ -407,7 +407,9 @@ dialog::backdrop{background:var(--scrim)}
   .page-heading{flex-direction:column;align-items:flex-start}
   .form-grid{grid-template-columns:1fr}
   .field.full{grid-column:auto}
-  .drawer{width:86vw}
+  /* The details cover the workspace, not half of the sidebar and its rail buttons. */
+  .drawer{width:calc(100vw - 200px)}
+  #app.sidebar-collapsed~.drawer{width:86vw}
 }
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 td.muted-cell{color:var(--muted)}
