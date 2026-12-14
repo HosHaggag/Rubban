@@ -171,7 +171,7 @@ func routeAI(b backend, q *server.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var command any = q.Body["command"]
+	command := q.Body["command"]
 	if !textutil.Truthy(command) {
 		command = prefs["aiCommand"]
 	}
