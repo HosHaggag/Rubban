@@ -4,6 +4,8 @@
 // A problem is { id, context, resource, namespace, name, severity: 'critical'|'warning'|'info', title,
 // detail, since } with id = context|resource|namespace|name|rule, stable while the problem lasts.
 
+import { formatDuration } from './format.js';
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 export const GRACE = 5 * MINUTE;
@@ -47,7 +49,7 @@ function podProblems(pod, ctx) {
   if (phase === 'Pending' && ctx.now - created > GRACE) {
     const scheduled = condition(pod, 'PodScheduled');
     if (scheduled?.status === 'False' && scheduled.reason === 'Unschedulable') out.push(make(ctx, 'pods', pod, 'unschedulable', 'critical', 'Unschedulable', (scheduled.message || '').slice(0, 300), meta(pod).creationTimestamp));
-    else out.push(make(ctx, 'pods', pod, 'pending', 'warning', 'Pending', `Pending for ${Math.floor((ctx.now - created) / MINUTE)} minutes`, meta(pod).creationTimestamp));
+    else out.push(make(ctx, 'pods', pod, 'pending', 'warning', 'Pending', `Pending for ${formatDuration(ctx.now - created)}`, meta(pod).creationTimestamp));
   }
   const ready = condition(pod, 'Ready');
   if (phase === 'Running' && ready?.status === 'False' && ctx.now - time(ready.lastTransitionTime) > GRACE && !seen.size) {
@@ -84,7 +86,7 @@ function jobProblems(job, ctx) {
 
 function pvcProblems(pvc, ctx) {
   if (pvc.status?.phase !== 'Pending' || ctx.now - time(meta(pvc).creationTimestamp) <= GRACE) return [];
-  return [make(ctx, 'persistentvolumeclaims', pvc, 'pending', 'warning', 'Claim pending', `Not bound after ${Math.floor((ctx.now - time(meta(pvc).creationTimestamp)) / MINUTE)} minutes`, meta(pvc).creationTimestamp)];
+  return [make(ctx, 'persistentvolumeclaims', pvc, 'pending', 'warning', 'Claim pending', `Not bound after ${formatDuration(ctx.now - time(meta(pvc).creationTimestamp))}`, meta(pvc).creationTimestamp)];
 }
 
 function nodeProblems(node, ctx) {

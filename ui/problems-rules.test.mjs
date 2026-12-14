@@ -126,3 +126,13 @@ test('ordering and counting', () => {
   assert.deepEqual(list.sort(bySeverity).map(p => `${p.severity}:${p.name}`), ['critical:a', 'critical:z', 'warning:b', 'info:a']);
   assert.deepEqual(counts(list), { critical: 2, warning: 1, info: 1 });
 });
+
+test('long pendings read as a duration, like the age column, not as thousands of minutes', () => {
+  const DAY = 24 * 60 * MIN;
+  const [p] = evaluate('pods', [{ metadata: { name: 'p', namespace: 'shop', creationTimestamp: ago(43 * DAY + 11 * 60 * MIN + 5 * MIN) }, status: { phase: 'Pending', conditions: [] } }], ctx());
+  assert.equal(p.detail, 'Pending for 43d 11h');
+  const [claim] = evaluate('persistentvolumeclaims', [{ metadata: { name: 'data', namespace: 'shop', creationTimestamp: ago(43 * DAY + 3 * MIN) }, status: { phase: 'Pending' } }], ctx());
+  assert.equal(claim.detail, 'Not bound after 43d 3m');
+  const [recent] = evaluate('pods', [{ metadata: { name: 'q', namespace: 'shop', creationTimestamp: ago(GRACE + 2 * MIN) }, status: { phase: 'Pending', conditions: [] } }], ctx());
+  assert.equal(recent.detail, 'Pending for 7m');
+});
