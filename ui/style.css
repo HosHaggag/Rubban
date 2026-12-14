@@ -371,6 +371,9 @@ dialog::backdrop{background:var(--scrim)}
 .action-dialog #action-content{padding:20px}
 .action-dialog h2{font-size:16px;color:var(--strong);font-weight:600;margin:0 0 6px}
 .action-dialog p{font-size:12px;line-height:1.7;color:var(--muted);margin:0 0 16px}
+/* The close button sits beside the title, the same in a narrow window. */
+.action-dialog .page-heading{flex-direction:row;align-items:flex-start}
+.action-dialog .page-heading>.icon-button{font-size:20px;padding:0 6px;margin:-2px -6px 0 0}
 .action-dialog .editor{min-height:300px}
 .action-dialog .output{max-height:180px}
 #toast-region{position:fixed;bottom:38px;right:18px;display:flex;flex-direction:column;gap:8px;z-index:100;pointer-events:none}
