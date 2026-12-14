@@ -216,6 +216,10 @@ export function diagnosePods(pods, { eventsByPod = new Map(), nodes = [], now = 
 const ownEvent = (resource, item) => event => {
   const ref = event.involvedObject || {};
   if (item.metadata?.uid && ref.uid === item.metadata.uid) return true;
+  // By name only within its own namespace: Problems passes the FailedCreate events of every namespace,
+  // and the same Deployment name in staging and prod is common.
+  const namespace = ref.namespace ?? event.metadata?.namespace;
+  if (namespace !== undefined && namespace !== (item.metadata?.namespace ?? namespace)) return false;
   const name = item.metadata?.name || '';
   return resource === 'deployments' && ref.kind === 'ReplicaSet' && new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[a-z0-9]+$`).test(ref.name || '');
 };

@@ -164,3 +164,11 @@ test('a pod on a node that stopped reporting leads with the node, not with readi
   // Without the node object the pod's own condition still says it.
   assert.equal(diagnosePod(stranded, { now: NOW })[0].code, 'pod-node-down');
 });
+
+test('workloads: a refusal of a same-named ReplicaSet in another namespace is not this one\'s (D-008)', () => {
+  const elsewhere = { ...rsEvent('FailedCreate', 'Error creating: pods "web-5d8f7c9b8-x7k2p" is forbidden: exceeded quota: compute-quota'), involvedObject: { kind: 'ReplicaSet', name: 'web-5d8f7c9b8', namespace: 'staging' } };
+  assert.deepEqual(diagnoseWorkload('deployments', deployment, { events: [elsewhere], now: NOW }), []);
+  const noNamespace = { ...elsewhere, involvedObject: { kind: 'ReplicaSet', name: 'web-5d8f7c9b8' }, metadata: { namespace: 'staging' } };
+  assert.deepEqual(diagnoseWorkload('deployments', deployment, { events: [noNamespace], now: NOW }), [], 'the event\'s own namespace counts when the reference has none');
+  assert.equal(diagnoseWorkload('deployments', deployment, { events: [{ ...elsewhere, involvedObject: { ...elsewhere.involvedObject, namespace: 'shop' } }], now: NOW })[0]?.code, 'failed-create');
+});
