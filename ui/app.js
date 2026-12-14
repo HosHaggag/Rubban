@@ -1668,7 +1668,7 @@ function runResourceSearch(query) {
       section.body.replaceChildren(...rows);
     }).catch(error => {
       if (abort.signal.aborted || error.name === 'AbortError') return;
-      section.body.replaceChildren(el('div', { class: 'command-note', text: error.code === 'credentials' ? 'Credentials expired.' : `Could not search: ${error.message}` }), error.code === 'credentials' ? button('Sign in again', () => { $('#command-dialog').close(); signIn(section.context).catch(err => toast(err.message, true)); }, 'compact') : null);
+      section.body.replaceChildren(...[el('div', { class: 'command-note', text: error.code === 'credentials' ? 'Credentials expired.' : `Could not search: ${error.message}` }), error.code === 'credentials' ? button('Sign in again', () => { $('#command-dialog').close(); signIn(section.context).catch(err => toast(err.message, true)); }, 'compact') : null].filter(Boolean));
     });
   }
 }

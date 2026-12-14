@@ -73,7 +73,9 @@ const TAIL = [['100', '100 lines'], ['500', '500 lines'], ['1000', '1,000 lines'
 export function openLogs(target) {
   const prefs = readStore('rubban.logs.options', {});
   const options = { container: target.container || '', previous: Boolean(target.previous), timestamps: Boolean(prefs.timestamps), wrap: prefs.wrap !== false, follow: true, since: target.since || '', tail: prefs.tail || '500' };
-  let containers = [...new Set(target.containers || [])];
+  // The container asked for is always in the picker, even when the pod spec at hand does not list it
+  // (an init container known only from its status), so the picker never shows a blank choice.
+  let containers = [...new Set([...(target.containers || []), ...(target.container && target.container !== '*' ? [target.container] : [])])];
   if (!options.container && target.pod && containers.length === 1) options.container = containers[0];
   if (!options.container && target.pod && containers.length > 1) options.container = target.defaultContainer || containers[0];
   const output = el('pre', { class: `log-output${options.wrap ? ' wrap' : ''}`, tabindex: '0' });
@@ -83,10 +85,11 @@ export function openLogs(target) {
   const containerSelect = el('select', { class: 'dock-select', 'aria-label': 'Container' });
   const fillContainers = () => {
     const keep = containerSelect.value;
-    containerSelect.replaceChildren(
+    // replaceChildren takes nodes only (an array or null would become a text node), so spread and filter.
+    containerSelect.replaceChildren(...[
       target.pod ? null : el('option', { value: '', text: 'All containers' }),
       containers.length > 1 && target.pod ? el('option', { value: '*', text: 'All containers' }) : null,
-      containers.map(name => el('option', { value: name, text: name })));
+      ...containers.map(name => el('option', { value: name, text: name }))].filter(Boolean));
     containerSelect.value = [...containerSelect.options].some(option => option.value === keep) ? keep : '';
   };
   fillContainers();
@@ -232,7 +235,7 @@ export function openLogs(target) {
       ingest(event.data);
       if (searchInput.value && !researchTimer) researchTimer = setTimeout(() => { researchTimer = null; const keep = matchIndex; search(0); if (keep >= 0 && keep < matches.length) matchIndex = keep; }, 400);
     });
-    ws.addEventListener('close', event => { if (socket === ws) setStatus(session, `Stream ended${event.reason ? ` · ${event.reason}` : ''}`, 'done'); });
+    ws.addEventListener('close', event => { if (socket === ws) setStatus(session, `Stream ended${event.reason && event.code !== 1000 ? ` · ${event.reason}` : ''}`, 'done'); });
     ws.addEventListener('error', () => { if (socket === ws) setStatus(session, 'Log connection failed', 'bad'); });
   }
   containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', connect); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
