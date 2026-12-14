@@ -4,6 +4,7 @@
 //   npm run test:e2e -- --themes dark     one theme
 //   npm run test:e2e -- --shots DIR       keep a screenshot of every view and incident
 //   npm run test:e2e -- --refusal         only check that it refuses to run beside another context
+//   npm run test:e2e -- --no-clusters     skip the two-cluster phase
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, findBrowser, sleep } from './cdp.mjs';
@@ -11,6 +12,7 @@ import { startStack } from './stack.mjs';
 import { smokeViews } from './views.mjs';
 import { smokeIncidents } from './incidents.mjs';
 import { checkRefusal } from './refusal.mjs';
+import { smokeClusters } from './clusters.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -65,6 +67,24 @@ try {
   }
   if (results[0]?.uncovered.length) console.log(`incidents with no expected Problems row or Diagnosis yet: ${results[0].uncovered.join(', ')}`);
   code = results.some(r => r.failures.length) ? 1 : 0;
+  stack.stop(); stack = null;
+  if (!args.includes('--no-clusters')) {
+    // Phase two: two clusters, prod and staging with drift, in one light-theme browser.
+    stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents'] }, { name: 'staging', flags: ['-variant', 'staging'] }] });
+    console.log(`two clusters up at ${stack.url} (contexts: prod, staging only)`);
+    const b = await launch({ theme: 'light', browser });
+    try {
+      const page = await b.newPage();
+      await page.goto(stack.url); await page.waitFor('#context-switcher', { visible: false }); await sleep(1500);
+      if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
+      await sleep(500);
+      const failures = await smokeClusters(page, { apiUrls: stack.apiUrls });
+      for (const problem of page.problems().exceptions) failures.push(`[clusters] exception ${problem.text.split('\n')[0]}`);
+      console.log(`two clusters: ${failures.length} failure(s)`);
+      for (const f of failures) console.log('  ' + f);
+      if (failures.length) code = 1;
+    } finally { await b.close(); }
+  }
 } catch (error) {
   console.error(error.message);
   code = 2;

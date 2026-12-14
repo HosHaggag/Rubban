@@ -189,6 +189,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.serveSelfReview(w, r, path)
 		return
 	}
+	if m := scaleRE.FindStringSubmatch(path); m != nil {
+		s.serveScale(w, r, m[1], m[2], m[3])
+		return
+	}
 	if path == "/openapi/v3" || strings.HasPrefix(path, "/openapi/v3/") {
 		s.serveOpenAPI(w, path)
 		return

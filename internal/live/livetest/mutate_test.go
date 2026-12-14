@@ -116,3 +116,22 @@ func TestOpenAPIDeclaresServerSideFieldValidation(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestScaleSubresource(t *testing.T) {
+	s := New()
+	defer s.Close()
+	const deploy = "/apis/apps/v1/namespaces/shop/deployments"
+	do(t, s, "POST", deploy, "application/json", `{"metadata":{"name":"web"},"spec":{"replicas":3},"status":{"replicas":3}}`)
+	if code, sc := getJSON(t, s, deploy+"/web/scale"); code != 200 || sc["spec"].(Object)["replicas"] != float64(3) {
+		t.Fatalf("GET scale = %d %v", code, sc)
+	}
+	if code, _ := do(t, s, "PATCH", deploy+"/web/scale", "application/merge-patch+json", `{"spec":{"replicas":0}}`); code != 200 {
+		t.Fatalf("PATCH scale = %d", code)
+	}
+	if _, d := getJSON(t, s, deploy+"/web"); d["spec"].(Object)["replicas"] != float64(0) {
+		t.Fatalf("replicas after scale = %v", d["spec"])
+	}
+	if code, _ := getJSON(t, s, deploy+"/nope/scale"); code != 404 {
+		t.Fatalf("scale of a missing deployment = %d", code)
+	}
+}

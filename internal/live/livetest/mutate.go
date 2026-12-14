@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -294,4 +295,53 @@ func (s *Server) serveOpenAPI(w http.ResponseWriter, path string) {
 		return
 	}
 	send(w, 200, Object{"openapi": "3.0.0", "info": Object{"title": "Kubernetes (fake)", "version": "v1.34.0"}, "paths": paths})
+}
+
+var scaleRE = regexp.MustCompile(`^/apis/apps/v1/namespaces/([^/]+)/(deployments|statefulsets|replicasets)/([^/]+)/scale$`)
+
+// serveScale answers the scale subresource (kubectl scale): GET the Scale, PUT or PATCH its
+// spec.replicas, which changes the workload's spec.replicas.
+func (s *Server) serveScale(w http.ResponseWriter, r *http.Request, namespace, plural, name string) {
+	kind := map[string]string{"deployments": "Deployment", "statefulsets": "StatefulSet", "replicasets": "ReplicaSet"}[plural]
+	key := kind + "/" + namespace + "/" + name
+	s.mu.Lock()
+	obj, ok := s.store[key]
+	s.mu.Unlock()
+	if !ok {
+		send(w, 404, status(404, "NotFound", fmt.Sprintf("%s.apps %q not found", plural, name)))
+		return
+	}
+	scale := func(o Object) Object {
+		spec, _ := o["spec"].(Object)
+		st, _ := o["status"].(Object)
+		meta, _ := o["metadata"].(Object)
+		return Object{"kind": "Scale", "apiVersion": "autoscaling/v1", "metadata": Object{"name": name, "namespace": namespace, "resourceVersion": meta["resourceVersion"]},
+			"spec": Object{"replicas": spec["replicas"]}, "status": Object{"replicas": st["replicas"]}}
+	}
+	if r.Method == http.MethodGet {
+		send(w, 200, scale(obj))
+		return
+	}
+	if r.Method != http.MethodPut && r.Method != http.MethodPatch {
+		send(w, 405, status(405, "MethodNotAllowed", r.Method+" is not supported on scale"))
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	patch, err := decode(body)
+	if err != nil {
+		send(w, 400, status(400, "BadRequest", err.Error()))
+		return
+	}
+	replicas, ok := patch["spec"].(Object)["replicas"]
+	if !ok {
+		send(w, 422, status(422, "Invalid", "spec.replicas is required"))
+		return
+	}
+	next := deepCopy(obj)
+	next["spec"].(Object)["replicas"] = replicas
+	if r.URL.Query().Get("dryRun") == "All" {
+		send(w, 200, scale(next))
+		return
+	}
+	send(w, 200, scale(s.Put("MODIFIED", next)))
 }

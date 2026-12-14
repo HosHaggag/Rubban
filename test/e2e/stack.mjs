@@ -13,11 +13,15 @@ import { sleep } from './cdp.mjs';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
 
+// A free loopback port. RUBBAN_E2E_PORT_BASE=N takes N, N+1, … instead of any free port, for
+// machines where tests must stay inside a range.
+let nextPort = Number(process.env.RUBBAN_E2E_PORT_BASE) || 0;
 function freePort() {
+  const wanted = nextPort ? nextPort++ : 0;
   return new Promise((ok, fail) => {
     const server = createServer();
     server.once('error', fail);
-    server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => ok(port)); });
+    server.listen(wanted, '127.0.0.1', () => { const { port } = server.address(); server.close(() => ok(port)); });
   });
 }
 
