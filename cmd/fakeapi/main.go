@@ -2,7 +2,8 @@
 // and a watch stream with configurable churn, so Rubban (or the live layer's benchmarks) can be
 // pointed at thousands of pods without a cluster. By default it also serves the rest of a small
 // cluster around them (nodes, Deployments, Services, events, metrics; see livetest.SeedCluster), so
-// every view has something to show; -pods-only serves the pods alone. See docs/perf.md.
+// every view has something to show, and pod logs, exec, attach and port-forward (kubectl exec and
+// kubectl port-forward work against it); -pods-only serves the pods alone. See docs/perf.md.
 package main
 
 import (

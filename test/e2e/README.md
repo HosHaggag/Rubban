@@ -32,6 +32,12 @@ dark theme:
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
   fault ending; a 401 says signed out and a 403 on pods says permission, and each comes back with Retry or Try again (`--no-faults` skips it);
+- a pod terminal and a port forward (`--no-sessions` skips it, `--sessions-only` runs only it): a
+  shell from a pod's row menu shows its prompt and a typed command's output, the pod sees the dock's
+  terminal size, and `exit 7` ends the session with "Exited (7)"; a port forward from the same menu
+  answers through its local port, and when the fake server drops every session the forward comes
+  back by itself on the same local port. The fake server speaks exec and attach over WebSocket
+  (`v5.channel.k8s.io`) and port-forward as SPDY/3.1 inside a WebSocket, as kubectl 1.31 and later do;
 - the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
   while the rest of the list arrives, the count says it is still loading, health counts and
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
@@ -76,6 +82,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `rollout.mjs` | The rollout card: Restart, Complete, Undo through the guard, checked in the request log. |
 | `prometheus.mjs` | Metrics page, a pod's Metrics tab and Rightsizing's history from the fake's Prometheus. |
 | `faults.mjs` | Fault injection on the Pods view: recovery, the Live state, the request rate. |
+| `sessions.mjs` | A pod shell from the dock and a port forward that comes back after the connection drops. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

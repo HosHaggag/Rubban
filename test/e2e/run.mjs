@@ -8,6 +8,8 @@
 //   npm run test:e2e -- --no-firstload    skip the 10,000-pod first-load phase
 //   npm run test:e2e -- --no-faults       skip the fault-injection phase
 //   npm run test:e2e -- --no-prometheus   skip the Prometheus phase (Metrics page, a pod's Metrics tab, Rightsizing history)
+//   npm run test:e2e -- --no-sessions     skip the pod terminal and port-forward phase
+//   npm run test:e2e -- --sessions-only   only the pod terminal and port-forward phase
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, findBrowser, sleep } from './cdp.mjs';
@@ -23,6 +25,7 @@ import { smokePrometheus } from './prometheus.mjs';
 import { smokeSnapshot } from './snapshot.mjs';
 import { smokeFaults } from './faults.mjs';
 import { smokeRollout } from './rollout.mjs';
+import { smokeSessions } from './sessions.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -72,7 +75,8 @@ try {
   }
   stack = await startStack();
   console.log(`fake cluster and rubban web up at ${stack.url} (contexts: fakeapi only)`);
-  const results = await Promise.all(themes.map(theme => runTheme(stack, theme)));
+  const sessionsOnly = args.includes('--sessions-only');
+  const results = sessionsOnly ? [] : await Promise.all(themes.map(theme => runTheme(stack, theme)));
   for (const r of results) {
     console.log(`${r.theme}: ${r.views} views, ${r.incidents} incidents checked${r.snapshot.done.length ? `, ${r.snapshot.done.length} snapshots read for credentials` : ''}, ${r.failures.length} failure(s)`);
     for (const k of r.snapshot.known) console.log('  known: ' + k);
@@ -89,17 +93,25 @@ try {
       if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
       if (await page.count('.context-choice')) await page.click('.context-choice');
       await sleep(1500);
-      const rollout = await smokeRollout(page, { apiUrl: stack.apiUrl });
-      console.log(`rollout card: ${rollout.done.length} steps checked, ${rollout.failures.length} failure(s)`);
-      for (const f of rollout.failures) console.log('  ' + f);
-      if (rollout.failures.length) code = 1;
-      if (!args.includes('--no-prometheus')) {
+      if (!sessionsOnly) {
+        const rollout = await smokeRollout(page, { apiUrl: stack.apiUrl });
+        console.log(`rollout card: ${rollout.done.length} steps checked, ${rollout.failures.length} failure(s)`);
+        for (const f of rollout.failures) console.log('  ' + f);
+        if (rollout.failures.length) code = 1;
+      }
+      if (!args.includes('--no-prometheus') && !sessionsOnly) {
         const prometheus = await smokePrometheus(page, { apiUrl: stack.apiUrl });
         console.log(`prometheus: ${prometheus.done.length} checks (${prometheus.done.join(', ')}), ${prometheus.failures.length} failure(s)`);
         for (const f of prometheus.failures) console.log('  ' + f);
         if (prometheus.failures.length) code = 1;
       }
-      if (!args.includes('--no-faults')) {
+      if (!args.includes('--no-sessions')) {
+        const sessions = await smokeSessions(page, { apiUrl: stack.apiUrl, url: stack.url, token: stack.token });
+        console.log(`pod terminal and port forward: ${sessions.done.length} steps checked (${sessions.done.join('; ')}), ${sessions.failures.length} failure(s)`);
+        for (const f of sessions.failures) console.log('  ' + f);
+        if (sessions.failures.length) code = 1;
+      }
+      if (!args.includes('--no-faults') && !sessionsOnly) {
         const faults = await smokeFaults(page, { apiUrl: stack.apiUrl });
         for (const p of page.problems().exceptions) faults.failures.push(`[faults] exception ${p.text.split('\n')[0]}`);
         console.log(`faults: ${faults.done.length} faults injected, ${faults.failures.length} failure(s)${faults.done.length ? ` (${faults.done.map(d => `${d.rate}/s, back in ${d.recovered ?? '-'} s`).join('; ')})` : ''}`);
@@ -109,7 +121,7 @@ try {
     } finally { await b.close(); }
   }
   stack.stop(); stack = null;
-  if (!args.includes('--no-firstload')) {
+  if (!args.includes('--no-firstload') && !sessionsOnly) {
     // A big list on a slow API server: the first rows come while the rest arrives.
     stack = await startStack({ pods: 10000, namespaces: 20, churn: 5, clusters: [{ name: 'fakeapi', flags: ['-page-delay', '100ms'] }] });
     const b = await launch({ theme: 'light', browser });
@@ -126,7 +138,7 @@ try {
     } finally { await b.close(); }
     stack.stop(); stack = null;
   }
-  if (!args.includes('--no-clusters')) {
+  if (!args.includes('--no-clusters') && !sessionsOnly) {
     // Phase two: two clusters, prod and staging with drift, in one light-theme browser.
     stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents', '-gitops'] }, { name: 'staging', flags: ['-variant', 'staging', '-gitops'] }] });
     console.log(`two clusters up at ${stack.url} (contexts: prod, staging only)`);

@@ -4,6 +4,7 @@
 package livetest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -85,15 +86,17 @@ type Server struct {
 	pageSize        int
 	holdPages       chan struct{}
 	pageDelay       time.Duration
-	extra           map[string]registered // plural -> kind added with Register
-	historyLimit    int                   // 0 = keep every event
-	historyFloor    int                   // resourceVersion of the newest event dropped from history
-	metrics         bool                  // serve metrics.k8s.io and the self reviews (SeedCluster)
-	summaries       map[string]Object     // node -> kubelet summary with volumes (SeedIncidents)
-	charts          bool                  // serve the chart repository at ChartsPath (SeedGitOps)
-	prometheus      time.Duration         // serve the fake Prometheus with this much history (SeedPrometheus)
-	token           string                // RequireToken: the bearer token every request must carry
-	faults          faults                // injected through FaultsPath
+	extra           map[string]registered      // plural -> kind added with Register
+	historyLimit    int                        // 0 = keep every event
+	historyFloor    int                        // resourceVersion of the newest event dropped from history
+	metrics         bool                       // serve metrics.k8s.io and the self reviews (SeedCluster)
+	summaries       map[string]Object          // node -> kubelet summary with volumes (SeedIncidents)
+	charts          bool                       // serve the chart repository at ChartsPath (SeedGitOps)
+	prometheus      time.Duration              // serve the fake Prometheus with this much history (SeedPrometheus)
+	token           string                     // RequireToken: the bearer token every request must carry
+	faults          faults                     // injected through FaultsPath
+	sessions        map[int]context.CancelFunc // open exec, attach and port-forward connections (CutSessions)
+	sessionSeq      int
 }
 
 // New starts the server on a random loopback port.
@@ -255,6 +258,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if m := summaryRE.FindStringSubmatch(path); m != nil && metrics && r.Method == http.MethodGet {
 		s.serveSummary(w, r, m[1])
+		return
+	}
+	if m := execRE.FindStringSubmatch(path); m != nil && metrics {
+		s.serveExec(w, r, m[1], m[2], m[3])
+		return
+	}
+	if m := portForwardRE.FindStringSubmatch(path); m != nil && metrics {
+		s.servePortForward(w, r, m[1], m[2])
 		return
 	}
 	if m := logRE.FindStringSubmatch(path); m != nil && metrics && r.Method == http.MethodGet {

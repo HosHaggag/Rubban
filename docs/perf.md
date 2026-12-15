@@ -102,7 +102,8 @@ credentials. The request log and the chart repository stay open.
 does: `status=503&for=20s` (any error status, optionally `retry-after=N`, `resource=pods`,
 `watch=1`), `drop=1` (end every open watch), `gone=1&for=5s` (watches started meanwhile get ERROR
 410 Expired), `slow=8s&for=60s` (list bodies dribble in), `cut=1` (the next list stops half way and
-the connection closes), `clear=1`. `GET` says what is active. A status fault applies to new
+the connection closes), `sessions=1` (end every open exec, attach and port-forward connection, as a
+lost node would), `clear=1`. `GET` says what is active. A status fault applies to new
 requests; add `drop=1` so open watches have to reconnect into it. Control requests are not recorded
 in `/_fakeapi/requests`.
 

@@ -19,6 +19,7 @@ import (
 //	POST /_fakeapi/faults?gone=1&for=5s                    drops the watches; watches started in the next 5 s get ERROR 410 Expired
 //	POST /_fakeapi/faults?slow=8s&for=60s                  list responses dribble their body over 8 s
 //	POST /_fakeapi/faults?cut=1                            the next list response stops half way and the connection closes
+//	POST /_fakeapi/faults?sessions=1                       ends every open exec, attach and port-forward connection
 //	POST /_fakeapi/faults?clear=1                          everything off
 //	GET  /_fakeapi/faults                                  what is active
 //
@@ -50,7 +51,7 @@ func (s *Server) serveFaults(w http.ResponseWriter, r *http.Request) {
 			lasting = d
 		}
 		now := time.Now()
-		drop := false
+		drop, cutSessions := false, false
 		s.mu.Lock()
 		f := &s.faults
 		switch {
@@ -79,14 +80,19 @@ func (s *Server) serveFaults(w http.ResponseWriter, r *http.Request) {
 			f.slow, f.slowUntil = d, now.Add(lasting)
 		case q.Get("cut") != "":
 			f.cutNext = true
+		case q.Get("sessions") != "":
+			cutSessions = true
 		default:
 			s.mu.Unlock()
-			send(w, 400, status(400, "BadRequest", "name a fault: status, drop, gone, slow, cut or clear"))
+			send(w, 400, status(400, "BadRequest", "name a fault: status, drop, gone, slow, cut, sessions or clear"))
 			return
 		}
 		s.mu.Unlock()
 		if drop {
 			s.DropWatches()
+		}
+		if cutSessions {
+			s.CutSessions()
 		}
 	}
 	s.mu.Lock()
