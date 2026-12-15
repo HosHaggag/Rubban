@@ -24,6 +24,10 @@ dark theme:
 - the rollout card: Restart a Deployment from Ctrl+K and follow it to Complete on the fake server's
   Deployment controller, then Undo it through the production guard (a wrong name and Escape write
   nothing) and follow the rollback;
+- Prometheus history (the fake server's `-prometheus`): the Metrics & monitoring page draws CPU,
+  memory and pods for 1 hour and 7 days, a pod's Metrics tab draws its CPU and memory, Rightsizing
+  names Prometheus as its 7-day source and shows a container's p95 CPU as the fake's Prometheus
+  answers it, and every query goes through the API server's service proxy (`--no-prometheus` skips it);
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
@@ -65,11 +69,12 @@ interrupted) it stops the processes it started, with their children, and removes
 | File | What it does |
 |---|---|
 | `run.mjs` | Entry point: starts the stack, runs both checks per theme, prints failures. |
-| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops`) and `rubban web`, isolated. |
+| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus`) and `rubban web`, isolated. |
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
 | `rollout.mjs` | The rollout card: Restart, Complete, Undo through the guard, checked in the request log. |
+| `prometheus.mjs` | Metrics page, a pod's Metrics tab and Rightsizing's history from the fake's Prometheus. |
 | `faults.mjs` | Fault injection on the Pods view: recovery, the Live state, the request rate. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |

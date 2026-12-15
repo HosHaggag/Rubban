@@ -7,6 +7,7 @@
 //   npm run test:e2e -- --no-clusters     skip the two-cluster phase
 //   npm run test:e2e -- --no-firstload    skip the 10,000-pod first-load phase
 //   npm run test:e2e -- --no-faults       skip the fault-injection phase
+//   npm run test:e2e -- --no-prometheus   skip the Prometheus phase (Metrics page, a pod's Metrics tab, Rightsizing history)
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, findBrowser, sleep } from './cdp.mjs';
@@ -18,6 +19,7 @@ import { smokeClusters } from './clusters.mjs';
 import { smokeCrossCluster } from './crosscluster.mjs';
 import { smokeGitOps } from './gitops.mjs';
 import { smokeFirstLoad } from './firstload.mjs';
+import { smokePrometheus } from './prometheus.mjs';
 import { smokeSnapshot } from './snapshot.mjs';
 import { smokeFaults } from './faults.mjs';
 import { smokeRollout } from './rollout.mjs';
@@ -91,6 +93,12 @@ try {
       console.log(`rollout card: ${rollout.done.length} steps checked, ${rollout.failures.length} failure(s)`);
       for (const f of rollout.failures) console.log('  ' + f);
       if (rollout.failures.length) code = 1;
+      if (!args.includes('--no-prometheus')) {
+        const prometheus = await smokePrometheus(page, { apiUrl: stack.apiUrl });
+        console.log(`prometheus: ${prometheus.done.length} checks (${prometheus.done.join(', ')}), ${prometheus.failures.length} failure(s)`);
+        for (const f of prometheus.failures) console.log('  ' + f);
+        if (prometheus.failures.length) code = 1;
+      }
       if (!args.includes('--no-faults')) {
         const faults = await smokeFaults(page, { apiUrl: stack.apiUrl });
         for (const p of page.problems().exceptions) faults.failures.push(`[faults] exception ${p.text.split('\n')[0]}`);
