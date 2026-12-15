@@ -27,6 +27,7 @@
 .fleet-scroll{overflow:auto;max-width:100%}
 .fleet-table{--w-name:260px;--w-cluster:250px;--w-status:130px;--w-action:96px;table-layout:fixed;min-width:calc(var(--w-name) + var(--fleet-n,1) * var(--w-cluster) + var(--w-status) + var(--w-action))}
 .fleet-table td{padding:5px 10px;height:auto;max-width:none}
+.fleet-table.single{--w-status:0px}
 .fleet-w-name{width:var(--w-name)}
 .fleet-w-cluster{width:var(--w-cluster)}
 .fleet-w-status{width:var(--w-status)}

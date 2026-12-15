@@ -231,7 +231,9 @@ export function fleetPage() {
   }
 
   function matrix(section, title, rows, columns) {
-    const head = el('tr', {}, el('th', { class: 'fleet-name-col', scope: 'col', text: section === 'workloads' ? 'Workload' : section === 'helm' ? 'Release' : 'Application' }), ...columns.map(context => columnHead(context, section)), el('th', { class: 'fleet-status-col', scope: 'col', text: 'Status' }), el('th', { class: 'fleet-action-col', scope: 'col' }));
+    // With one cluster every row is "in sync", which says nothing: Status stays out until a second cluster is added.
+    const single = columns.length === 1;
+    const head = el('tr', {}, el('th', { class: 'fleet-name-col', scope: 'col', text: section === 'workloads' ? 'Workload' : section === 'helm' ? 'Release' : 'Application' }), ...columns.map(context => columnHead(context, section)), single ? null : el('th', { class: 'fleet-status-col', scope: 'col', text: 'Status' }), el('th', { class: 'fleet-action-col', scope: 'col' }));
     const lines = rows.map(row => {
       const nameCell = el('td', { class: 'fleet-name', title: `${KIND_LABEL[row.kind] || row.kind} ${row.namespace ? `${row.namespace}/` : ''}${row.name}` },
         el('div', { class: 'fleet-name-main' }, el('span', { class: 'kind-tag', text: KIND_LABEL[row.kind] || row.kind }), el('strong', { text: row.name })),
@@ -261,15 +263,15 @@ export function fleetPage() {
       const pair = section === 'helm' ? null : comparePair(row);
       const actionCell = el('td', { class: 'fleet-action' }, pair ? button('Compare…', event => { event.stopPropagation(); compareRow(row, columns); }, 'quiet compact') : null);
       if (pair) actionCell.firstChild.title = `Compare the YAML in ${labelFor(columns[pair[0]])} and ${labelFor(columns[pair[1]])}`;
-      return el('tr', { class: `fleet-row status-${row.status}` }, nameCell, ...cellsNodes, statusCell, actionCell);
+      return el('tr', { class: `fleet-row status-${row.status}` }, nameCell, ...cellsNodes, single ? null : statusCell, actionCell);
     });
     const counts = summarize(rows, columns);
     const differing = counts.total - counts.sync;
     const heading = el('div', { class: 'fleet-section-title' }, el('strong', { text: title }), el('span', { class: 'muted', text: `${counts.total} shown${differing ? ` · ${differing} differ` : ''}` }));
     // Fixed column widths keep the clusters lined up from one section to the next.
-    const cols = el('colgroup', {}, el('col', { class: 'fleet-w-name' }), columns.map(() => el('col', { class: 'fleet-w-cluster' })), el('col', { class: 'fleet-w-status' }), el('col', { class: 'fleet-w-action' }));
+    const cols = el('colgroup', {}, el('col', { class: 'fleet-w-name' }), columns.map(() => el('col', { class: 'fleet-w-cluster' })), single ? null : el('col', { class: 'fleet-w-status' }), el('col', { class: 'fleet-w-action' }));
     return el('section', { class: 'panel fleet-panel' }, el('div', { class: 'panel-heading' }, heading),
-      el('div', { class: 'fleet-scroll' }, el('table', { class: 'fleet-table', style: `--fleet-n:${columns.length}` }, cols, el('thead', {}, head), el('tbody', {}, lines))));
+      el('div', { class: 'fleet-scroll' }, el('table', { class: `fleet-table${single ? ' single' : ''}`, style: `--fleet-n:${columns.length}` }, cols, el('thead', {}, head), el('tbody', {}, lines))));
   }
 
   function summaryBar(rows, columns) {
