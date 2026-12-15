@@ -4,7 +4,7 @@
 // highlighting) and keeps them live from the shared watch feeds.
 import { $, state, hooks, el, button, badge, actions, info, loading, empty, page, readStore, writeStore } from './kit.js';
 import { resourceForKind } from './kinds.js';
-import { TOPOLOGY_RESOURCES, CHOOSER_RESOURCES, LAYER_TITLES, KIND_LABEL, RESOURCE_OF, WORKLOAD_KINDS, buildGraph, layoutGraph, connectedPath, neighbourhood, matchNodes, summarizeNamespaces, nodeId } from './topology-core.js';
+import { TOPOLOGY_RESOURCES, CHOOSER_RESOURCES, LAYER_TITLES, KIND_LABEL, RESOURCE_OF, WORKLOAD_KINDS, buildGraph, layoutGraph, connectedPath, neighbourhood, matchNodes, summarizeNamespaces, graphCounts, nodeId } from './topology-core.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs = {}, ...children) {
@@ -356,13 +356,10 @@ export function topologyPage({ liveList, liveBadge, consumeResync, refreshView }
     if (!canvas.isConnected) host.replaceChildren(canvas);
     canvas.update(layoutGraph(graph), graph);
     filter();
-    const workloads = graph.nodes.filter(node => node.layer === 2 && !node.missing);
-    const pods = workloads.reduce((sum, node) => sum + (node.pods?.total || 0), 0);
-    const failing = workloads.filter(node => node.health === 'bad').length;
-    const degraded = workloads.filter(node => node.health === 'warn').length;
+    const { workloads, standalone, pods, services, failing, degraded } = graphCounts(graph);
     stats.replaceChildren(...[
-      el('span', { class: 'muted', text: `${workloads.length} workload${workloads.length === 1 ? '' : 's'} · ${pods} pod${pods === 1 ? '' : 's'} · ${graph.nodes.filter(node => node.kind === 'Service' && !node.missing).length} services` }),
-      failing ? badge(`${failing} failing`, 'bad') : null, degraded ? badge(`${degraded} degraded`, 'warn') : null, !failing && !degraded && workloads.length ? badge('all healthy', 'good') : null].filter(Boolean));
+      el('span', { class: 'muted', text: [`${workloads} workload${workloads === 1 ? '' : 's'}`, standalone ? `${standalone} standalone pod${standalone === 1 ? '' : 's'}` : '', `${pods} pod${pods === 1 ? '' : 's'}`, `${services} service${services === 1 ? '' : 's'}`].filter(Boolean).join(' · ') }),
+      failing ? badge(`${failing} failing`, 'bad') : null, degraded ? badge(`${degraded} degraded`, 'warn') : null, !failing && !degraded && workloads + standalone ? badge('all healthy', 'good') : null].filter(Boolean));
     const list = graph.issues;
     const shown = expanded ? list : list.slice(0, 4);
     issues.replaceChildren(...[...shown.map(issue => {
@@ -396,7 +393,7 @@ function chooserPage({ liveList, liveBadge, consumeResync, refreshView }) {
       el('span', { class: 'card-label' }, el('span', { class: 'topo-ns-name' }, el('i', { class: `topo-ns-dot ${row.worst}` }), el('span', { text: row.namespace })), el('span', { class: 'card-icon', text: '→' })),
       el('span', { class: 'card-value', text: String(row.workloads) }),
       el('span', { class: 'health-bar' }, total ? ['good', 'warn', 'bad'].filter(key => row.health[key]).map(key => el('span', { class: `segment ${key}`, style: `flex:${row.health[key]}` })) : null),
-      el('span', { class: 'card-detail', text: [row.workloads === 1 ? 'workload' : 'workloads', `${row.pods} pod${row.pods === 1 ? '' : 's'}`, words].filter(Boolean).join(' · ') }),
+      el('span', { class: 'card-detail', text: [row.workloads === 1 ? 'workload' : 'workloads', row.standalone ? `${row.standalone} standalone pod${row.standalone === 1 ? '' : 's'}` : '', `${row.pods} pod${row.pods === 1 ? '' : 's'}`, words].filter(Boolean).join(' · ') }),
     ], () => chooseNamespace(row.namespace), `card workload-card topo-ns-card health-${row.worst}`);
     node.title = `Map namespace ${row.namespace}`;
     return node;

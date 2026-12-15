@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGraph, layoutGraph, connectedPath, neighbourhood, matchNodes, summarizeNamespaces, serviceSelects, labelSelectorMatches, podHealth, podSpecRefs, ingressBackends, countCrossings, nodeId, nodeHeight } from './topology-core.js';
+import { buildGraph, layoutGraph, connectedPath, neighbourhood, matchNodes, summarizeNamespaces, graphCounts, serviceSelects, labelSelectorMatches, podHealth, podSpecRefs, ingressBackends, countCrossings, nodeId, nodeHeight } from './topology-core.js';
 
 const NS = 'shop';
 const meta = (name, extra = {}) => ({ name, namespace: NS, uid: `uid-${name}`, ...extra });
@@ -264,4 +264,17 @@ test('crossing reduction untangles a simple crossed pair', () => {
   const pair = layoutGraph(buildGraph({ services: [service('a', { app: 'a' })], deployments: [deployment('a', { app: 'a' })], pods: [] }));
   const [svc, dep] = [pair.nodes.find(n => n.kind === 'Service'), pair.nodes.find(n => n.kind === 'Deployment')];
   assert.equal(svc.y + svc.h / 2, dep.y + dep.h / 2);
+});
+
+test('the namespace index and the map count the same workloads and standalone pods (T-025)', () => {
+  const data = shop();
+  data.pods.push(pod('debug-1', null, { run: 'debug' }), pod('debug-2', null, { run: 'debug' }, crashing));
+  const counts = graphCounts(buildGraph(data));
+  const row = summarizeNamespaces(data).find(r => r.namespace === NS);
+  assert.equal(counts.standalone, 2, 'pods no workload owns are counted apart');
+  assert.equal(row.workloads, counts.workloads, 'index and map agree on workloads');
+  assert.equal(row.standalone, counts.standalone);
+  assert.equal(counts.workloads, 2, 'a bare pod is not a workload');
+  assert.equal(counts.pods, data.pods.length);
+  assert.equal(counts.failing, row.health.bad);
 });

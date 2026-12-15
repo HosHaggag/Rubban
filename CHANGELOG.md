@@ -66,6 +66,7 @@
 - **The Overview's Problems tile agrees with Problems.** The tile was called Issues and counted every unhealthy pod, node and warning event one by one ("173 · 17 critical"), while the Problems page and its badge counted incidents ("55 critical · 23 warnings") for the same cluster at the same moment. The tile is now called Problems and shows the same numbers as the page it opens; the Cluster issues table below still lists each pod, node and warning event, and says so.
 - **A context without credentials says so.** Opening a context whose user in the kubeconfig has no token, certificate or sign-in command showed "Cluster connection failed: error: EOF" in four banners (kubectl had asked for a user name and password nobody could type). It now says the context has no credentials and what to add to the kubeconfig.
 - **A cluster that keeps expiring watches is not hammered.** When the API server answered every new watch with "too old resource version" (410), Rubban listed again at once, thousands of times a second, while every view said Live. The first expiry still lists again at once; a second in a row now waits and retries like any other failure, and the view says it is reconnecting.
+- **Topology counts the same on the index and the map.** The namespace index said "11 workloads" and the map of the same namespace "35 workloads", because the map counted every pod without an owner as a workload. Both now say "11 workloads · 24 standalone pods · 26 pods".
 
 ## 0.14.1: Updates install on Windows again
 

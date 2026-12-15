@@ -403,6 +403,22 @@ export function matchNodes(graph, query) {
 }
 
 // Per-namespace summary for the chooser: workload count, pods and the worst workload health.
+// The counts the namespace index and the map header both show, so the number read on one screen is
+// the number on the next: workloads (controllers), standalone pods (no listed workload owns them),
+// pods in all, and how many of both are failing or degraded.
+export function graphCounts(graph) {
+  const layer = graph.nodes.filter(node => node.layer === 2 && !node.missing);
+  const standalone = layer.filter(node => node.kind === 'Pod');
+  return {
+    workloads: layer.length - standalone.length,
+    standalone: standalone.length,
+    pods: layer.reduce((sum, node) => sum + (node.pods?.total || 0), 0),
+    services: graph.nodes.filter(node => node.kind === 'Service' && !node.missing).length,
+    failing: layer.filter(node => node.health === 'bad').length,
+    degraded: layer.filter(node => node.health === 'warn').length,
+  };
+}
+
 export function summarizeNamespaces(data, namespaces = []) {
   const byNs = new Map();
   const bucket = ns => { if (!byNs.has(ns)) byNs.set(ns, {}); return byNs.get(ns); };
@@ -412,12 +428,12 @@ export function summarizeNamespaces(data, namespaces = []) {
   for (const [namespace, lists] of byNs) {
     if (!namespace) continue;
     const graph = buildGraph(Object.fromEntries(CHOOSER_RESOURCES.map(resource => [resource, lists[resource] || []])));
-    const workloads = graph.nodes.filter(node => node.layer === 2 && node.kind !== 'Pod');
+    const counts = graphCounts(graph);
     const health = { good: 0, warn: 0, bad: 0 };
     for (const node of graph.nodes.filter(n => n.layer === 2)) if (health[node.health] !== undefined) health[node.health]++;
     let worst = 'none';
     for (const node of graph.nodes) if (node.layer === 2) worst = worse(worst, node.health);
-    out.push({ namespace, workloads: workloads.length, pods: (lists.pods || []).length, health, worst: worst === 'idle' ? 'none' : worst, system: /^(kube-|local-path-storage$|ingress-nginx$|cert-manager$|gatekeeper-system$)/.test(namespace) });
+    out.push({ namespace, workloads: counts.workloads, standalone: counts.standalone, pods: (lists.pods || []).length, health, worst: worst === 'idle' ? 'none' : worst, system: /^(kube-|local-path-storage$|ingress-nginx$|cert-manager$|gatekeeper-system$)/.test(namespace) });
   }
   return out.sort((a, b) => Number(a.system) - Number(b.system) || a.namespace.localeCompare(b.namespace));
 }
