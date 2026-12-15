@@ -233,9 +233,12 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
     if (sig === signature) { paint(); return; }
     signature = sig;
     const focused = document.activeElement?.closest?.('.topo-node')?.dataset.id;
-    const columns = new Map();
-    for (const node of nextLayout.nodes) columns.set(node.layer, (columns.get(node.layer) || 0) + 1);
-    headers.replaceChildren(...(compact ? [] : LAYER_TITLES.map((title, layer) => svg('text', { class: 'topo-col', x: nextLayout.columnX(layer), y: -16 }, `${title.toUpperCase()}${columns.get(layer) ? `  ·  ${columns.get(layer)}` : ''}`))));
+    // Pods no workload owns sit in the workloads column; it counts them apart ("12 + 24 pods"), as the
+    // summary above does, so the column does not say 36 workloads beside "12 workloads".
+    const columns = new Map(); const loose = new Map();
+    for (const node of nextLayout.nodes) { const into = node.kind === 'Pod' ? loose : columns; into.set(node.layer, (into.get(node.layer) || 0) + 1); }
+    const columnCount = layer => [columns.get(layer) ? String(columns.get(layer)) : loose.get(layer) ? '0' : '', loose.get(layer) ? `${loose.get(layer)} POD${loose.get(layer) === 1 ? '' : 'S'}` : ''].filter(Boolean).join(' + ');
+    headers.replaceChildren(...(compact ? [] : LAYER_TITLES.map((title, layer) => svg('text', { class: 'topo-col', x: nextLayout.columnX(layer), y: -16 }, `${title.toUpperCase()}${columnCount(layer) ? `  ·  ${columnCount(layer)}` : ''}`))));
     edgeEls.clear(); nodeEls.clear();
     edgeLayer.replaceChildren(...nextLayout.edges.filter(edge => edge.points.length > 1).map(edge => {
       const d = edgePath(edge.points);
