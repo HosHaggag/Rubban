@@ -417,11 +417,15 @@ test('a log line cannot close its code block or its section', () => {
 test('redaction takes no longer on a hostile or very long line than on a short one', () => {
   const blob = Array.from({ length: 60000 }, (_, i) => 'Ab9_-xYpwKeY'[(i * 7919) % 12]).join('');
   const inputs = { blob, keys: '-key'.repeat(4000), dotted: 'a.'.repeat(80000), schemes: 'a://:'.repeat(80000), mysql: 'mysql '.repeat(80000), base64: Array.from({ length: 30000 }, () => 'AAAAAAAAAAAAAAAA').join('\n') };
+  // Each budget is several times what the input takes on an idle machine (mysql and schemes look a
+  // bounded distance ahead from every match, about 0.2 s and 0.1 s for half a megabyte), so a busy test
+  // run stays inside it; the old rules took 1.8 s (base64) to 15 s (keys) on the same inputs.
+  const budget = { mysql: 1500, schemes: 1500 };
   for (const [name, text] of Object.entries(inputs)) {
     const started = performance.now();
     redactText(text);
     const took = performance.now() - started;
-    assert.ok(took < 300, `${name}: ${Math.round(took)} ms`);
+    assert.ok(took < (budget[name] ?? 300), `${name}: ${Math.round(took)} ms`);
   }
 });
 
