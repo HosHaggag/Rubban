@@ -27,6 +27,13 @@ export const secretName = name => {
   const key = String(name || '').replace(/^-+/, '');
   return sensitiveKey(key) || ((SHORT_SECRET.test(key) || CAMEL_SECRET.test(key)) && !SAFE_SUFFIX.test(key));
 };
+// A secret-sounding name ending in "header" (AUTH_HEADER, WEBHOOK_SECRET_HEADER) usually holds the name
+// of a header, which stays readable; when its value is not a header name, it is the secret itself.
+const HEADER_NAME = /^(?:[A-Za-z][A-Za-z0-9]*-)+[A-Za-z0-9]+$|^(?:authorization|cookie|signature|token|apikey)$/i;
+export const headerSecret = (name, value) => {
+  const key = String(name || '').replace(/^-+/, '');
+  return /header$/i.test(key.replace(/[^A-Za-z]+$/, '')) && SENSITIVE_KEY.test(key) && !HEADER_NAME.test(String(value ?? '').trim());
+};
 // Values that are clearly not secrets: empty, placeholders and references.
 const HARMLESS = /^(?:|null|nil|none|<none>|true|false|yes|no|on|off|\*+|x+|‹redacted›|\[redacted\]|<redacted>|redacted|\$\(.*\)|\$\{.*\}|changeme)$/i;
 
@@ -63,7 +70,7 @@ const PATTERNS = [
   [/(^|[^A-Za-z0-9])([A-Za-z0-9_.-]*(?:passw(?:or)?d|passphrase|pwd|pass|pw|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|accountkey|sharedaccesskey|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|key)[A-Za-z0-9_.-]*)(["']?[ \t]*[:=][ \t]*)(?:"([^"\n]*)"|'([^'\n]*)'|(\$\([^)\s]*\)|\$\{[^}\s]*\}|[^\s"'&,;}\])]+))/gi,
     (all, lead, key, sep, dq, sq, bare) => {
       const value = dq ?? sq ?? bare ?? '';
-      if (!secretName(key.replace(/^[-.]+/, '')) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
+      if ((!secretName(key.replace(/^[-.]+/, '')) && !headerSecret(key.replace(/^[-.]+/, ''), value)) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
       const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '';
       return `${lead}${key}${sep}${quote}${MASK}${quote}`;
     }],
@@ -109,11 +116,11 @@ export function sanitizeObject(object, redactor = createRedactor()) {
     for (const field of ['data', 'stringData']) if (isObject(copy[field])) for (const key of Object.keys(copy[field])) copy[field][key] = redactor.mask();
   }
   const walk = (value, key) => {
-    if (typeof value === 'string') return key && sensitiveKey(key) && !HARMLESS.test(value) ? redactor.mask() : redactor.text(value);
+    if (typeof value === 'string') return key && (sensitiveKey(key) || headerSecret(key, value)) && !HARMLESS.test(value) ? redactor.mask() : redactor.text(value);
     if (Array.isArray(value)) {
       // ["--password", "hunter2"]: the value follows its flag.
       if ((key === 'args' || key === 'command') && value.every(item => typeof item === 'string')) {
-        return value.map((item, index) => (index > 0 && /^--?[A-Za-z0-9_.-]+$/.test(value[index - 1]) && secretName(value[index - 1]) && !HARMLESS.test(item) ? redactor.mask() : redactor.text(item)));
+        return value.map((item, index) => (index > 0 && /^--?[A-Za-z0-9_.-]+$/.test(value[index - 1]) && (secretName(value[index - 1]) || headerSecret(value[index - 1], item)) && !HARMLESS.test(item) ? redactor.mask() : redactor.text(item)));
       }
       return value.map(item => walk(item, ''));
     }
@@ -121,7 +128,7 @@ export function sanitizeObject(object, redactor = createRedactor()) {
     const out = {};
     for (const [k, v] of Object.entries(value)) out[k] = walk(v, k);
     // An env entry { name: DB_PASSWORD, value: … }.
-    if (typeof value.name === 'string' && typeof value.value === 'string' && secretName(value.name) && !HARMLESS.test(value.value) && out.value !== MASK) out.value = redactor.mask();
+    if (typeof value.name === 'string' && typeof value.value === 'string' && (secretName(value.name) || headerSecret(value.name, value.value)) && !HARMLESS.test(value.value) && out.value !== MASK) out.value = redactor.mask();
     return out;
   };
   const result = {};

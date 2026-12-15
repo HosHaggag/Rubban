@@ -377,3 +377,20 @@ test('a key whose BEGIN was cut off is masked whatever the length of its last li
   assert.doesNotMatch(redactText(pgp).text, /LEAK/);
   assert.equal(redactText('INFO plain line\n-----END CERTIFICATE-----').text, 'INFO plain line\n-----END CERTIFICATE-----');
 });
+
+// A secret-sounding name ending in "header" keeps a header name readable but not a secret.
+test('a *_SECRET_HEADER value is masked unless it is a header name', () => {
+  const pod = { kind: 'Pod', spec: { containers: [{ name: 'app', args: ['--signing-secret-header', 's3cr3tLEAKvalue'], env: [
+    { name: 'SIGNING_SECRET_HEADER', value: 'whsec_LEAKabcdef123456' },
+    { name: 'AUTH_HEADER', value: 'Authorization' },
+    { name: 'WEBHOOK_SECRET_HEADER', value: 'X-Hub-Signature-256' },
+  ] }] }, metadata: { annotations: { 'example.com/token-header': 'tokLEAK99' } } };
+  const clean = sanitizeObject(pod);
+  const text = JSON.stringify(clean);
+  assert.doesNotMatch(text, /LEAK/, text);
+  assert.match(text, /"Authorization"/);
+  assert.match(text, /X-Hub-Signature-256/);
+  const log = redactText('INFO SIGNING_SECRET_HEADER=whsec_LEAK123456 AUTH_HEADER=X-Api-Key').text;
+  assert.doesNotMatch(log, /LEAK/, log);
+  assert.match(log, /AUTH_HEADER=X-Api-Key/);
+});
