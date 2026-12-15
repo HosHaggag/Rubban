@@ -23,6 +23,7 @@ import { smokeGitOps } from './gitops.mjs';
 import { smokeFirstLoad } from './firstload.mjs';
 import { smokePrometheus } from './prometheus.mjs';
 import { smokeTimeline } from './timeline.mjs';
+import { smokeMovedForward } from './moved.mjs';
 import { smokeSnapshot } from './snapshot.mjs';
 import { smokeFaults } from './faults.mjs';
 import { smokeRollout } from './rollout.mjs';
@@ -188,6 +189,10 @@ try {
         const skipped = gitops.done.find(d => /skipped/.test(d.label));
         console.log(`gitops: ${gitops.done.length} Helm, Argo CD, bulk and drawer actions checked at request level${skipped ? ` (${skipped.label}: ${skipped.note})` : ''}`);
       } finally { await b3.close(); }
+      // Last, as it rewrites prod's kubeconfig (and puts it back).
+      const moved = await smokeMovedForward({ url: stack.url, token: stack.token, apiUrls: stack.apiUrls, kubeconfigs: stack.kubeconfigs });
+      failures.push(...moved.failures);
+      console.log(`moved forward: ${moved.done.length} steps checked (${moved.done.join('; ')})`);
       console.log(`two clusters: ${failures.length} failure(s)`);
       for (const f of failures) console.log('  ' + f);
       if (failures.length) code = 1;

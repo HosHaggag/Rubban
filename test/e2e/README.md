@@ -17,6 +17,9 @@ dark theme:
   drawer race, each opened on one cluster while the other comes to the front (tab keys, Ctrl+K, a
   click on the other tab): every write must reach the intended server and none the other. Helm
   checks need `helm` on the PATH and are skipped, with a note, without it.
+- in the two-cluster phase, last: a port forward on prod whose kubeconfig entry is pointed at staging's
+  server is marked and keeps running; when its connection drops it is not restarted onto staging
+  (an error that says why, the local port closed, no port-forward request at staging) (T-036);
 - Snapshot, the incident report, of the fake server's `leaky-app` (from its Problems row), its pod and
   the `incidents` namespace: the Markdown must hold none of the credentials planted in its env,
   arguments, annotations, events and logs (`fakeapi -print-secret-shapes`). Credentials of open bug
@@ -84,6 +87,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `views.mjs` | Opens every view and the pod logs. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
 | `timeline.mjs` | The Timeline marks a rollout likely related to the crash loop after it, behind an old warning series. |
+| `moved.mjs` | A port forward whose context moves to another server never heals onto it. |
 | `rollout.mjs` | The rollout card: Restart, Complete, Undo through the guard, checked in the request log. |
 | `prometheus.mjs` | Metrics page, a pod's Metrics tab and Rightsizing's history from the fake's Prometheus. |
 | `faults.mjs` | Fault injection on the Pods view: recovery, the Live state, the request rate. |

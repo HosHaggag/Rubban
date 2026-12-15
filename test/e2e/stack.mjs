@@ -92,7 +92,7 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5, cluste
     const names = (contexts.contexts || []).map(c => c.name).sort();
     const expected = clusters.map(c => c.name).sort();
     if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`Refusing to run: Rubban sees contexts ${JSON.stringify(names)}, expected only ${JSON.stringify(expected)}. Nothing was opened.`);
-    return { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs };
+    return { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
   } catch (error) {
     stop();
     throw error;
