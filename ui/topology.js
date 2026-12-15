@@ -114,7 +114,8 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
     const width = Math.max(layout.width, 1); const height = Math.max(layout.height - top, 1);
     const widthFit = (w - pad * 2) / width; const all = Math.min(compact ? 1 : 1.15, widthFit, (h - pad * 2 - chrome) / height);
     const k = Math.max(0.15, readable && !compact && all < READABLE ? Math.min(widthFit, READABLE) : all);
-    t = { k, x: (w - width * k) / 2, y: pad + (compact ? chrome : 0) - top * k + Math.max(0, (h - pad * 2 - chrome - height * k) / 2) };
+    // The zoom bar sits over the top of the map: the column headings start below it.
+    t = { k, x: (w - width * k) / 2, y: pad + chrome - top * k + Math.max(0, (h - pad * 2 - chrome - height * k) / 2) };
     apply();
   }
   function zoomAt(k, cx, cy) {
