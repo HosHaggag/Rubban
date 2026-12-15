@@ -174,7 +174,7 @@ export function advisorPage({ liveList, showResource }) {
       el('div', { class: 'advisor-ring-wrap' }, ring(score.score, score.grade), el('div', { class: 'advisor-ring-text' }, el('strong', { text: score.grade }), el('small', { text: score.score === null ? 'no checks' : `${score.score} / 100` }))),
       el('div', { class: 'advisor-score-facts' },
         el('div', { class: 'advisor-score-title' }, el('span', { text: namespace === '*' ? 'Cluster score' : 'Namespace score' }), formula),
-        el('div', { class: 'advisor-severity-counts' }, SEVERITIES.map(severity => el('span', {}, el('i', { class: `severity-dot ${severity}` }), `${number(score[severity])} ${severity}`))),
+        el('div', { class: 'advisor-severity-counts' }, SEVERITIES.map(severity => el('span', {}, el('i', { class: `severity-dot ${severity}` }), `${number(score[severity])} ${severity === 'warning' && score[severity] !== 1 ? 'warnings' : severity}`))),
         el('div', { class: 'muted', text: `${plural(score.checks, 'check')} on ${plural(total, 'workload')}${suppressed.size ? ` · ${suppressed.size} suppressed` : ''}` }),
         production ? badge('production rules on', 'bad') : null));
     const pssBar = el('div', { class: 'health-bar advisor-pss-bar', role: 'img', 'aria-label': `Pod Security Standards: ${counts.restricted} restricted, ${counts.baseline} baseline, ${counts.privileged} privileged` },
