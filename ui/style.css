@@ -445,6 +445,11 @@ td.mono-cell{font-family:var(--mono);font-variant-ligatures:none;font-size:11px;
 .dock-row{display:flex;align-items:center;gap:6px;min-width:0}
 .dock-row>*{flex:none}
 .dock-row>.dock-target{flex:0 1 auto;min-width:0}
+/* At 150 % zoom the first row cannot fit even with the name gone: it wraps, More keeps to the right,
+   instead of More being cut off. The name starts from zero so it gives way before anything wraps. */
+.dock-row:first-child{flex-wrap:wrap}
+.dock-row:first-child>.dock-target{flex:1000 1 0;min-width:5ch;max-width:max-content}
+.dock-row .dock-more{margin-left:auto}
 .dock-row>.spacer{flex:1 1 0}
 .dock-row.extras{flex-wrap:wrap}
 .dock-row.extras:not(:has(.log-chip,.lp-chips>*,.lp-banner:not(.hidden))){display:none}
