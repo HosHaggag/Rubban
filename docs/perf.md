@@ -51,7 +51,11 @@ with real certificates near or past expiry, and a NotReady node; and beyond pods
 scheduler reason, a workload stranded on the NotReady node, Services whose selector matches nothing
 or only unready pods or whose targetPort nobody declares, Ingresses with a missing backend or an
 expired certificate, claims Pending for different reasons, and autoscalers that cannot read metrics
-or are pinned at their maximum. It doubles as a demo cluster.
+or are pinned at their maximum. A crash-looping Deployment, `leaky-app`, carries credentials in every
+common shape in its env, command line, arguments, annotations, events, termination message and logs
+(one private key block starts just above the last 100 lines), each value marked with a canary
+`LEAKnn`, to check that an incident Snapshot keeps them out; `-print-secret-shapes` says where each
+canary sits (`livetest.SecretShapes`). It doubles as a demo cluster.
 `-print-incidents` lists them with the Problems title each is expected to show
 (`livetest.Incidents`). Lists and watches honour `fieldSelector` and `labelSelector`.
 

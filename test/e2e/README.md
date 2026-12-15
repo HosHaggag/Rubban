@@ -17,12 +17,20 @@ dark theme:
   drawer race, each opened on one cluster while the other comes to the front (tab keys, Ctrl+K, a
   click on the other tab): every write must reach the intended server and none the other. Helm
   checks need `helm` on the PATH and are skipped, with a note, without it.
+- Snapshot, the incident report, of the fake server's `leaky-app` (from its Problems row), its pod and
+  the `incidents` namespace: the Markdown must hold none of the credentials planted in its env,
+  arguments, annotations, events and logs (`fakeapi -print-secret-shapes`). Credentials of open bug
+  reports are listed in `KNOWN` in `snapshot.mjs` and printed rather than failed;
+- the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
+  them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
+  watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
+  fault ending (`--no-faults` skips it);
 - the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
   while the rest of the list arrives, the count says it is still loading, health counts and
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
 
 ```bash
-npm run test:e2e                      # about eight minutes
+npm run test:e2e                      # about ten minutes
 npm run test:e2e -- --themes dark     # one theme
 npm run test:e2e -- --shots /tmp/e2e  # keep a screenshot of every view and incident
 ```
@@ -57,6 +65,8 @@ interrupted) it stops the processes it started, with their children, and removes
 | `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops`) and `rubban web`, isolated. |
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
+| `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
+| `faults.mjs` | Fault injection on the Pods view: recovery, the Live state, the request rate. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

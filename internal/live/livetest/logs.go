@@ -17,6 +17,9 @@ var logRE = regexp.MustCompile(`^/api/v1/namespaces/([^/]+)/pods/([^/]+)/log$`)
 // Pods whose number ends in 9, 11 or 13 (mod 50) write JSON lines, ANSI colour codes, or one line
 // of about 200 KB.
 func podLog(pod Object, container string, previous bool) []string {
+	if isSecretsPod(pod) {
+		return secretsLog()
+	}
 	meta, _ := pod["metadata"].(Object)
 	name, _ := meta["name"].(string)
 	n, _ := strconv.Atoi(name[strings.LastIndex(name, "-")+1:])

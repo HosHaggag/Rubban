@@ -373,6 +373,7 @@ func SeedIncidents(s *Server, now time.Time) {
 			"nodeInfo":   Object{"kubeletVersion": "v1.33.5", "osImage": "Container-Optimized OS from Google", "containerRuntimeVersion": "containerd://2.0.6"}}})
 
 	seedSecondWave(s, now)
+	seedSecrets(s, now)
 
 	s.mu.Lock()
 	s.summaries = map[string]Object{"node-01": kubeletSummary("node-01", now, []volumeUsage{

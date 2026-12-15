@@ -6,6 +6,7 @@
 //   npm run test:e2e -- --refusal         only check that it refuses to run beside another context
 //   npm run test:e2e -- --no-clusters     skip the two-cluster phase
 //   npm run test:e2e -- --no-firstload    skip the 10,000-pod first-load phase
+//   npm run test:e2e -- --no-faults       skip the fault-injection phase
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, findBrowser, sleep } from './cdp.mjs';
@@ -17,6 +18,8 @@ import { smokeClusters } from './clusters.mjs';
 import { smokeCrossCluster } from './crosscluster.mjs';
 import { smokeGitOps } from './gitops.mjs';
 import { smokeFirstLoad } from './firstload.mjs';
+import { smokeSnapshot } from './snapshot.mjs';
+import { smokeFaults } from './faults.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -47,7 +50,9 @@ async function runTheme(stack, theme) {
     for (const problem of page.problems().exceptions) failures.push(`[${theme}] start: exception ${problem.text.split('\n')[0]}`);
     const views = await smokeViews(page, { theme, shot });
     const incidents = await smokeIncidents(page, { theme, fakeBin: stack.fakeBin, shot });
-    return { theme, views: views.views.length, incidents: incidents.checked.length, uncovered: incidents.uncovered, failures: [...failures, ...views.failures, ...incidents.failures] };
+    // Snapshot redaction does not depend on the theme: once, in the first theme.
+    const snapshot = theme === themes[0] ? await smokeSnapshot(page, { fakeBin: stack.fakeBin }) : { failures: [], known: [], done: [] };
+    return { theme, views: views.views.length, incidents: incidents.checked.length, uncovered: incidents.uncovered, snapshot, failures: [...failures, ...views.failures, ...incidents.failures, ...snapshot.failures] };
   } finally { await b.close(); }
 }
 
@@ -66,11 +71,28 @@ try {
   console.log(`fake cluster and rubban web up at ${stack.url} (contexts: fakeapi only)`);
   const results = await Promise.all(themes.map(theme => runTheme(stack, theme)));
   for (const r of results) {
-    console.log(`${r.theme}: ${r.views} views, ${r.incidents} incidents checked, ${r.failures.length} failure(s)`);
+    console.log(`${r.theme}: ${r.views} views, ${r.incidents} incidents checked${r.snapshot.done.length ? `, ${r.snapshot.done.length} snapshots read for credentials` : ''}, ${r.failures.length} failure(s)`);
+    for (const k of r.snapshot.known) console.log('  known: ' + k);
     for (const f of r.failures) console.log('  ' + f);
   }
   if (results[0]?.uncovered.length) console.log(`incidents with no expected Problems row or Diagnosis yet: ${results[0].uncovered.join(', ')}`);
   code = results.some(r => r.failures.length) ? 1 : 0;
+  if (!args.includes('--no-faults')) {
+    // The same cluster misbehaving: error statuses, dropped watches, 410 Gone, slow and cut lists.
+    const b = await launch({ theme: 'light', browser });
+    try {
+      const page = await b.newPage();
+      await page.goto(stack.url); await page.waitFor('#context-switcher', { visible: false }); await sleep(1500);
+      if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
+      if (await page.count('.context-choice')) await page.click('.context-choice');
+      await sleep(1500);
+      const faults = await smokeFaults(page, { apiUrl: stack.apiUrl });
+      for (const p of page.problems().exceptions) faults.failures.push(`[faults] exception ${p.text.split('\n')[0]}`);
+      console.log(`faults: ${faults.done.length} faults injected, ${faults.failures.length} failure(s)${faults.done.length ? ` (${faults.done.map(d => `${d.rate}/s, back in ${d.recovered ?? '-'} s`).join('; ')})` : ''}`);
+      for (const f of faults.failures) console.log('  ' + f);
+      if (faults.failures.length) code = 1;
+    } finally { await b.close(); }
+  }
   stack.stop(); stack = null;
   if (!args.includes('--no-firstload')) {
     // A big list on a slow API server: the first rows come while the rest arrives.

@@ -35,6 +35,7 @@ func main() {
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
 	pageDelay := flag.Duration("page-delay", 0, "extra time every list page after the first takes, like a loaded API server (e.g. 150ms)")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
+	printSecrets := flag.Bool("print-secret-shapes", false, "print the canaries of the incidents scenario's leaky-app (LEAKnn: where the credential sits) as JSON and exit")
 	flag.Parse()
 	if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`).MatchString(*ctxName) {
 		fmt.Fprintln(os.Stderr, "-context: lowercase letters, digits and dashes only")
@@ -43,6 +44,11 @@ func main() {
 	if !regexp.MustCompile(`^[A-Za-z0-9._-]*$`).MatchString(*token) {
 		fmt.Fprintln(os.Stderr, "-token: letters, digits, dots, dashes and underscores only")
 		os.Exit(2)
+	}
+	if *printSecrets {
+		out, _ := json.MarshalIndent(livetest.SecretShapes, "", "  ")
+		fmt.Println(string(out))
+		return
 	}
 	if *printIncidents {
 		out, _ := json.MarshalIndent(livetest.Incidents, "", "  ")
