@@ -45,12 +45,12 @@ function markMoved(session, next) {
   if (session.movedNote) return;
   session.movedNote = el('div', { class: 'callout warn dock-moved', role: 'status', text: serverChangedText(session.context, next) });
   session.root.prepend(session.movedNote);
-  renderTabs();
+  renderTabs(); hooks.contextsMoved?.();
 }
 function clearMoved(session) {
   if (!session.movedNote) return;
   session.movedNote.remove(); session.movedNote = null;
-  renderTabs();
+  renderTabs(); hooks.contextsMoved?.();
 }
 function setStatus(session, text, level = '') {
   session.statusText = text; session.status = level;

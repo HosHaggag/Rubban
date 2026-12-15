@@ -1640,7 +1640,8 @@ async function forwardsPage() {
     bulk: (items, clear) => button(`Stop ${items.length}`, task(async () => { for (const item of items) await api(`/api/forwards/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {}); clear(); load(); }), 'danger compact') });
   const movedNote = el('div', { class: 'callout warn hidden', role: 'status' });
   root.append(movedNote, view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
-  const noteMoved = items => { const moved = [...new Set(items.filter(r => r.serverChanged).map(r => r.context))]; movedNote.classList.toggle('hidden', !moved.length); movedNote.textContent = moved.length ? forwardsMovedText(moved) : ''; };
+  let movedKey = '';
+  const noteMoved = items => { const moved = [...new Set(items.filter(r => r.serverChanged).map(r => r.context))]; movedNote.classList.toggle('hidden', !moved.length); movedNote.textContent = moved.length ? forwardsMovedText(moved) : ''; if (moved.join('\n') !== movedKey) { if (movedKey || moved.length) contextsMoved(); movedKey = moved.join('\n'); } };
   async function load() { try { const response = await get('/api/forwards', {}, { signal }); view.update(response.items || []); noteMoved(response.items || []); forwardsPoller.observe(response.items || []); } catch (error) { if (!signal.aborted) toast(error.message, true); } }
   await load();
   if (signal.aborted) return root;
@@ -1844,6 +1845,11 @@ async function reloadContexts() {
   renderFavorites(); renderAuthBanner(); renderContextCaption();
   if (!state.context) render();
 }
+// A session or forward says its context now points at another cluster (or back): read the
+// contexts again so the sidebar's cluster name and the switcher follow at once. Several sessions
+// saying it together cause one read.
+let contextsMovedTimer = null;
+function contextsMoved() { clearTimeout(contextsMovedTimer); contextsMovedTimer = setTimeout(() => reloadContexts().catch(() => {}), 300); }
 // ---- Onboarding tour --------------------------------------------------------------------------
 const waitFor = async (test, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { const found = test(); if (found) return found; await new Promise(resolve => setTimeout(resolve, 100)); } return null; };
 const tourSteps = () => [
@@ -1942,5 +1948,5 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   else if (tabAction === 'next' || tabAction === 'previous') cycleTab(tabAction === 'previous' ? -1 : 1);
 });
 setupRollouts({ liveList });
-Object.assign(hooks, { signIn: context => signIn(context).catch(error => toast(error.message, true)), openSwitcher: () => openSwitcher(), takeTour, selectContext, newClusterTab, activateTab, reloadContexts, labelFor, clusterEnv: context => envFor(context || state.context), showResource, openView, render, afterMutation, openLogs, openTerminal, argoMenu, openExternal: openExternalLink });
+Object.assign(hooks, { signIn: context => signIn(context).catch(error => toast(error.message, true)), openSwitcher: () => openSwitcher(), takeTour, selectContext, newClusterTab, activateTab, reloadContexts, contextsMoved, labelFor, clusterEnv: context => envFor(context || state.context), showResource, openView, render, afterMutation, openLogs, openTerminal, argoMenu, openExternal: openExternalLink });
 init();
