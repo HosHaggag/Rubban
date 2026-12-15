@@ -308,7 +308,6 @@ func marshalNoEscape(v any) ([]byte, error) {
 // --- the command a session runs ---------------------------------------------------------
 
 var (
-	nodeImageRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
 	// The terminator guards against a name split across two output chunks.
 	debugPodRE = regexp.MustCompile(`debugging pod (node-debugger-[a-z0-9.-]+)[^a-z0-9.-]`)
 )
@@ -350,7 +349,7 @@ func planTerminal(b Backend, ctx context.Context, query map[string]string) (*ter
 		if image, err = validate.TextOpt(image, "node shell image", true, 300); err != nil {
 			return nil, err
 		}
-		if !nodeImageRE.MatchString(image) {
+		if !validate.IsImage(image) {
 			return nil, apierr.Bad("Invalid node shell image")
 		}
 		ctxArgs, err := validate.ContextArgs(get("context"))

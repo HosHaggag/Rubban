@@ -59,7 +59,6 @@ var (
 	prometheusPorts       = []int{9090, 10902, 9091, 8481, 8428, 80, 443}
 	prometheusPortNameRE  = regexp.MustCompile(`(?i)http|web|query|^$`)
 	monitoringNamespaceRE = regexp.MustCompile(`monitoring|observability|prometheus|thanos`)
-	prometheusPrefixRE    = regexp.MustCompile(`^/[A-Za-z0-9._~\-/]*$`)
 	prometheusKeyRE       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 )
 
@@ -122,7 +121,7 @@ func prometheusProviderFor(b deps, ctx context.Context, kubeContext string, pref
 	if configured != nil && configured["mode"] == "service" {
 		namespace, err := validate.Namespace(configured["namespace"], false)
 		if err != nil {
-			return nil, err
+			return nil, apierr.Bad("The Prometheus service namespace in Settings › Metrics is not a namespace name; correct it there")
 		}
 		service, err := validate.Name(configured["service"], "Prometheus service")
 		if err != nil {
@@ -136,7 +135,7 @@ func prometheusProviderFor(b deps, ctx context.Context, kubeContext string, pref
 		if textutil.Truthy(configured["prefix"]) {
 			prefix = strings.TrimRight(textutil.JSString(configured["prefix"]), "/")
 		}
-		if prefix != "" && !prometheusPrefixRE.MatchString(prefix) {
+		if prefix != "" && !validate.IsPathPrefix(prefix) {
 			return nil, apierr.Bad("Invalid Prometheus path prefix")
 		}
 		scheme := "http"

@@ -68,6 +68,7 @@
 - **A cluster that keeps expiring watches is not hammered.** When the API server answered every new watch with "too old resource version" (410), Rubban listed again at once, thousands of times a second, while every view said Live. The first expiry still lists again at once; a second in a row now waits and retries like any other failure, and the view says it is reconnecting.
 - **Topology counts the same on the index and the map.** The namespace index said "11 workloads" and the map of the same namespace "35 workloads", because the map counted every pod without an owner as a workload. Both now say "11 workloads · 24 standalone pods · 26 pods".
 - **A Helm release opened from the Timeline shows its chart and revision.** Its details said "Status unknown", "Revision undefined" and "Updated —"; they now show the chart, status, revision and time of the newest revision, as from Helm › Releases, and History marks the current revision.
+- **Settings refuses what would fail later.** Saving a Metrics service namespace that is not a namespace name, a path prefix with `..`, or a node shell image such as `--privileged` said Completed and failed somewhere else later as a bare "Invalid namespace.". Save now refuses it and names the setting and what it should look like; a value saved before this is named on the Metrics tab.
 
 ## 0.14.1: Updates install on Windows again
 

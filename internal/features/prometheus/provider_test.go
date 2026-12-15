@@ -1,6 +1,9 @@
 package prometheus
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -126,15 +129,21 @@ func TestPrometheusProviderProbesAtMostFourCandidatesAndCachesTheFailure(t *test
 func TestPrometheusProviderFromSettings(t *testing.T) {
 	servertest.WithLive(t, nil)
 	x := promCluster(t, nil)
-	put := x.Do("PUT", "/api/preferences", map[string]any{"prometheusByContext": map[string]any{
+	prefs := map[string]any{"prometheusByContext": map[string]any{
 		"svc":   map[string]any{"mode": "service", "namespace": "mon", "service": "prom", "port": 9091, "prefix": "/prometheus//", "scheme": "https"},
 		"plain": map[string]any{"mode": "service", "namespace": "mon", "service": "prom", "port": "9090"},
 		"off":   map[string]any{"mode": "off"},
 		"badp":  map[string]any{"mode": "service", "namespace": "mon", "service": "prom", "port": 9090, "prefix": "/a b"},
 		"port":  map[string]any{"mode": "service", "namespace": "mon", "service": "prom", "port": 70000},
-	}}, nil)
-	if put.Status != 200 {
-		t.Fatalf("prefs %d", put.Status)
+	}}
+	// Saving refuses the bad entries (T-023); values saved before that check are still refused at use.
+	if put := x.Do("PUT", "/api/preferences", prefs, nil); put.Status != 400 {
+		t.Fatalf("bad settings saved: %d", put.Status)
+	}
+	raw, _ := json.Marshal(prefs)
+	_ = os.MkdirAll(x.B.DataDir(), 0o700)
+	if err := os.WriteFile(filepath.Join(x.B.DataDir(), "preferences.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if got := providerOf(x.Get("/api/prometheus/provider?context=svc")); !reflect.DeepEqual(got, map[string]any{"namespace": "mon", "service": "prom", "port": float64(9091), "prefix": "/prometheus", "scheme": "https", "source": "settings"}) {
 		t.Fatalf("service %v", got)

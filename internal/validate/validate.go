@@ -27,7 +27,28 @@ var (
 	urlChartRE  = regexp.MustCompile(`(?i)^(?:https?|oci)://`)
 	// SelectorRE is the character set a label or field selector may use.
 	SelectorRE = regexp.MustCompile(`^[A-Za-z0-9_./=,!() -]+$`)
+
+	imageRE      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
+	pathPrefixRE = regexp.MustCompile(`^/[A-Za-z0-9._~\-/]*$`)
 )
+
+// IsImage reports whether s is a plain image reference (registry/name:tag or @digest), the only
+// form the node shell passes to kubectl: no spaces, no leading dash, no shell characters.
+func IsImage(s string) bool { return len(s) <= 300 && imageRE.MatchString(s) }
+
+// IsPathPrefix reports whether s is a URL path prefix such as /prometheus: it starts with a slash,
+// uses path characters only and has no "." or ".." segment.
+func IsPathPrefix(s string) bool {
+	if !pathPrefixRE.MatchString(s) {
+		return false
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 func hasControl(s string) bool {
 	for i := 0; i < len(s); i++ {

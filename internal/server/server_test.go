@@ -818,3 +818,34 @@ func TestKubeconfigImportRefusesLocalCredentialFilesAndNamelessEntries(t *testin
 		t.Fatalf("inline credentials refused: %d %v", r.Status, r.Value)
 	}
 }
+
+// T-023: Settings values that would be refused when used are refused when saved, naming the setting;
+// an older bad value does not block saving something else.
+func TestPreferencesRefuseSettingsThatWouldFailAtUse(t *testing.T) {
+	f := newFixture(t, nil)
+	put := func(v map[string]any) response { return f.do("PUT", "/api/preferences", v, nil) }
+	service := func(ns, prefix string) map[string]any {
+		return map[string]any{"mode": "service", "namespace": ns, "service": "prometheus-k8s", "port": 9090, "prefix": prefix}
+	}
+	for want, prefs := range map[string]map[string]any{
+		"service namespace":  {"prometheusByContext": map[string]any{"prod": service("Bad NS", "")}},
+		"path prefix":        {"prometheusByContext": map[string]any{"prod": service("monitoring", "/../../api")}},
+		"Node shell image":   {"nodeShellImage": "--privileged"},
+		"Node shell image: ": {"nodeShellImage": "busybox; rm -rf /"},
+	} {
+		if r := put(prefs); r.Status != 400 || !strings.Contains(r.Value["error"].(string), strings.TrimSuffix(want, ": ")) {
+			t.Fatalf("%s accepted: %d %v", want, r.Status, r.Value)
+		}
+	}
+	good := map[string]any{"nodeShellImage": "registry.example/tools/busybox:1.36", "prometheusByContext": map[string]any{"prod": service("monitoring", "/prometheus/")}}
+	if r := put(good); r.Status != 200 {
+		t.Fatalf("good settings refused: %d %v", r.Status, r.Value)
+	}
+	// A bad value already on disk (saved before this check) is not re-checked when another setting changes.
+	if err := os.WriteFile(f.b.preferencesPath(), []byte(`{"nodeShellImage":"--privileged"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := put(map[string]any{"nodeShellImage": "--privileged", "theme": "dark"}); r.Status != 200 {
+		t.Fatalf("an unchanged old value blocked saving the theme: %d %v", r.Status, r.Value)
+	}
+}
