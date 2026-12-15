@@ -31,8 +31,9 @@ type identityBook struct {
 	stamp   string                     // the files as of the last reading
 	pending string                     // a newer stamp seen once, read when it holds for another poll
 	prints  map[string]contextIdentity // nil until the first reading
-	movedMu sync.Mutex                 // guards moved alone, so ServerMoved never waits for a reading
-	moved   map[string]chan struct{}   // closed when the server behind the name changes (ServerMoved)
+	movedMu sync.Mutex                 // guards moved and servers, so ServerAt never waits for a reading
+	moved   map[string]chan struct{}   // closed when the server behind the name changes (ServerAt)
+	servers map[string]string          // context -> server digest of the last reading (nil before it)
 }
 
 // contextIdentity is what a context name resolves to, as two digests: the server (the context entry
@@ -175,17 +176,21 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	}
 	now := contextPrints(doc)
 	moved, refreshed := changedContexts(book.prints, now)
-	old := book.prints
 	book.stamp, book.prints = stamp, now
+	servers := make(map[string]string, len(now))
+	for name, p := range now {
+		servers[name] = p.Server
+	}
+	book.movedMu.Lock()
+	book.servers = servers
 	for _, name := range moved {
-		if _, had := old[name]; had {
-			book.movedMu.Lock()
-			if ch := book.moved[name]; ch != nil {
-				close(ch)
-				delete(book.moved, name)
-			}
-			book.movedMu.Unlock()
+		if ch := book.moved[name]; ch != nil {
+			close(ch)
+			delete(book.moved, name)
 		}
+	}
+	book.movedMu.Unlock()
+	for _, name := range moved {
 		b.forgetContext(name)
 	}
 	for _, name := range refreshed {
@@ -194,11 +199,11 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	return moved
 }
 
-// ServerMoved returns a channel that is closed once the server behind a context name is no longer
-// the one it is now: another cluster, or the name gone from the kubeconfig. New credentials for
-// the same server do not close it. A session that stays connected (an exec terminal, a log stream,
-// a port forward) takes it when it opens and tells the user when it closes.
-func (b *Backend) ServerMoved(kubeContext string) <-chan struct{} {
+// ServerAt returns what the server behind a context name is now, as a digest that means something
+// only next to another ServerAt digest ("" before the first reading of the kubeconfig, "gone" when
+// the name is not in it), and a channel closed at the next change of that server. New credentials
+// for the same server are not a change. It never waits for a reading in progress.
+func (b *Backend) ServerAt(kubeContext string) (string, <-chan struct{}) {
 	book := &b.identities
 	book.movedMu.Lock()
 	defer book.movedMu.Unlock()
@@ -210,7 +215,40 @@ func (b *Backend) ServerMoved(kubeContext string) <-chan struct{} {
 		ch = make(chan struct{})
 		book.moved[kubeContext] = ch
 	}
-	return ch
+	server := ""
+	if book.servers != nil {
+		if server = book.servers[kubeContext]; server == "" {
+			server = "gone"
+		}
+	}
+	return server, ch
+}
+
+// FollowServer reports, until ctx ends, whether the server behind kubeContext is another one than
+// when it was called: report(true) when the name comes to mean another cluster (or leaves the
+// kubeconfig), report(false) when it means the first one again. A session that stays connected
+// (an exec terminal, a log stream) runs it beside the connection and tells the user. Called before
+// the first reading, the first reading sets what "the first one" is.
+func (b *Backend) FollowServer(ctx context.Context, kubeContext string, report func(moved bool)) {
+	base, changed := b.ServerAt(kubeContext)
+	moved := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+		var now string
+		now, changed = b.ServerAt(kubeContext)
+		if base == "" {
+			base = now
+			continue
+		}
+		if m := now != base; m != moved {
+			moved = m
+			report(m)
+		}
+	}
 }
 
 // watchIdentities checks the kubeconfig files every interval (default 3 seconds) until the backend

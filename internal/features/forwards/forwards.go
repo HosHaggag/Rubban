@@ -75,9 +75,9 @@ type portForward struct {
 	startedAt  time.Time // when the current child was launched
 	readyAt    time.Time // when the current child became ready
 	timer      *time.Timer
-	probe      bool            // check that the local port is free before the first launch (restored forwards)
-	restarting bool            // a manual restart is in progress
-	moved      <-chan struct{} // closed once the context name means another server than at launch
+	probe      bool   // check that the local port is free before the first launch (restored forwards)
+	restarting bool   // a manual restart is in progress
+	server     string // the server behind the context name at launch (ServerAt)
 }
 
 func (f *portForward) active() bool { return f.status == "starting" || f.status == "ready" }
@@ -208,11 +208,12 @@ func (s *fwdState) viewLocked(f *portForward) fwdView {
 	if !f.startedAt.IsZero() {
 		v.StartedAt = f.startedAt.UTC().Format("2006-01-02T15:04:05.000Z")
 	}
-	if f.moved != nil && f.active() {
-		select {
-		case <-f.moved:
-			v.ServerChanged = true
-		default:
+	if f.active() {
+		// Marked only while the name means another server than at launch: switched back, it is not.
+		if now, _ := s.b.ServerAt(f.spec.Context); f.server == "" {
+			f.server = now // launched before the first reading of the kubeconfig
+		} else {
+			v.ServerChanged = now != f.server
 		}
 	}
 	for _, c := range s.console {
@@ -311,7 +312,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 	b := s.b
 	f.gen++
 	gen := f.gen
-	f.moved = b.ServerMoved(f.spec.Context)
+	f.server, _ = b.ServerAt(f.spec.Context)
 	if f.child != nil {
 		// Never leave a kubectl behind that holds the local port.
 		old := f.child

@@ -558,7 +558,8 @@ func TestConcurrentConsoleOpensShareOneKubectl(t *testing.T) {
 }
 
 // K1: a forward started before the context name came to mean another server is marked, not stopped;
-// restarting it reaches the new server and clears the mark.
+// switching the kubeconfig back clears the mark, and restarting it reaches the new server and clears
+// the mark too.
 func TestForwardIsMarkedWhenItsContextNowMeansAnotherServer(t *testing.T) {
 	var serverURL atomic.Value
 	serverURL.Store("https://a")
@@ -580,6 +581,17 @@ func TestForwardIsMarkedWhenItsContextNowMeansAnotherServer(t *testing.T) {
 	f.Get("/api/contexts")
 	if v := fwdItem(t, f, id); v["serverChanged"] != true || v["status"] != "ready" {
 		t.Fatalf("the forward must keep running and be marked, got %v", v)
+	}
+	// The kubeconfig switched back: the forward reaches the server its name means again.
+	serverURL.Store("https://a")
+	f.Get("/api/contexts")
+	if v := fwdItem(t, f, id); v["serverChanged"] != nil {
+		t.Fatalf("back on the first server, the mark must go, got %v", v)
+	}
+	serverURL.Store("https://b")
+	f.Get("/api/contexts")
+	if v := fwdItem(t, f, id); v["serverChanged"] != true {
+		t.Fatalf("moved away again, the mark must come back, got %v", v)
 	}
 	if r := f.Post("/api/forwards/"+id+"/restart", map[string]any{}); r.Status != 200 {
 		t.Fatalf("restart %d %v", r.Status, r.Value)

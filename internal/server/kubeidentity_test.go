@@ -285,8 +285,9 @@ func TestIdentityPollReadsAChangeOnceTheFilesHoldStill(t *testing.T) {
 }
 
 // K1: sessions that stay connected learn when their context name comes to mean another server, and
-// only then: not on the first reading, not on new credentials for the same server.
-func TestServerMovedClosesOnlyWhenTheServerChanges(t *testing.T) {
+// only then: not on the first reading, not on new credentials for the same server; and they learn
+// when the name points back at the server they were opened against.
+func TestFollowServerReportsMovesAndReturns(t *testing.T) {
 	var server, token atomic.Value
 	server.Store("https://a")
 	token.Store("t1")
@@ -294,31 +295,53 @@ func TestServerMovedClosesOnlyWhenTheServerChanges(t *testing.T) {
 		return Result{Stdout: fmt.Sprintf(`{"contexts":[{"name":"a","context":{"cluster":"c","user":"u"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[{"name":"u","user":{"token":%q}}]}`, server.Load(), token.Load())}, nil
 	}})
 	defer b.Close()
-	closed := func(ch <-chan struct{}) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reports := make(chan bool, 8)
+	// Opened before the first reading, like a session restored at start.
+	if now, _ := b.ServerAt("a"); now != "" {
+		t.Fatalf("before any reading ServerAt says %q", now)
+	}
+	followed := make(chan struct{})
+	go func() { defer close(followed); b.FollowServer(ctx, "a", func(moved bool) { reports <- moved }) }()
+	expect := func(want bool, what string) {
+		t.Helper()
 		select {
-		case <-ch:
-			return true
-		default:
-			return false
+		case got := <-reports:
+			if got != want {
+				t.Fatalf("%s: reported moved=%v", what, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: nothing reported", what)
 		}
 	}
-	ctx := context.Background()
-	early := b.ServerMoved("a")
-	b.checkIdentities(ctx, true)
-	if closed(early) {
-		t.Fatal("the first reading has nothing to compare with")
+	quiet := func(what string) {
+		t.Helper()
+		select {
+		case got := <-reports:
+			t.Fatalf("%s: reported moved=%v", what, got)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
+	time.Sleep(20 * time.Millisecond) // let FollowServer take its starting point
+	b.checkIdentities(ctx, true)
+	quiet("the first reading has nothing to compare with")
+	first, _ := b.ServerAt("a")
 	token.Store("t2")
 	b.checkIdentities(ctx, true)
-	if closed(early) {
-		t.Fatal("new credentials for the same server are not another cluster")
-	}
+	quiet("new credentials for the same server are not another cluster")
 	server.Store("https://b")
 	b.checkIdentities(ctx, true)
-	if !closed(early) {
-		t.Fatal("a session opened before the server changed must be told")
+	expect(true, "the name now means another server")
+	if now, _ := b.ServerAt("a"); now == first || now == "" {
+		t.Fatalf("ServerAt did not change: %q", now)
 	}
-	if closed(b.ServerMoved("a")) {
-		t.Fatal("a session opened after the change is connected to the new server")
-	}
+	server.Store("https://a")
+	b.checkIdentities(ctx, true)
+	expect(false, "the name means the first server again")
+	server.Store("https://b")
+	b.checkIdentities(ctx, true)
+	expect(true, "moved away a second time")
+	cancel()
+	<-followed
 }

@@ -72,9 +72,11 @@ type Lifecycle interface {
 	TrackRun(cancel context.CancelFunc) func()
 }
 
-// Identities tells a long-lived session when its context name came to mean another server.
+// Identities tells a long-lived session when its context name came to mean another server, and
+// when it means the first one again.
 type Identities interface {
-	ServerMoved(kubeContext string) <-chan struct{}
+	ServerAt(kubeContext string) (string, <-chan struct{})
+	FollowServer(ctx context.Context, kubeContext string, report func(moved bool))
 }
 
 // ArgoCDPresence answers whether a cluster has Argo CD installed.

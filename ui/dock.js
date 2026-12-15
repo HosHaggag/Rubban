@@ -39,7 +39,8 @@ function renderTabs() {
   }));
 }
 // The server says the session's context name now points at another cluster: the session stays
-// connected to the old one, so its tab gets a mark and the session one line saying so.
+// connected to the old one, so its tab gets a mark and the session one line saying so. When the
+// name points back at that cluster, the server says so and both go.
 function markMoved(session, next) {
   if (session.movedNote) return;
   session.movedNote = el('div', { class: 'callout warn dock-moved', role: 'status', text: serverChangedText(session.context, next) });
@@ -343,7 +344,7 @@ export function openLogs(target) {
       containers = [...new Set([...containers, ...containersOfPods(pods)])]; fillContainers();
       setStatus(session, podsStatus(pods), 'good');
     } else if (message.type === 'reader' && message.state === 'started') setStatus(session, podsStatus(pods), 'good');
-    else if (message.type === 'moved') markMoved(session, 'Reopen these logs to read from the new one.');
+    else if (message.type === 'moved') { if (message.moved === false) clearMoved(session); else markMoved(session, 'Reopen these logs to read from the new one.'); }
   }
   function connect() {
     clearMoved(session);
@@ -405,7 +406,7 @@ export async function openTerminal(target = {}) {
       let data; try { data = JSON.parse(event.data); } catch { terminal.write(event.data); return; }
       if (data.type === 'data') { terminal.write(data.data); if (session.status === 'good' && target.node && session.statusText !== 'Connected') setStatus(session, 'Connected', 'good'); }
       else if (data.type === 'error' || data.type === 'status') { const text = data.message || data.error || data.data || data.status || 'Terminal status changed'; setStatus(session, text, data.type === 'error' ? 'bad' : 'good'); terminal.writeln(`\r\n${text}`); }
-      else if (data.type === 'moved') markMoved(session, 'Open a new terminal to reach the new one.');
+      else if (data.type === 'moved') { if (data.moved === false) clearMoved(session); else markMoved(session, 'Open a new terminal to reach the new one.'); }
       else if (data.type === 'exit') { session.exited = true; setStatus(session, `Exited${data.code !== undefined ? ` (${data.code})` : ''}`, 'done'); target.onExit?.(data.code); }
     });
     terminal.onData(data => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'input', data })); });

@@ -78,14 +78,13 @@ func serveTerminal(b Backend, w http.ResponseWriter, r *http.Request) {
 	s.interact()
 }
 
-// noteServerMoved tells the dock when the session's context name comes to mean another server: the
-// exec or attach stays connected to the cluster it was opened against.
+// noteServerMoved tells the dock when the session's context name comes to mean another server (the
+// exec or attach stays connected to the cluster it was opened against), and when it means that
+// cluster again.
 func (s *terminalSession) noteServerMoved(kubeContext string) {
-	select {
-	case <-s.b.ServerMoved(kubeContext):
-		s.send(map[string]any{"type": "moved", "context": kubeContext})
-	case <-s.ctx.Done():
-	}
+	s.b.FollowServer(s.ctx, kubeContext, func(moved bool) {
+		s.send(map[string]any{"type": "moved", "moved": moved, "context": kubeContext})
+	})
 }
 
 func (s *terminalSession) send(v any) { _ = server.SendWS(s.ctx, s.conn, v) }

@@ -141,15 +141,14 @@ func init() {
 	server.RegisterStream("/api/logs", func(b *server.Backend, w http.ResponseWriter, r *http.Request) { serveLogs(b, w, r) })
 }
 
-// noteServerMoved sends a control frame when the stream's context name comes to mean another server:
-// the kubectl following the logs stays connected to the cluster it was started against.
+// noteServerMoved sends a control frame when the stream's context name comes to mean another server
+// (the kubectl following the logs stays connected to the cluster it was started against), and one
+// when it means that cluster again.
 func noteServerMoved(b Backend, conn *websocket.Conn, ctx context.Context, kubeContext string) {
-	select {
-	case <-b.ServerMoved(kubeContext):
-		data, _ := json.Marshal(map[string]any{"type": "moved", "context": kubeContext})
+	b.FollowServer(ctx, kubeContext, func(moved bool) {
+		data, _ := json.Marshal(map[string]any{"type": "moved", "moved": moved, "context": kubeContext})
 		_ = conn.Write(ctx, websocket.MessageBinary, data)
-	case <-ctx.Done():
-	}
+	})
 }
 
 func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
