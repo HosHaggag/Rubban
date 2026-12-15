@@ -1040,6 +1040,8 @@ async function overview() {
   tickAges([issuesView], signal);
   return root;
 }
+// What the usage strip counts, in the words of the sidebar ("38 pods", "12 namespaces"), not "12 in view".
+const STRIP_NOUNS = { pods: ['pod', 'pods'], nodes: ['node', 'nodes'], namespaces: ['namespace', 'namespaces'], deployments: ['deployment', 'deployments'], daemonsets: ['daemon set', 'daemon sets'], statefulsets: ['stateful set', 'stateful sets'], replicasets: ['replica set', 'replica sets'], replicationcontrollers: ['replication controller', 'replication controllers'], jobs: ['job', 'jobs'] };
 function usageStrip(resource, items, ctx) {
   if (!usesUsage(resource) || !items.length) return [];
   let total;
@@ -1067,7 +1069,7 @@ function usageStrip(resource, items, ctx) {
   const notes = [];
   if (partial) notes.push(el('span', { class: 'strip-item warn-text', title: items.filter(node => !usage.node(node.metadata.name)).map(node => `${node.metadata.name}: ${usage.nodeMissing(node.metadata.name) || 'metrics-server has no sample for this node'}`).join('\n') }, `${items.length - total.measured} node${items.length - total.measured === 1 ? '' : 's'} without usage`));
   if (resource === 'nodes' && total.fromKubelet) notes.push(el('span', { class: 'strip-item muted', title: 'metrics-server returned no sample for these nodes, so Rubban read their usage from the kubelet summary API.' }, `${total.fromKubelet} node${total.fromKubelet === 1 ? '' : 's'} read from the kubelet`));
-  return [el('span', { class: 'strip-item muted' }, `${items.length.toLocaleString()} ${resource === 'nodes' ? 'nodes' : resource === 'pods' ? 'pods' : 'in view'}`),
+  return [el('span', { class: 'strip-item muted' }, `${items.length.toLocaleString()} ${(STRIP_NOUNS[resource] || ['item', 'items'])[items.length === 1 ? 0 : 1]}`),
     part('CPU', formatCPU, total.cpu, total.cpuRequest, total.cpuLimit, total.cpuAllocatable, total.cpuMeasuredAllocatable),
     part('Memory', formatBytes, total.memory, total.memoryRequest, total.memoryLimit, total.memoryAllocatable, total.memoryMeasuredAllocatable), ...notes];
 }
