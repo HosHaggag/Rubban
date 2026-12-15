@@ -16,7 +16,7 @@ export async function smokeFirstLoad(page) {
       const count = main.querySelector('.table-count')?.innerText || '';
       const now = performance.now();
       if (!t.firstRow && main.querySelector('tbody tr[data-key]')) t.firstRow = now;
-      if (/^Loading/.test(count)) {
+      if (/^Loading|of about [0-9,]+…$/.test(count)) {
         if (t.loading.length < 50) t.loading.push({ count, head: main.querySelector('input[aria-label="Select all rows"]')?.disabled ?? null, chip: main.querySelector('.facet b')?.innerText ?? null });
         if (!t.filtered) { t.filtered = true; const box = main.querySelector('.table-search'); box.value = 'ns-03'; box.dispatchEvent(new Event('input')); }
       }
@@ -29,7 +29,7 @@ export async function smokeFirstLoad(page) {
   if (!t?.synced) return { failures: ['first load: the Pods view never finished loading 10,000 pods'], timings: t };
   const firstRow = Math.round(t.firstRow - t.start); const synced = Math.round(t.synced - t.start);
   if (!t.firstRow || firstRow > synced - 1000) failures.push(`first load: first row at ${firstRow} ms, complete at ${synced} ms (the first rows should come well before the rest)`);
-  if (!t.loading.some(s => /^Loading [\d,]+ of about 10,000…$/.test(s.count))) failures.push(`first load: no "Loading … of about 10,000…" while loading (saw ${JSON.stringify(t.loading.slice(0, 3))})`);
+  if (!t.loading.some(s => /^(?:Loading )?[\d,]+ of about 10,000…$/.test(s.count))) failures.push(`first load: no "… of about 10,000…" while loading (saw ${JSON.stringify(t.loading.slice(0, 3))})`);
   if (t.loading.some(s => s.head === false)) failures.push('first load: select-all was enabled before the list was complete');
   if (t.loading.some(s => s.chip !== null && s.chip !== '…')) failures.push('first load: a health count was shown before the list was complete');
   // The filter typed while loading, against the same filter typed now on the complete list.

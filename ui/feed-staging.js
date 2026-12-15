@@ -9,9 +9,12 @@ export function createStaging() { return { map: null, remaining: 0 }; }
 export function stage(staging, message, keyOf) {
   if (message.type === 'reset') { staging.map = new Map(); staging.remaining = 0; return true; }
   if (message.type !== 'items' || !staging.map) return false;
-  for (const item of message.items || []) staging.map.set(keyOf(item), item);
-  // A page without `remaining` is the last one, or the server gives no estimate.
-  staging.remaining = Number.isFinite(message.remaining) && message.remaining > 0 ? message.remaining : 0;
+  const items = message.items || [];
+  for (const item of items) staging.map.set(keyOf(item), item);
+  // Only the last chunk of a page carries `remaining`; the chunks before it (a page is sent in several)
+  // count down the last estimate instead of dropping it, so the count does not flicker between
+  // "500 of about 10,000…" and "Loading 750…" in the middle of a page.
+  staging.remaining = Number.isFinite(message.remaining) && message.remaining > 0 ? message.remaining : Math.max(0, staging.remaining - items.length);
   return true;
 }
 

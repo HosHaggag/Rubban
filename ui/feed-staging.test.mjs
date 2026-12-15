@@ -18,8 +18,14 @@ test('the staged first list: pages accumulate, the estimate comes from remaining
   // The same object twice (a page boundary moved) counts once.
   stage(staging, { type: 'items', items: [pod(3), pod(4)] }, key);
   assert.equal(partialList(staging, false).loaded, 4);
-  assert.equal(partialList(staging, false).total, null, 'a page without remaining gives no estimate');
-  assert.equal(loadingText(partialList(staging, false)), 'Loading 4…');
+  // A chunk in the middle of a page carries no remaining: it counts the last estimate down instead of
+  // dropping it, so the count does not flicker to "Loading 4…" (seen in the 10,000-pod e2e phase).
+  assert.equal(partialList(staging, false).total, 9999);
+  assert.equal(loadingText(partialList(staging, false)), '4 of about 9,999…');
+  // A server that never gives an estimate.
+  const plain = createStaging(); stage(plain, { type: 'reset' }, key); stage(plain, { type: 'items', items: [pod(1)] }, key);
+  assert.equal(partialList(plain, false).total, null, 'no remaining at all gives no estimate');
+  assert.equal(loadingText(partialList(plain, false)), 'Loading 1…');
   // A complete list on screen stays there while a relist arrives.
   assert.equal(partialList(staging, true), null);
   stage(staging, { type: 'reset' }, key);
