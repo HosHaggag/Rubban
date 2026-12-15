@@ -207,4 +207,7 @@ func TestCheckIdentitiesForgetsAllOnlyWhenKubectlRefusesTheKubeconfig(t *testing
 	if got := b.checkIdentities(ctx, true); !reflect.DeepEqual(got, []string{"a"}) {
 		t.Fatalf("an unloadable kubeconfig must forget every context, got %v", got)
 	}
+	if b.identities.prints == nil {
+		t.Fatal("a broken kubeconfig is still a reading, so the poll keeps watching the files")
+	}
 }

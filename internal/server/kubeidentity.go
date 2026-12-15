@@ -29,7 +29,7 @@ import (
 type identityBook struct {
 	mu     sync.Mutex
 	stamp  string
-	prints map[string]string // nil until the first successful read
+	prints map[string]string // nil until the first reading; empty after kubectl could not load the kubeconfig
 }
 
 // kubeconfigPaths lists the files kubectl reads, in order.
@@ -131,7 +131,7 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	if err != nil && (ctx.Err() != nil || !errors.As(err, &runErr)) {
 		return nil // cancelled, timed out or kubectl missing: nothing is known, try again on the next call
 	}
-	var now map[string]string
+	now := map[string]string{} // empty, not nil: a broken kubeconfig is a reading, so the poll goes on
 	if err == nil {
 		if doc, perr := parseObject(res, "kubectl"); perr == nil {
 			now = contextPrints(doc)
