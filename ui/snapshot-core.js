@@ -34,8 +34,10 @@ const PATTERNS = [
   // PEM and PGP private keys, also when the tail cut the block's end off.
   [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY( BLOCK)?-----[\s\S]*?(?:-----END \1PRIVATE KEY\2-----|$)/g, () => MASK],
   // ...or its beginning: the key's lines just above an END line whose BEGIN is above the tail (at
-  // most 300 lines, so a long base64 dump without an END costs little).
-  [/(?:^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]{16,}[ \t]*\r?\n){1,300}(?=(?:[^\n]*[ \t])?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)/gm, () => `${MASK}\n`],
+  // most 300 lines, so a long base64 dump without an END costs little). The last line of a body is
+  // the remainder of the base64 ("Xw==", a PGP checksum "=AbCd"), so it may be of any length; each
+  // line may carry a prefix such as a log timestamp.
+  [/(?:^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]{16,}[ \t]*\r?\n){0,299}^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]+[ \t]*\r?\n(?=(?:[^\n]*[ \t])?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)/gm, () => `${MASK}\n`],
   // JSON Web Tokens.
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g, () => MASK],
   // Authorization headers and bearer tokens.

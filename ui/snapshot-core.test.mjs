@@ -359,3 +359,21 @@ test('every credential shape of the leaky-app scenario is redacted, and ordinary
     assert.ok(out.includes(kept), `kept: ${kept}`);
   assert.equal(redactText('amqp://guest:p@ss@rabbit:5672/').text, 'amqp://guest:‹redacted›@rabbit:5672/', 'a password with @ is masked whole');
 });
+
+// T-029 (reopened): the last body line of a key cut by the tail is often short ("LEAK4Q==", a PGP
+// checksum), and with Timestamps on every line starts with a time; neither may leave a line in clear.
+test('a key whose BEGIN was cut off is masked whatever the length of its last line', () => {
+  const body = ['MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2LEAK1lgOEePzNm0tRgeLezV6ffAt0gun', 'VTLw7onLRnrq0/IzW7yWR7QkrmBLEAK2Kn5u+qKhbwKfBstIs+bMY2Zkp18gnTxK', 'LEAK3xVHHdBsmcV2TknRduvZhGMlT8ibbDpcjUtRAbl8WALZhAkG7lwkrcaGHgsT'];
+  for (const last of ['LEAK4Q==', 'Xw==LEAK4', '=LEAK4']) {
+    const plain = [...body, last, '-----END RSA PRIVATE KEY-----', 'INFO next'].join('\n');
+    const stamped = [...body, last, '-----END RSA PRIVATE KEY-----', 'INFO next'].map((line, i) => `2026-12-15T05:0${i}:00.123456789Z ${line}`).join('\n');
+    for (const text of [plain, stamped]) {
+      const out = redactText(text).text;
+      assert.doesNotMatch(out, /LEAK/, out);
+      assert.match(out, /INFO next/);
+    }
+  }
+  const pgp = ['lQOYBGWLEAK35pgpblockAQgAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw', '=LEAKc', '-----END PGP PRIVATE KEY BLOCK-----'].join('\n');
+  assert.doesNotMatch(redactText(pgp).text, /LEAK/);
+  assert.equal(redactText('INFO plain line\n-----END CERTIFICATE-----').text, 'INFO plain line\n-----END CERTIFICATE-----');
+});

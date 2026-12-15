@@ -11,14 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { sleep } from './cdp.mjs';
 
 const KNOWN = {
-  // T-027
-  LEAK02: 'T-027', LEAK03: 'T-027', LEAK04: 'T-027', LEAK05: 'T-027', LEAK13: 'T-027', LEAK14: 'T-027',
-  // T-028
-  LEAK06: 'T-028', LEAK17: 'T-028', LEAK22: 'T-028', LEAK36: 'T-028',
-  // T-029
-  LEAK29: 'T-029', LEAK35: 'T-029',
-  // T-030
-  LEAK21: 'T-030', LEAK25: 'T-030', LEAK26: 'T-030', LEAK27: 'T-030', LEAK28: 'T-030', LEAK32: 'T-030', LEAK33: 'T-030',
+  // None open: T-027, T-028, T-029 and T-030 are fixed, so each of their canaries fails the run.
 };
 
 const POD = 'leaky-app-5d8f7c9b6-k2x7q';
