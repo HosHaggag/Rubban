@@ -324,7 +324,7 @@ export async function openSnapshot(target) {
   const failures = el('div');
   const aiButton = button('Ask AI', () => askAI(), 'primary');
   const actionsRow = el('div', { class: 'form-actions snapshot-actions' },
-    el('span', { class: 'muted snapshot-hint', text: 'Secret values are never included.' }),
+    el('span', { class: 'muted snapshot-hint', text: 'Secrets are hidden where Rubban recognises them. Read the report before you share it.' }),
     button('Copy Markdown', async () => { try { await navigator.clipboard.writeText(reportMarkdown()); toast('Snapshot copied as Markdown.'); } catch (error) { toast(`Could not copy: ${error.message}`, true); } }),
     button('Save as file', () => download(snapshotFileName(model), reportMarkdown(), 'text/markdown')),
     aiButton);

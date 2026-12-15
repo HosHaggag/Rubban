@@ -43,7 +43,7 @@ The **Timeline** view answers the first question of every incident: rollouts (wi
 
 ### An incident report in one click
 
-**Snapshot** in the details of a pod or workload, on a Problems row, or **Snapshot namespace** in Ctrl+K, collects Rubban's diagnosis, pod and container states with the last exit codes, events (warnings first), the logs of every container and of the run that crashed, the owner chain, related Services, ConfigMaps and Secrets (names only), nodes and the namespace's open problems into one Markdown report. Secret values are never included and anything that looks like a token, password or key is replaced with `‹redacted›`. Copy it, save it, or **Ask AI** for a root-cause draft from your own AI CLI.
+**Snapshot** in the details of a pod or workload, on a Problems row, or **Snapshot namespace** in Ctrl+K, collects Rubban's diagnosis, pod and container states with the last exit codes, events (warnings first), the logs of every container and of the run that crashed, the owner chain, related Services, ConfigMaps and Secrets (names only), nodes and the namespace's open problems into one Markdown report. The values of Secrets are never included and anything that looks like a token, password or key is replaced with `‹redacted›`; that cannot catch every secret, so read the report before you share it. Copy it, save it, or **Ask AI** for a root-cause draft from your own AI CLI.
 
 ### Why it is failing, in plain words
 
