@@ -1599,7 +1599,7 @@ async function forwardsPage() {
     { id: 'link', title: 'Open', render: r => (r.status === 'ready' && r.localPort ? link(`http://localhost:${r.localPort}`, () => openForward(r)) : '—') },
     { id: 'age', title: 'Started', render: r => (r.createdAt ? `${age(r.createdAt)} ago` : '—'), sort: r => -(new Date(r.createdAt).getTime() || 0) },
     { id: 'error', title: 'Details', class: 'wrap', hidden: true, render: r => r.error || '—' },
-  ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, empty: 'No port forwards. Open a pod or service and choose Port forward.',
+  ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, placeholder: 'Filter forwards…', empty: 'No port forwards. Open a pod or service and choose Port forward.',
     menu: r => [{ icon: '↗', label: 'Open in browser', action: () => openForward(r), disabled: r.status !== 'ready' }, { icon: '↗', label: 'Open with HTTPS', action: () => openForward(r, 'https'), disabled: r.status !== 'ready' }, { icon: '⧉', label: 'Copy address', action: task(async () => { await navigator.clipboard.writeText(`http://localhost:${r.localPort}`); toast('Copied to clipboard.'); }) }, { icon: '↻', label: 'Restart', action: restart(r) }, '-', { icon: '■', label: 'Stop', danger: true, action: stop(r) }],
     bulk: (items, clear) => button(`Stop ${items.length}`, task(async () => { for (const item of items) await api(`/api/forwards/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {}); clear(); load(); }), 'danger compact') });
   root.append(view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
@@ -1624,7 +1624,7 @@ async function helmPage() {
     { id: 'appVersion', title: 'App version', render: r => r.app_version || r.appVersion || '—' },
     { id: 'status', title: 'Status', render: r => badge(r.status, r.status === 'deployed' ? 'good' : /failed/.test(r.status) ? 'bad' : 'warn'), sort: r => r.status },
     { id: 'updated', title: 'Updated', render: r => (updated(r) ? `${age(updated(r).toISOString())} ago` : r.updated || '—'), sort: r => -(updated(r)?.getTime() || 0) },
-  ], showRelease, { id: 'helm:releases', key: r => `${r.namespace}/${r.name}`, stamp: r => `${r.revision}|${r.status}`, menu: releaseMenu, searchText: r => `${r.name} ${r.namespace} ${r.chart} ${r.status}`, empty: 'No Helm releases in this scope.' }));
+  ], showRelease, { id: 'helm:releases', key: r => `${r.namespace}/${r.name}`, stamp: r => `${r.revision}|${r.status}`, menu: releaseMenu, searchText: r => `${r.name} ${r.namespace} ${r.chart} ${r.status}`, placeholder: 'Filter releases…', empty: 'No Helm releases in this scope.' }));
   return root;
 }
 function helmDialog(action, release = {}) {

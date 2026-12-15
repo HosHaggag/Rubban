@@ -157,7 +157,7 @@ export function releaseMenu(release) {
 export function repositoriesPanel(repositories, refresh) {
   return table(repositories || [], [
     { id: 'name', title: 'Name', class: 'name', render: r => r.name, sort: r => r.name }, { id: 'url', title: 'URL', class: 'wrap', render: r => r.url, sort: r => r.url },
-  ], null, { searchText: r => `${r.name} ${r.url}`, empty: 'No Helm repositories configured.', menu: r => [
+  ], null, { searchText: r => `${r.name} ${r.url}`, placeholder: 'Filter repositories…', empty: 'No Helm repositories configured.', menu: r => [
     { icon: '↻', label: 'Update index', action: task(async () => { const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-update', repo: r.name }); toast(result.output || 'Repository updated.'); refresh(); }) },
     { icon: '✕', label: 'Remove', danger: true, action: task(async () => { if (!await confirmAction(`Remove the Helm repository ${r.name} from your local Helm configuration.`, r.name, { context: '' })) return; const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-remove', repo: r.name }); toast(result.output || 'Repository removed.'); refresh(); }) },
   ] });
