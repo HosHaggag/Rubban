@@ -289,3 +289,73 @@ test('file names are safe and say what the snapshot is of', () => {
   const model = buildSnapshot(workloadRaw());
   assert.equal(snapshotFileName(model), 'snapshot-prod-eu-west-1-shop-deployment-checkout-worker-20261106-1400.md');
 });
+
+// T-027 to T-030: the shapes of the fake cluster's leaky-app (livetest incidents_secrets.go); every
+// value with a LEAKnn canary is a credential and must not reach the report.
+test('every credential shape of the leaky-app scenario is redacted, and ordinary fields are kept', () => {
+  const pod = { kind: 'Pod', metadata: { name: 'leaky', namespace: 'incidents', annotations: {
+    'example.com/registry-auth': '{"auths":{"registry.example":{"auth":"dXNlcjpodW50ZXIyLEAK16"}}}',
+    'example.com/cache': 'redis://:pwLEAK17@cache.incidents:6379',
+    'example.com/api-token': 'tok-LEAK18-abcdef',
+  } }, spec: {
+    tolerations: [{ key: 'node-role.kubernetes.io/control-plane', operator: 'Exists' }],
+    containers: [{
+      name: 'app',
+      command: ['sh', '-c', 'mysql -uroot -pLEAK14xyz -h db app < /init.sql && exec /app/server'],
+      args: ['--password', 'hunter2-LEAK12', '--db-pass', 'hunter2-LEAK13', '--token=tok-LEAK15-abcdef', '--port', '8080'],
+      env: [
+        { name: 'DB_PASSWORD', value: 'pw-LEAK01' }, { name: 'DB_PASS', value: 'pw-LEAK02' }, { name: 'SMTP_PW', value: 'pw-LEAK03' },
+        { name: 'ENCRYPTION_KEY', value: 'a1b2c3d4LEAK04e5f6' }, { name: 'JWT_SIGNING_KEY', value: 'jwt-LEAK05-signing' },
+        { name: 'REDIS_URL', value: 'redis://:pwLEAK06@redis.incidents:6379/0' },
+        { name: 'DATABASE_URL', value: 'postgres://app:pwLEAK07@db.incidents:5432/app?sslmode=require' },
+        { name: 'AZURE_STORAGE_CONNECTION_STRING', value: 'DefaultEndpointsProtocol=https;AccountName=leakyacct;AccountKey=Zm9vYmFyLEAK08Zm9vYmFy==;EndpointSuffix=core.windows.net' },
+        { name: 'AWS_ACCESS_KEY_ID', value: 'AKIALEAK090000000000' }, { name: 'AWS_SECRET_ACCESS_KEY', value: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYLEAK10KEY' },
+        { name: 'LOG_LEVEL', value: 'debug' }, { name: 'SORT_KEY_NAME', value: 'created' }, { name: 'MONKEY', value: 'banana' },
+        { name: 'API_TOKEN', valueFrom: { secretKeyRef: { name: 'api', key: 'token' } } },
+      ],
+    }],
+  } };
+  const clean = sanitizeObject(pod);
+  const text = JSON.stringify(clean);
+  assert.equal(text.match(/LEAK\d\d/g), null, text);
+  const env = Object.fromEntries(clean.spec.containers[0].env.map(e => [e.name, e.value ?? e.valueFrom]));
+  assert.equal(env.LOG_LEVEL, 'debug'); assert.equal(env.SORT_KEY_NAME, 'created'); assert.equal(env.MONKEY, 'banana');
+  assert.deepEqual(env.API_TOKEN, { secretKeyRef: { name: 'api', key: 'token' } }, 'a reference is not a secret');
+  assert.equal(clean.spec.tolerations[0].key, 'node-role.kubernetes.io/control-plane', 'object fields named key are kept');
+  assert.deepEqual(clean.spec.containers[0].args.slice(-2), ['--port', '8080']);
+
+  const lines = [
+    'Failed to pull image "registry.example/leaky-app:2.3.0": failed to resolve reference "https://deploy:pwLEAK19@registry.example/v2/leaky-app/manifests/2.3.0": unauthorized',
+    'Readiness probe failed: Get "http://172.16.97.7:8080/ready": request header Authorization: Bearer tokLEAK20abcdefgh rejected',
+    'Downloaded config from https://leakyacct.blob.core.windows.net/config/app.yaml?sv=2022-11-02&se=2026-12-31&sp=r&sig=c2lnLEAK21c2ln%3D',
+    'fatal: cannot reach cache at redis://:pwLEAK22@redis.incidents:6379: connection refused',
+  ];
+  const log = [
+    'MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun',
+    'VTLw7onLRnrq0/IzW7yWR7QkrmBL7jTKEn5u+qKhbwKfBstIs+bMY2Zkp18gnTxK',
+    'LEAK29xVHHdBsmcV2TknRduvZhGMlT8ibbDpcjUtRAbl8WALZhAkG7lwkrcaGHgsT',
+    '-----END RSA PRIVATE KEY-----',
+    'INFO GET /api/orders 401 Authorization: Bearer tokLEAK23abcdefghij',
+    'DEBUG session id_token eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJMRUFLMjQiLCJpc3MiOiJsZWFreSJ9LEAK24.c2lnbmF0dXJlLEAK24c2ln',
+    'INFO login user=admin pass=hunter2LEAK25',
+    'DEBUG soap request <login><user>admin</user><password>hunter2LEAK26</password></login>',
+    'DEBUG docker config {"auths":{"registry.example":{"auth":"ZGVwbG95LEAK27aHVudGVyMg==","email":"ops@example.com"}}}',
+    'INFO running: aws configure set aws_secret_access_key wJalrXUtnFEMILEAK28K7MDENG',
+    'INFO db: Server=tcp:sql.incidents,1433;Database=orders;User Id=sa;Password=hunter2LEAK31;Encrypt=True',
+    'INFO alerting to https://hooks.slack.com/services/T0LEAKS/B0LEAKS/LEAK32xxxxxxxxxxxxxxxx',
+    'INFO fetching https://leakyacct.blob.core.windows.net/c/f.json?sv=2022-11-02&sp=r&sig=c2lnLEAK33c2ln%3D',
+    'DEBUG git clone https://github.com/example/private using ghp_LEAK34abcdefghijklmnopqrstuvwxyz0123',
+    'INFO broker amqp://orders:pw/LEAK36x@rabbit.incidents:5672/',
+    '-----BEGIN RSA PRIVATE KEY-----', 'MIIEowIBAAKCAQEAwholeLEAK30keyQ7hTq3eVb2pAgMBAAECggEAa1b2c3d4', '-----END RSA PRIVATE KEY-----',
+    '-----BEGIN PGP PRIVATE KEY BLOCK-----', 'lQOYBGWLEAK35pgpblockAQgAwMDAwMDAwMDAw', '-----END PGP PRIVATE KEY BLOCK-----',
+    'INFO GET /healthz 200 3ms', 'INFO cache key=user-123 hit', 'INFO amqp://rabbit.incidents:5672/ connected', 'INFO mysql: listening on -p 3306',
+  ].join('\n') + '\n';
+  for (const line of [...lines, log]) {
+    const { text: out } = redactText(line);
+    assert.equal(out.match(/LEAK\d\d/g), null, out);
+  }
+  const out = redactText(log).text;
+  for (const kept of ['INFO GET /healthz 200 3ms', 'INFO cache key=user-123 hit', 'INFO amqp://rabbit.incidents:5672/ connected', 'User Id=sa'])
+    assert.ok(out.includes(kept), `kept: ${kept}`);
+  assert.equal(redactText('amqp://guest:p@ss@rabbit:5672/').text, 'amqp://guest:‹redacted›@rabbit:5672/', 'a password with @ is masked whole');
+});

@@ -18,27 +18,50 @@ const SENSITIVE = 'passw(?:or)?d|passphrase|pwd|secret|token|api[_-]?key|apikey|
 const SENSITIVE_KEY = new RegExp(`(?:${SENSITIVE})`, 'i');
 const SAFE_SUFFIX = /(?:name|names|ref|path|file|dir|type|kind|url|uri|endpoint|length|count|size|ttl|seconds|expiry|expires|expiration|enabled|required|mode|header|policy|version|provider|method|issuer|audience|format)$/i;
 export const sensitiveKey = key => SENSITIVE_KEY.test(key) && !SAFE_SUFFIX.test(String(key).replace(/[^A-Za-z]+$/, ''));
+// Names of variables, flags and key=value pairs, which also use short forms an object field would
+// not: DB_PASS, SMTP_PW, ENCRYPTION_KEY, JWT_SIGNING_KEY, --db-pass, dbPass, pass=. Fields named
+// just "key" (tolerations, selectors, secretKeyRef) are not secrets, so this is not used for them.
+const SHORT_SECRET = /(?:^|[_.-])(?:pass|pw)$|[_.-]key$/i;
+const CAMEL_SECRET = /[a-z0-9](?:Pass|Pw|PW|Key)$/;
+export const secretName = name => {
+  const key = String(name || '').replace(/^-+/, '');
+  return sensitiveKey(key) || ((SHORT_SECRET.test(key) || CAMEL_SECRET.test(key)) && !SAFE_SUFFIX.test(key));
+};
 // Values that are clearly not secrets: empty, placeholders and references.
 const HARMLESS = /^(?:|null|nil|none|<none>|true|false|yes|no|on|off|\*+|x+|‹redacted›|\[redacted\]|<redacted>|redacted|\$\(.*\)|\$\{.*\}|changeme)$/i;
 
 const PATTERNS = [
-  // PEM private keys, also when the block was cut off by the tail.
-  [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----[\s\S]*?(?:-----END \1PRIVATE KEY-----|$)/g, () => MASK],
+  // PEM and PGP private keys, also when the tail cut the block's end off.
+  [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY( BLOCK)?-----[\s\S]*?(?:-----END \1PRIVATE KEY\2-----|$)/g, () => MASK],
+  // ...or its beginning: the key's lines just above an END line whose BEGIN is above the tail (at
+  // most 300 lines, so a long base64 dump without an END costs little).
+  [/(?:^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]{16,}[ \t]*\r?\n){1,300}(?=(?:[^\n]*[ \t])?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)/gm, () => `${MASK}\n`],
   // JSON Web Tokens.
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g, () => MASK],
   // Authorization headers and bearer tokens.
   [/\b(authorization["']?[ \t]*[:=][ \t]*["']?)(?:(bearer|basic|token|digest|negotiate)[ \t]+)?([^\s"',;]+)/gi, (all, head, scheme) => `${head}${scheme ? `${scheme} ` : ''}${MASK}`],
   [/\b(bearer)([ \t]+)([A-Za-z0-9._~+/=-]{8,})/gi, (all, scheme, space) => `${scheme}${space}${MASK}`],
   // user:password@ in URLs.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:)([^\s@/'"]+)@/gi, (all, head) => `${head}${MASK}@`],
+  // The user name may be empty (redis://:password@host) and the password may hold "/" or "@": it ends
+  // at the "@" that a host name (and port) follows.
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)([^\s'"]+?)@(?=[A-Za-z0-9.-]+(?::\d+)?(?:[/?#\s'",;):]|$))/gi, (all, head, value) => (HARMLESS.test(value) ? all : `${head}${MASK}@`)],
+  // Signed URLs (Azure SAS sig=, S3 X-Amz-Signature=) and Slack webhooks.
+  [/([?&](?:sig|x-amz-signature|x-goog-signature)=)[^&\s'"#]+/gi, (all, head) => `${head}${MASK}`],
+  [/(hooks\.slack\.com\/services\/)[^\s'"]+/gi, (all, head) => `${head}${MASK}`],
+  // A Docker config's "auth" (base64 user:password), XML elements, and `aws configure set` values.
+  [/("auth"[ \t]*:[ \t]*")([^"\n]+)"/gi, (all, head, value) => (HARMLESS.test(value) ? all : `${head}${MASK}"`)],
+  [/<((?:[A-Za-z]+:)?(?:password|passwd|secret|token|apikey|api_key|accesskey|access_key|privatekey|private_key|clientsecret|client_secret))>([^<]+)<\/\1>/gi, (all, tag, value) => (HARMLESS.test(value) ? all : `<${tag}>${MASK}</${tag}>`)],
+  [/\b(aws_secret_access_key|aws_session_token)([ \t]+)([^\s"']{8,})/gi, (all, key, space) => `${key}${space}${MASK}`],
+  // mysql -p<password> (no space: the value is joined to the flag).
+  [/\b((?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?[ \t]-p)([^\s'"]+)/gi, (all, head) => `${head}${MASK}`],
   // AWS access key ids and well-known token formats.
   [/\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[A-Z0-9]{16}\b/g, () => MASK],
   [/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35})\b/g, () => MASK],
   // password=…, "token": "…", api_key: …, --secret=…
-  [/(^|[^A-Za-z0-9])([A-Za-z0-9_.-]*(?:passw(?:or)?d|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature)[A-Za-z0-9_.-]*)(["']?[ \t]*[:=][ \t]*)(?:"([^"\n]*)"|'([^'\n]*)'|(\$\([^)\s]*\)|\$\{[^}\s]*\}|[^\s"'&,;}\])]+))/gi,
+  [/(^|[^A-Za-z0-9])([A-Za-z0-9_.-]*(?:passw(?:or)?d|passphrase|pwd|pass|pw|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|accountkey|sharedaccesskey|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|key)[A-Za-z0-9_.-]*)(["']?[ \t]*[:=][ \t]*)(?:"([^"\n]*)"|'([^'\n]*)'|(\$\([^)\s]*\)|\$\{[^}\s]*\}|[^\s"'&,;}\])]+))/gi,
     (all, lead, key, sep, dq, sq, bare) => {
       const value = dq ?? sq ?? bare ?? '';
-      if (!sensitiveKey(key.replace(/^[-.]+/, '')) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
+      if (!secretName(key.replace(/^[-.]+/, '')) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
       const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '';
       return `${lead}${key}${sep}${quote}${MASK}${quote}`;
     }],
@@ -88,7 +111,7 @@ export function sanitizeObject(object, redactor = createRedactor()) {
     if (Array.isArray(value)) {
       // ["--password", "hunter2"]: the value follows its flag.
       if ((key === 'args' || key === 'command') && value.every(item => typeof item === 'string')) {
-        return value.map((item, index) => (index > 0 && /^--?[A-Za-z0-9_.-]+$/.test(value[index - 1]) && sensitiveKey(value[index - 1].replace(/^-+/, '')) && !HARMLESS.test(item) ? redactor.mask() : redactor.text(item)));
+        return value.map((item, index) => (index > 0 && /^--?[A-Za-z0-9_.-]+$/.test(value[index - 1]) && secretName(value[index - 1]) && !HARMLESS.test(item) ? redactor.mask() : redactor.text(item)));
       }
       return value.map(item => walk(item, ''));
     }
@@ -96,7 +119,7 @@ export function sanitizeObject(object, redactor = createRedactor()) {
     const out = {};
     for (const [k, v] of Object.entries(value)) out[k] = walk(v, k);
     // An env entry { name: DB_PASSWORD, value: … }.
-    if (typeof value.name === 'string' && typeof value.value === 'string' && sensitiveKey(value.name) && !HARMLESS.test(value.value) && out.value !== MASK) out.value = redactor.mask();
+    if (typeof value.name === 'string' && typeof value.value === 'string' && secretName(value.name) && !HARMLESS.test(value.value) && out.value !== MASK) out.value = redactor.mask();
     return out;
   };
   const result = {};
