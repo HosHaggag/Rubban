@@ -14,6 +14,7 @@ const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 function ago(ms) {
   if (!(ms >= 0)) return '';
   const s = Math.floor(ms / 1000);
+  if (s < 1) return 'just now';
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
