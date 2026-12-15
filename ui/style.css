@@ -298,6 +298,8 @@ tr.table-spacer:hover td{background:transparent}
 .live-status.snapshot .live-dot{background:var(--muted)}
 .live-status.error{color:var(--bad-text);border-color:color-mix(in srgb,var(--bad) 60%,transparent)}
 .live-status.error .live-dot{background:var(--bad)}
+.import-left-out{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.import-left-out > button{flex:none}
 .live-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
 
 /* Empty, loading, welcome */

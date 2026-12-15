@@ -173,8 +173,9 @@ export async function clustersPage() {
     });
     // Imports made before a rule existed that the rule now refuses: left out of what kubectl reads,
     // shown here with the reason so nothing disappears silently.
-    const leftOut = imports.filter(entry => entry.problem).map(entry => el('div', { class: 'callout warn' },
-      el('strong', { text: `“${entry.name}”${entry.contexts.length ? ` (${entry.contexts.join(', ')})` : ''} is left out. ` }), entry.problem, ' ',
+    const leftOut = imports.filter(entry => entry.problem).map(entry => el('div', { class: 'callout warn import-left-out' },
+      el('div', {}, el('strong', { text: `“${entry.name}” is not loaded. ` }), entry.problem,
+        ' It stays out of your cluster list until you remove it and import a corrected file.'),
       button('Remove import', task(async () => { await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger')));
     body.replaceChildren(...[...leftOut, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows)), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
   };
