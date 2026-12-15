@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeCount, createForwardsPoller, serverChangedText, statusText, statusLevel } from './forwards.js';
+import { activeCount, createForwardsPoller, forwardsMovedText, serverChangedText, statusText, statusLevel } from './forwards.js';
 
 test('only running forwards are counted', () => {
   assert.equal(activeCount([{ status: 'ready' }, { status: 'starting' }, { status: 'error' }, { status: 'stopped' }]), 2);
@@ -44,4 +44,9 @@ test('a session left on the previous cluster says which name moved and what to d
   const text = serverChangedText('prod', 'Restart it to reach the new one.');
   assert.equal(text, '“prod” now points at another cluster in your kubeconfig. This is still connected to the cluster it pointed at before. Restart it to reach the new one.');
   assert.match(serverChangedText('prod, prod-eu', 'Restart them.'), /^“prod”, “prod-eu” now point at another cluster in your kubeconfig\. This is still connected to the cluster they pointed at before\./);
+});
+
+test('the Port forwarding note names the forwards, for one moved name or several', () => {
+  assert.equal(forwardsMovedText(['swap']), '“swap” now points at another cluster in your kubeconfig. Forwards marked “Still on the previous cluster” still reach the cluster it pointed at before; restart them to reach the new one.');
+  assert.match(forwardsMovedText(['a', 'b']), /^“a”, “b” now point at other clusters in your kubeconfig\. .* still reach the clusters they pointed at before; restart them to reach the new ones\.$/);
 });

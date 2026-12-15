@@ -39,3 +39,10 @@ export const serverChangedText = (context, next) => {
   const quoted = names.map(name => `“${name}”`).join(', ');
   return `${quoted} now ${names.length > 1 ? 'point' : 'points'} at another cluster in your kubeconfig. This is still connected to the cluster ${names.length > 1 ? 'they' : 'it'} pointed at before. ${next}`;
 };
+// The note above the Port forwarding list: there is no single "this" there, so it names the forwards.
+export const forwardsMovedText = contexts => {
+  const quoted = contexts.map(name => `“${name}”`).join(', ');
+  return contexts.length > 1
+    ? `${quoted} now point at other clusters in your kubeconfig. Forwards marked “${serverChangedTitle}” still reach the clusters they pointed at before; restart them to reach the new ones.`
+    : `${quoted} now points at another cluster in your kubeconfig. Forwards marked “${serverChangedTitle}” still reach the cluster it pointed at before; restart them to reach the new one.`;
+};

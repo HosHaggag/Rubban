@@ -25,7 +25,7 @@ import { createProblemStore } from './problems.js';
 import { kindLabel } from './problems-rules.js';
 import { searchContexts, groupByKind, resultDetail, searchable } from './search.js';
 import { permissionText, scopeText, groupByFeature, asText, summary } from './access.js';
-import { createForwardsPoller, serverChangedText, serverChangedTitle, statusText, statusLevel } from './forwards.js';
+import { createForwardsPoller, forwardsMovedText, serverChangedText, serverChangedTitle, statusText, statusLevel } from './forwards.js';
 import { healthTone, healthFacets } from './health.js';
 import { volumeFill } from './volumes-core.js';
 import { createStaging, stage, partialList } from './feed-staging.js';
@@ -1639,7 +1639,7 @@ async function forwardsPage() {
     bulk: (items, clear) => button(`Stop ${items.length}`, task(async () => { for (const item of items) await api(`/api/forwards/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {}); clear(); load(); }), 'danger compact') });
   const movedNote = el('div', { class: 'callout warn hidden', role: 'status' });
   root.append(movedNote, view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
-  const noteMoved = items => { const moved = [...new Set(items.filter(r => r.serverChanged).map(r => r.context))]; movedNote.classList.toggle('hidden', !moved.length); movedNote.textContent = moved.length ? serverChangedText(moved.join(', '), `Forwards marked “${serverChangedTitle}” still reach it; restart them to reach the new one.`) : ''; };
+  const noteMoved = items => { const moved = [...new Set(items.filter(r => r.serverChanged).map(r => r.context))]; movedNote.classList.toggle('hidden', !moved.length); movedNote.textContent = moved.length ? forwardsMovedText(moved) : ''; };
   async function load() { try { const response = await get('/api/forwards', {}, { signal }); view.update(response.items || []); noteMoved(response.items || []); forwardsPoller.observe(response.items || []); } catch (error) { if (!signal.aborted) toast(error.message, true); } }
   await load();
   if (signal.aborted) return root;
