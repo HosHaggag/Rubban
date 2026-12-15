@@ -53,7 +53,7 @@ Open an unhealthy pod or workload and its details start with a **Diagnosis**: wh
 
 <img src="docs/images/screenshot-compare.png" alt="The storefront Deployment compared between a production and a staging cluster, with the replica count, image tag and an added feature flag marked" width="100%">
 
-**Compare…** in a resource's details shows its YAML from two clusters, or two namespaces, side by side. What always differs is left out (`managedFields`, `uid`, `resourceVersion`, timestamps and `status`), differences are marked line by line, and a one-line summary names the fields that changed.
+**Compare…** in a resource's details shows its YAML from two clusters, or two namespaces, side by side. What always differs is left out (`managedFields`, `uid`, `resourceVersion`, timestamps, `status`, and what each API server assigns: a Service's cluster IPs and node ports, a claim's volume name, owner uids and a Job's uid labels), differences are marked line by line, and a one-line summary names the fields that changed.
 
 ### What runs where
 

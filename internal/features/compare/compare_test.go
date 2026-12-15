@@ -1,6 +1,7 @@
 package compare
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -210,5 +211,33 @@ func TestCompareRefusesSecretsAndInvalidInput(t *testing.T) {
 	res := g.Post("/api/compare", body)
 	if res.Status != 400 || strings.Contains(string(res.Raw), "dg==") {
 		t.Fatalf("%d %s", res.Status, res.Raw)
+	}
+}
+
+// T-033: what each API server assigns on its own is left out like uid and resourceVersion.
+func TestNormalizeDropsServerAssignedFields(t *testing.T) {
+	svc := kobj.Obj{"kind": "Service", "metadata": map[string]any{"name": "a", "ownerReferences": []any{map[string]any{"kind": "X", "name": "x", "uid": "u1"}}},
+		"spec": map[string]any{"type": "LoadBalancer", "clusterIP": "10.96.0.1", "clusterIPs": []any{"10.96.0.1"}, "healthCheckNodePort": 31000.0,
+			"ports": []any{map[string]any{"port": 80.0, "nodePort": 30080.0}}}}
+	got, _ := json.Marshal(normalizeForCompare(svc, false))
+	if want := `{"kind":"Service","metadata":{"name":"a","ownerReferences":[{"kind":"X","name":"x"}]},"spec":{"ports":[{"port":80}],"type":"LoadBalancer"}}`; string(got) != want {
+		t.Fatalf("service\n got %s\nwant %s", got, want)
+	}
+	pvc := kobj.Obj{"kind": "PersistentVolumeClaim", "spec": map[string]any{"volumeName": "pvc-123", "storageClassName": "fast"}}
+	if got, _ := json.Marshal(normalizeForCompare(pvc, false)); string(got) != `{"kind":"PersistentVolumeClaim","spec":{"storageClassName":"fast"}}` {
+		t.Fatalf("claim %s", got)
+	}
+	uid := map[string]any{"batch.kubernetes.io/controller-uid": "u", "controller-uid": "u", "app": "x"}
+	copyOf := func() map[string]any {
+		m := map[string]any{}
+		for k, v := range uid {
+			m[k] = v
+		}
+		return m
+	}
+	job := kobj.Obj{"kind": "Job", "metadata": map[string]any{"labels": copyOf()}, "spec": map[string]any{"selector": map[string]any{"matchLabels": copyOf()},
+		"template": map[string]any{"metadata": map[string]any{"labels": copyOf()}}}}
+	if got, _ := json.Marshal(normalizeForCompare(job, false)); string(got) != `{"kind":"Job","metadata":{"labels":{"app":"x"}},"spec":{"selector":{"matchLabels":{"app":"x"}},"template":{"metadata":{"labels":{"app":"x"}}}}}` {
+		t.Fatalf("job %s", got)
 	}
 }

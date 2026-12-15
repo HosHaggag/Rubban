@@ -67,6 +67,7 @@ func normalizeForCompare(o kobj.Obj, includeStatus bool) kobj.Obj {
 	if !includeStatus {
 		delete(out, "status")
 	}
+	dropAssigned(out)
 	meta := kobj.ObjOf(out["metadata"])
 	if meta == nil {
 		return out
@@ -88,6 +89,43 @@ func normalizeForCompare(o kobj.Obj, includeStatus bool) kobj.Obj {
 		}
 	}
 	return out
+}
+
+// controllerUIDLabels are the labels a Job's controller sets to the Job's own uid.
+var controllerUIDLabels = []string{"batch.kubernetes.io/controller-uid", "controller-uid"}
+
+// dropAssigned removes what each API server assigns on its own and so differs on every comparison: a
+// Service's cluster IPs and node ports, a claim's bound volume name, owner uids, and the uid labels and
+// selector of a Job.
+func dropAssigned(o kobj.Obj) {
+	meta := kobj.ObjOf(o["metadata"])
+	for _, ref := range kobj.ListOf(meta["ownerReferences"]) {
+		delete(kobj.ObjOf(ref), "uid")
+	}
+	spec := kobj.ObjOf(o["spec"])
+	if spec == nil {
+		return
+	}
+	switch kobj.StrOf(o["kind"]) {
+	case "Service":
+		delete(spec, "clusterIP")
+		delete(spec, "clusterIPs")
+		delete(spec, "healthCheckNodePort")
+		for _, port := range kobj.ListOf(spec["ports"]) {
+			delete(kobj.ObjOf(port), "nodePort")
+		}
+	case "PersistentVolumeClaim":
+		delete(spec, "volumeName")
+	case "Job":
+		dropLabels := func(m kobj.Obj) {
+			for _, key := range controllerUIDLabels {
+				delete(m, key)
+			}
+		}
+		dropLabels(kobj.ObjOf(meta["labels"]))
+		dropLabels(kobj.ObjOf(kobj.ObjOf(spec["selector"])["matchLabels"]))
+		dropLabels(kobj.ObjOf(kobj.ObjOf(kobj.ObjOf(spec["template"])["metadata"])["labels"]))
+	}
 }
 
 // compareYAML is the YAML of the cleaned object; json.Marshal sorts every map's keys.
