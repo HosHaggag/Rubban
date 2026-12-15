@@ -130,6 +130,18 @@ document.addEventListener('keydown', event => {
   closeMenus(); event.preventDefault();
   if (inside && anchor?.isConnected) anchor.focus();
 });
+// A menu (role=menu: row actions, Columns, the log dock's More) moves between its items with the
+// arrow keys, Home and End, as a menu does everywhere else; Tab still works. Other popups (a field
+// with its help) keep their keys.
+document.addEventListener('keydown', event => {
+  if (!openMenu || openMenu.getAttribute('role') !== 'menu' || !openMenu.contains(document.activeElement)) return;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+  const items = [...openMenu.querySelectorAll('button:not([disabled]), input:not([disabled])')];
+  if (!items.length) return;
+  const at = items.indexOf(document.activeElement);
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+  event.preventDefault(); items[next].focus();
+});
 window.addEventListener('blur', closeMenus);
 
 // ---- Tables: filter, sort, column chooser, multi-select, row menus, live row updates ---------
