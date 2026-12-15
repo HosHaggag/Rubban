@@ -251,10 +251,13 @@ export function fleetPage() {
         node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
         return node;
       });
+      // "missing" says where on a line below ("in staging"), like the "17 only in prod" summary above.
+      const absent = columns.filter((context, index) => row.cells[index] === null);
       const label = row.status === 'scale' ? SOFT_LABEL[section] : STATUS_LABEL[row.status];
+      const where = row.status === 'missing' && absent.length ? `in ${absent.length === 1 ? labelFor(absent[0]) : `${absent.length} clusters`}` : '';
       const title = row.status === 'scale' ? SOFT_TITLE[section] : STATUS_TITLE[row.status];
       const extra = [row.status !== 'missing' && row.missing ? 'also missing in some clusters' : '', row.status !== 'scale' && row.scale && section === 'workloads' ? 'replicas differ too' : ''].filter(Boolean).join('; ');
-      const statusCell = el('td', { class: 'fleet-status' }, el('span', { class: `fleet-pill ${row.status}`, title: `${title}${extra ? ` (${extra})` : ''}`, text: label }), extra ? el('span', { class: 'fleet-extra muted', text: row.missing && row.status !== 'missing' ? '+ missing' : '+ scale' }) : null);
+      const statusCell = el('td', { class: 'fleet-status' }, el('span', { class: `fleet-pill ${row.status}`, title: `${title}${extra ? ` (${extra})` : ''}`, text: label }), where ? el('span', { class: 'fleet-where muted', text: where, title: `Not in ${absent.map(labelFor).join(', ')}` }) : null, extra ? el('span', { class: 'fleet-extra muted', text: row.missing && row.status !== 'missing' ? '+ missing' : '+ scale' }) : null);
       const pair = section === 'helm' ? null : comparePair(row);
       const actionCell = el('td', { class: 'fleet-action' }, pair ? button('Compare…', event => { event.stopPropagation(); compareRow(row, columns); }, 'quiet compact') : null);
       if (pair) actionCell.firstChild.title = `Compare the YAML in ${labelFor(columns[pair[0]])} and ${labelFor(columns[pair[1]])}`;
