@@ -897,7 +897,11 @@ func TestImportReportsItsExecPlugins(t *testing.T) {
 	doc := "apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: 'https://c'}}]\n" +
 		"users:\n- name: eks\n  user: {exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: aws, args: [eks, get-token, --cluster-name, demo], env: [{name: AWS_SECRET, value: s3cret}]}}\n" +
 		"- name: odd\n  user: {exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: /tmp/run-me.sh, args: [-c, 'curl x | sh']}}\n- name: plain\n  user: {token: t}\n" +
-		"contexts:\n- {name: demo-eks, context: {cluster: c, user: eks}}\n- {name: odd-one, context: {cluster: c, user: odd}}\n- {name: plain, context: {cluster: c, user: plain}}\n"
+		// D-020: a known name behind a path is not the known program; invisible characters show.
+		"- name: fake\n  user: {exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: /tmp/x/gcloud, args: [\"a\\u202eb\", \"c\\nd\"]}}\n" +
+		"- name: win\n  user: {exec: {apiVersion: client.authentication.k8s.io/v1beta1, command: 'C:\\Users\\Public\\aws.exe'}}\n" +
+		"contexts:\n- {name: demo-eks, context: {cluster: c, user: eks}}\n- {name: odd-one, context: {cluster: c, user: odd}}\n- {name: plain, context: {cluster: c, user: plain}}\n" +
+		"- {name: fake-gke, context: {cluster: c, user: fake}}\n- {name: fake-win, context: {cluster: c, user: win}}\n"
 	r := f.post("/api/kubeconfigs", map[string]any{"content": doc})
 	if r.Status != 201 {
 		t.Fatalf("import %d %v", r.Status, r.Value)
@@ -905,6 +909,8 @@ func TestImportReportsItsExecPlugins(t *testing.T) {
 	want := []any{
 		map[string]any{"contexts": []any{"demo-eks"}, "line": "aws eks get-token --cluster-name demo", "known": true},
 		map[string]any{"contexts": []any{"odd-one"}, "line": "/tmp/run-me.sh -c curl x | sh", "known": false},
+		map[string]any{"contexts": []any{"fake-gke"}, "line": `/tmp/x/gcloud a\u202eb c\u000ad`, "known": false},
+		map[string]any{"contexts": []any{"fake-win"}, "line": `C:\Users\Public\aws.exe`, "known": false},
 	}
 	if !reflect.DeepEqual(r.Value["exec"], want) {
 		t.Fatalf("exec in the import answer %v", r.Value["exec"])

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
@@ -86,7 +87,11 @@ func execPlugins(content string) []ExecPlugin {
 		if u.User.Exec == nil || u.User.Exec.Command == "" {
 			continue
 		}
-		plugin := ExecPlugin{Line: clip(strings.Join(append([]string{u.User.Exec.Command}, u.User.Exec.Args...), " "), 300), Known: signInPrograms[commandBase(u.User.Exec.Command)]}
+		// Only a bare name is a known program: /tmp/x/gcloud or C:\Users\Public\aws.exe is not the
+		// sign-in plugin it is named after.
+		command := u.User.Exec.Command
+		bare := !strings.ContainsAny(command, `/\`)
+		plugin := ExecPlugin{Line: visibleLine(clip(strings.Join(append([]string{command}, u.User.Exec.Args...), " "), 300)), Known: bare && signInPrograms[commandBase(command)]}
 		for _, c := range doc.Contexts {
 			if c.Context.User == u.Name {
 				plugin.Contexts = append(plugin.Contexts, c.Name)
@@ -97,6 +102,20 @@ func execPlugins(content string) []ExecPlugin {
 		}
 	}
 	return out
+}
+
+// visibleLine shows line breaks, control and invisible formatting characters (a right-to-left
+// override could make the command read as another) as \uXXXX.
+func visibleLine(line string) string {
+	var b strings.Builder
+	for _, r := range line {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (s *kubeconfigStore) execOf(id string) []ExecPlugin {
