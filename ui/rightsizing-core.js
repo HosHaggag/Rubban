@@ -345,7 +345,7 @@ export function analyzeWorkload(input) {
 export function recommendationText(analysis, largestNode) {
   if (analysis.flags.includes('exceeds-node')) {
     const parts = [];
-    if (largestNode && positive(largestNode.cpu) && analysis.perPod.cpu > largestNode.cpu) parts.push(`${cpuQuantity(analysis.perPod.cpu)} CPU per pod, the largest node offers ${trimNumber(largestNode.cpu)}`);
+    if (largestNode && positive(largestNode.cpu) && analysis.perPod.cpu > largestNode.cpu) parts.push(`${cpuQuantity(analysis.perPod.cpu)} CPU per pod, the largest node offers ${trimNumber(largestNode.cpu)} CPU`);
     if (largestNode && positive(largestNode.memory) && analysis.perPod.memory > largestNode.memory) parts.push(`${memoryQuantity(analysis.perPod.memory)} memory per pod, the largest node offers ${memoryQuantity(Math.floor(largestNode.memory / MI) * MI)}`);
     return `Cannot be scheduled: asks for ${parts.join('; ')}`;
   }

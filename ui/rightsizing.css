@@ -104,3 +104,6 @@
   .rs-table td.rs-rec-col{min-width:130px}
   .rs-detail-body{padding-left:14px}
 }
+.rs-alert-head{margin:0 0 4px;font-weight:600}
+.rs-alert-list{margin:0;padding-left:18px}
+.rs-alert-list li+li{margin-top:2px}

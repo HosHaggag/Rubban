@@ -215,7 +215,7 @@ test('a workload asking for more than any node offers is flagged and left alone 
   assert.equal(a.applicable, false);
   assert.equal(a.cost, 0, 'pods that cannot be scheduled hold nothing yet');
   assert.ok(a.desiredCost > 1000);
-  assert.equal(recommendationText(a, node), 'Cannot be scheduled: asks for 48 CPU per pod, the largest node offers 8');
+  assert.equal(recommendationText(a, node), 'Cannot be scheduled: asks for 48 CPU per pod, the largest node offers 8 CPU');
 });
 
 test('a multi-container workload takes the worst status and names its containers', () => {

@@ -71,7 +71,8 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
   // Header cards.
   const card = (label, accent) => {
     const value = el('span', { class: 'card-value', text: '—' }); const detail = el('span', { class: 'card-detail', text: 'Loading…' }); const extra = el('div', { class: 'rs-card-extra' });
-    return { node: el('div', { class: `card rs-card ${accent}` }, el('span', { class: 'card-label' }, label), value, extra, detail), value, detail, extra };
+    const name = el('span', { class: 'card-label' }, label);
+    return { node: el('div', { class: `card rs-card ${accent}` }, name, value, extra, detail), name, value, detail, extra };
   };
   const cards = { cpu: card('CPU used of requested', 'rs-accent-info'), memory: card('Memory used of requested', 'rs-accent-teal'), cost: card('Monthly cost of requests', 'rs-accent-magenta'), savings: card('Potential monthly savings', 'rs-accent-good') };
   const sourceNote = el('div', { class: 'rs-source' }, el('span', { class: 'muted', text: 'Looking for usage data…' }));
@@ -224,15 +225,22 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     // Net of both directions: under-provisioned workloads cost more once they request what they use.
     cards.savings.value.textContent = sum.savings >= 0 ? core.formatMoney(sum.savings, prices.currency) : `+${core.formatMoney(-sum.savings, prices.currency)}`;
     cards.savings.node.classList.toggle('rs-net-increase', sum.savings < 0);
+    // "Savings" of +$603 contradicts itself: when the requests are too low overall, say it is an increase.
+    cards.savings.name.textContent = sum.savings < 0 ? 'Monthly increase if applied' : 'Potential monthly savings';
     cards.savings.detail.textContent = !sum.applicable ? 'Nothing to change with the usage seen so far'
       : sum.savings < 0 ? `A net increase: requests are too low overall. All ${sum.applicable} recommendations free ${core.formatMoney(sum.freed, prices.currency)} and add ${core.formatMoney(sum.added, prices.currency)}`
         : `If all ${sum.applicable} recommendation${sum.applicable === 1 ? ' is' : 's are'} applied${sum.added > 0.005 ? ` (frees ${core.formatMoney(sum.freed, prices.currency)}, adds ${core.formatMoney(sum.added, prices.currency)} where requests are too low)` : ''}`;
     cards.savings.extra.replaceChildren();
     // The glaring ones: requests no node can satisfy.
     const impossible = analyses.filter(a => a.flags.includes('exceeds-node'));
-    alerts.replaceChildren(...impossible.map(a => el('div', { class: 'callout error rs-alert' },
-      el('strong', { text: `${a.kind} ${a.namespace}/${a.name}` }), ` ${a.text}.`, a.live.pending ? ` ${a.live.pending} pod${a.live.pending === 1 ? ' is' : 's are'} Pending.` : '',
-      ` Its requests would hold ${core.formatMoney(a.desiredCost, prices.currency)} a month once scheduled. `, link('Open', () => hooks.showResource(a.item ? { ...a.item, kind: a.kind } : { kind: a.kind, metadata: { name: a.name, namespace: a.namespace } }, RESOURCE_OF[a.kind])))));
+    const open = a => link('Open', () => hooks.showResource(a.item ? { ...a.item, kind: a.kind } : { kind: a.kind, metadata: { name: a.name, namespace: a.namespace } }, RESOURCE_OF[a.kind]));
+    const facts = (a, text) => [el('strong', { text: `${a.kind} ${a.namespace}/${a.name}` }), ` ${text}.`, a.live.pending ? ` ${a.live.pending} pod${a.live.pending === 1 ? ' is' : 's are'} Pending.` : '',
+      ` Its requests would hold ${core.formatMoney(a.desiredCost, prices.currency)} a month once scheduled. `, open(a)];
+    // One alert for several such workloads, one line each, so they do not stack into a wall of red boxes.
+    alerts.replaceChildren(...(impossible.length > 1
+      ? [el('div', { class: 'callout error rs-alert' }, el('p', { class: 'rs-alert-head', text: `${impossible.length} workloads cannot be scheduled: each asks for more than the largest node offers.` }),
+        el('ul', { class: 'rs-alert-list' }, impossible.map(a => el('li', {}, ...facts(a, a.text.replace(/^Cannot be scheduled: asks for /, 'asks for '))))))]
+      : impossible.map(a => el('div', { class: 'callout error rs-alert' }, ...facts(a, a.text)))));
     for (const [id, chip] of chipNodes) chip.querySelector('.rs-chip-count').textContent = String(id === 'all' ? sum.workloads : sum.byStatus[id] || 0);
     namespaceTable.update(core.byNamespace(analyses));
     draw();
