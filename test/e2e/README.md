@@ -21,6 +21,10 @@ dark theme:
   the `incidents` namespace: the Markdown must hold none of the credentials planted in its env,
   arguments, annotations, events and logs (`fakeapi -print-secret-shapes`). Credentials of open bug
   reports are listed in `KNOWN` in `snapshot.mjs` and printed rather than failed;
+- the Timeline's "likely related" mark (T-032): the incidents scenario's checkout Deployment was
+  rolled out 10 minutes before its new pod began to crash-loop, while a readiness warning series had
+  run on its old pod for three days; the rollout must be marked likely related to the restarts on
+  checkout, and "Likely related only" must keep it and hide the old series;
 - the rollout card: Restart a Deployment from Ctrl+K and follow it to Complete on the fake server's
   Deployment controller, then Undo it through the production guard (a wrong name and Escape write
   nothing) and follow the rollback;
@@ -79,6 +83,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
+| `timeline.mjs` | The Timeline marks a rollout likely related to the crash loop after it, behind an old warning series. |
 | `rollout.mjs` | The rollout card: Restart, Complete, Undo through the guard, checked in the request log. |
 | `prometheus.mjs` | Metrics page, a pod's Metrics tab and Rightsizing's history from the fake's Prometheus. |
 | `faults.mjs` | Fault injection on the Pods view: recovery, the Live state, the request rate. |

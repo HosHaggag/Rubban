@@ -56,6 +56,9 @@ common shape in its env, command line, arguments, annotations, events, terminati
 (one private key block starts just above the last 100 lines), each value marked with a canary
 `LEAKnn`, to check that an incident Snapshot keeps them out; `-print-secret-shapes` says where each
 canary sits (`livetest.SecretShapes`). It doubles as a demo cluster.
+The `checkout` Deployment was rolled out 10 minutes before its new pod began to crash-loop, while
+a readiness warning series on its old pod had run for three days: the Timeline must mark that
+rollout likely related.
 `-print-incidents` lists them with the Problems title each is expected to show
 (`livetest.Incidents`). Lists and watches honour `fieldSelector` and `labelSelector`.
 

@@ -374,6 +374,7 @@ func SeedIncidents(s *Server, now time.Time) {
 
 	seedSecondWave(s, now)
 	seedSecrets(s, now)
+	seedRollout(s, now)
 
 	s.mu.Lock()
 	s.summaries = map[string]Object{"node-01": kubeletSummary("node-01", now, []volumeUsage{

@@ -22,6 +22,7 @@ import { smokeCrossCluster } from './crosscluster.mjs';
 import { smokeGitOps } from './gitops.mjs';
 import { smokeFirstLoad } from './firstload.mjs';
 import { smokePrometheus } from './prometheus.mjs';
+import { smokeTimeline } from './timeline.mjs';
 import { smokeSnapshot } from './snapshot.mjs';
 import { smokeFaults } from './faults.mjs';
 import { smokeRollout } from './rollout.mjs';
@@ -94,6 +95,10 @@ try {
       if (await page.count('.context-choice')) await page.click('.context-choice');
       await sleep(1500);
       if (!sessionsOnly) {
+        const timeline = await smokeTimeline(page);
+        console.log(`timeline: ${timeline.done.length} checks (${timeline.done.join(', ')}), ${timeline.failures.length} failure(s)`);
+        for (const f of timeline.failures) console.log('  ' + f);
+        if (timeline.failures.length) code = 1;
         const rollout = await smokeRollout(page, { apiUrl: stack.apiUrl });
         console.log(`rollout card: ${rollout.done.length} steps checked, ${rollout.failures.length} failure(s)`);
         for (const f of rollout.failures) console.log('  ' + f);
