@@ -242,16 +242,23 @@ test('two causes of one workload are snoozed apart; snoozing every cause hides t
   assert.deepEqual(groupProblems(h.store.all()), []);
 });
 
-test('a cluster is ready for the Overview tile once its pods have arrived, not before', () => {
+test('a cluster is ready for the Overview tile once every feed has answered and been counted, not before', () => {
   const h = harness();
   assert.equal(h.store.ready('prod'), false, 'no tab, no feeds');
   h.store.sync(['prod']); h.store.contextRendered('prod');
   assert.equal(h.store.ready('prod'), false, 'feeds open, nothing arrived: the tile says Loading…, not 0');
   h.feedFor('prod', 'events').onData([]);
-  assert.equal(h.store.ready('prod'), false);
   h.feedFor('prod', 'pods').onData([crashing('api')]);
   h.flush();
-  assert.equal(h.store.ready('prod'), true);
+  assert.equal(h.store.ready('prod'), false, 'pods alone are not a complete reading: the count would climb as the other feeds arrive');
+  const changes = h.changes();
+  const rest = [...new Set(h.feeds.map(f => f.resource))].filter(r => !['events', 'pods', 'nodes'].includes(r));
+  for (const resource of rest) h.feedFor('prod', resource).onData([]);
+  h.feedFor('prod', 'nodes').onError({ status: 403, message: 'forbidden' });
+  assert.equal(h.store.ready('prod'), false, 'not before the problems were computed from all of them');
+  h.flush();
+  assert.equal(h.store.ready('prod'), true, 'every feed answered, a refusal included');
+  assert.ok(h.changes() > changes, 'becoming complete is a change, so the tile redraws');
   assert.deepEqual(h.store.countsFor('prod'), { critical: 1, warning: 0, info: 0 }, 'the tile and the Problems badge read the same counts');
   h.store.sync([]);
   assert.equal(h.store.ready('prod'), false, 'closing the last tab forgets it');

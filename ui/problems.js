@@ -65,9 +65,13 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
       problems.push({ id: `${context}|cluster||${context}|unreachable`, context, resource: 'cluster', namespace: '', name: context, severity: 'info', title: 'Cluster not reachable', detail: error.message, since: null, credentials: error.code === 'credentials' });
     }
     entry.problems = problems;
+    // The first complete reading: every feed has answered (with items or a refusal) and the claims'
+    // usage has been read once, and the problems above were computed from all of it. Until then the
+    // counts only climb as feeds arrive, so the Overview tile says Loading… instead.
+    if (!entry.complete && entry.volumesRead && [...entry.feeds].every(resource => entry.raw.has(resource) || entry.errors.has(resource))) entry.complete = true;
   }
   // What the UI shows: only a change in it is worth redrawing the tab bar and the page for.
-  const signature = () => [...entries].map(([context, entry]) => `${context}:${entry.problems.map(problem => `${problem.id}/${problem.severity}/${problem.title}`).join(',')}`).join(';');
+  const signature = () => [...entries].map(([context, entry]) => `${context}${entry.complete ? '' : '?'}:${entry.problems.map(problem => `${problem.id}/${problem.severity}/${problem.title}`).join(',')}`).join(';');
   function recomputeAll() {
     for (const context of entries.keys()) recompute(context);
     const next = signature();
@@ -76,6 +80,7 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
   function schedule() { if (!debounce) debounce = setTimer(() => { debounce = null; recomputeAll(); }, DEBOUNCE_MS); }
 
   function subscribe(context, entry, resource) {
+    entry.feeds.add(resource);
     liveList({ resource, context, namespace: '*', ...(RESOURCE_OPTIONS[resource] || {}), signal: entry.abort.signal,
       onData: items => { entry.errors.delete(resource); entry.raw.set(resource, items); schedule(); },
       onError: error => {
@@ -91,17 +96,23 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
   // How full the claims are: GET /api/volumes once a minute while the cluster has a tab. A cluster
   // that refuses it (no nodes/proxy) is not asked again.
   function pollVolumes(context, entry) {
-    if (!fetchVolumes || entry.abort.signal.aborted) return;
+    if (!fetchVolumes) { entry.volumesRead = true; return; }
+    if (entry.abort.signal.aborted) return;
     fetchVolumes(context, entry.abort.signal).then(data => {
       if (entries.get(context) !== entry) return;
+      entry.volumesRead = true;
       entry.volumes = new Map((data?.items || []).map(item => [`${item.namespace}/${item.name}`, item]));
       schedule();
       if (data?.permitted !== false) entry.retry.set('volumes', setTimer(() => pollVolumes(context, entry), VOLUMES_MS));
-    }, () => { if (entries.get(context) === entry && !entry.abort.signal.aborted) entry.retry.set('volumes', setTimer(() => pollVolumes(context, entry), VOLUMES_MS)); });
+    }, () => {
+      if (entries.get(context) !== entry || entry.abort.signal.aborted) return;
+      if (!entry.volumesRead) { entry.volumesRead = true; schedule(); }
+      entry.retry.set('volumes', setTimer(() => pollVolumes(context, entry), VOLUMES_MS));
+    });
   }
 
   function start(context) {
-    const entry = { abort: new AbortController(), raw: new Map(), seen: new Map(), errors: new Map(), subscribed: 0, problems: [], retry: new Map(), argo: false, volumes: null };
+    const entry = { abort: new AbortController(), raw: new Map(), seen: new Map(), errors: new Map(), subscribed: 0, feeds: new Set(), complete: false, volumesRead: false, problems: [], retry: new Map(), argo: false, volumes: null };
     entries.set(context, entry);
     pollVolumes(context, entry);
     for (const resource of RESOURCES) {
@@ -160,8 +171,9 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     all() { return visible([...entries.values()].flatMap(entry => entry.problems)).sort((a, b) => a.context.localeCompare(b.context) || bySeverity(a, b)); },
     // The counts are of incidents, the rows Problems shows: a workload and the pods that explain it are one.
     countsFor(context) { return counts(groupProblems(visible(entries.get(context)?.problems || []))); },
-    // Whether the cluster's pods have arrived, so its counts mean something (the Overview tile).
-    ready(context) { return Boolean(entries.get(context)?.raw.has('pods')); },
+    // Whether the cluster has had a first complete reading, so its counts mean something (the Overview
+    // tile): every feed answered and the problems were computed from all of them.
+    ready(context) { return Boolean(entries.get(context)?.complete); },
     totals() { return counts(groupProblems(api.all())); },
     contexts() { return [...entries.keys()]; },
     // The last usage read for a claim of an open cluster, or null.
