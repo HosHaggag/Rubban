@@ -1005,7 +1005,9 @@ async function overview() {
     const { nodes, pods, events } = data;
     if (nodes) { const ready = nodes.filter(n => n.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True')).length; setCard('nodes', nodes.length, `${ready} ready · ${nodes.length - ready} ${nodes.length - ready === 1 ? 'needs' : 'need'} attention · ${nodes.filter(isControlPlane).length} control plane`); }
     else if (errors.has('nodes')) setCard('nodes', null, 'Could not read the node list');
-    if (pods) setCard('pods', pods.length, `${pods.filter(p => p.status?.phase === 'Running').length.toLocaleString('en-US')} running · ${pods.filter(p => p.status?.phase === 'Pending').length.toLocaleString('en-US')} pending · ${pods.filter(p => statusOf(p)[1] === 'bad').length.toLocaleString('en-US')} failing`);
+    // The same three groups as the Pods list's chips, which the tile opens: a crash-looping pod is
+    // failing, not also running (by phase the three overlapped and added up to more than the total).
+    if (pods) { const tones = { good: 0, warn: 0, bad: 0 }; for (const pod of pods) { const tone = healthTone('pods', pod); if (tone in tones) tones[tone]++; } setCard('pods', pods.length, `${tones.good.toLocaleString('en-US')} running · ${tones.warn.toLocaleString('en-US')} pending / not ready · ${tones.bad.toLocaleString('en-US')} failing`); }
     else if (errors.has('pods')) setCard('pods', null, 'Could not read the pod list');
     if (nodes && pods) {
       const shown = selectedNodes();
