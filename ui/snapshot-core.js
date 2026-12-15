@@ -23,9 +23,12 @@ export const sensitiveKey = key => SENSITIVE_KEY.test(key) && !SAFE_SUFFIX.test(
 // just "key" (tolerations, selectors, secretKeyRef) are not secrets, so this is not used for them.
 const SHORT_SECRET = /(?:^|[_.-])(?:pass|pw)$|[_.-]key$/i;
 const CAMEL_SECRET = /[a-z0-9](?:Pass|Pw|PW|Key)$/;
+// Keys that name data, not a credential: a message's routing key, a partition, cache or sort key, a
+// public key. They are the evidence in a broker's or a database's log.
+const DATA_KEY = /(?:routing|partition|cache|sort|primary|foreign|object|idempotency|public|shard|row|range)[_.-]?key$/i;
 export const secretName = name => {
   const key = String(name || '').replace(/^-+/, '');
-  return sensitiveKey(key) || ((SHORT_SECRET.test(key) || CAMEL_SECRET.test(key)) && !SAFE_SUFFIX.test(key));
+  return sensitiveKey(key) || ((SHORT_SECRET.test(key) || CAMEL_SECRET.test(key)) && !SAFE_SUFFIX.test(key) && !DATA_KEY.test(key));
 };
 // A secret-sounding name ending in "header" (AUTH_HEADER, WEBHOOK_SECRET_HEADER) usually holds the name
 // of a header, which stays readable; when its value is not a header name, it is the secret itself.

@@ -436,3 +436,12 @@ test('a cut key masks at most the 300 lines above its END line, and each of seve
   assert.equal(both.text, ['INFO a', MASK, '-----END PRIVATE KEY-----', MASK, '-----END EC PRIVATE KEY-----', 'INFO b'].join('\n'));
   assert.equal(both.count, 2);
 });
+
+// D-019: names ending in _key that name data, not a credential, keep their value: the routing key in a
+// broker's log is the evidence. A credential under such a name is still caught by its own word.
+test('a routing, partition, cache or public key stays readable; an encryption key does not', () => {
+  for (const line of ['published routing_key=orders.created', 'kafka partition_key=user-42 offset=9', 'cache_key=pods:ns-01 miss', 'public_key=ssh-ed25519', 'PrimaryKey=Id', 'sort_key=createdAt', 'object_key=uploads/a.png', 'idempotency-key: 7c1e'])
+    assert.equal(redactText(line).text, line, line);
+  for (const line of ['ENCRYPTION_KEY=abc123def', 'JWT_SIGNING_KEY=abc123def', 'cache_secret_key=abc123def', 'dbKey=abc123def'])
+    assert.notEqual(redactText(line).text, line, line);
+});
