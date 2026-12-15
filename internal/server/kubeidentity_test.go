@@ -46,6 +46,13 @@ func TestContextPrintsFollowTheClusterAndUserNotTheName(t *testing.T) {
 	if moved, refreshed := changedContexts(a, contextPrints(rotated)); len(moved)+len(refreshed) != 0 {
 		t.Fatalf("an auth provider refreshing its token is not a new identity, got %v %v", moved, refreshed)
 	}
+	// `kubectl config set-context --current --namespace=x` (kubens) rewrites only the context's
+	// default namespace: the same cluster, nothing to reconnect.
+	ns := doc("https://a", "t1")
+	kobj.ObjOf(kobj.ObjOf(kobj.ListOf(ns["contexts"])[0])["context"])["namespace"] = "payments"
+	if moved, refreshed := changedContexts(a, contextPrints(ns)); len(moved)+len(refreshed) != 0 {
+		t.Fatalf("a new default namespace is not another cluster, got %v %v", moved, refreshed)
+	}
 	if moved, _ := changedContexts(a, map[string]contextIdentity{}); !reflect.DeepEqual(moved, []string{"other", "swap"}) {
 		t.Fatalf("contexts removed from the kubeconfig are forgotten, got %v", moved)
 	}

@@ -99,11 +99,19 @@ func contextPrints(doc kobj.Obj) map[string]contextIdentity {
 			continue
 		}
 		c := kobj.ObjOf(item["context"])
+		// The default namespace is not part of where the context leads: kubens and
+		// `kubectl config set-context --namespace` rewrite only that.
+		where := kobj.Obj{}
+		for key, value := range c {
+			if key != "namespace" {
+				where[key] = value
+			}
+		}
 		user := kobj.ObjOf(kobj.DeepCopy(users[kobj.StrOf(c["user"])]))
 		if ap := kobj.ObjOf(user["auth-provider"]); len(ap) > 0 {
 			user["auth-provider"] = kobj.Obj{"name": ap["name"]}
 		}
-		out[name] = contextIdentity{Server: digest([]any{c, clusters[kobj.StrOf(c["cluster"])]}), User: digest(user)}
+		out[name] = contextIdentity{Server: digest([]any{where, clusters[kobj.StrOf(c["cluster"])]}), User: digest(user)}
 	}
 	return out
 }
