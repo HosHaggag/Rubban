@@ -144,8 +144,8 @@ function volumeDetail(selected, volume) {
   const ns = selected.namespace;
   let detail;
   switch (type) {
-    case 'configMap': detail = el('span', {}, 'ConfigMap ', refLink('ConfigMap', spec.name, ns), spec.items ? muted(` · ${spec.items.length} items`) : ''); break;
-    case 'secret': detail = el('span', {}, 'Secret ', refLink('Secret', spec.secretName, ns), spec.items ? muted(` · ${spec.items.length} items`) : ''); break;
+    case 'configMap': detail = el('span', {}, 'ConfigMap ', refLink('ConfigMap', spec.name, ns), spec.items ? muted(` · ${spec.items.length} item${spec.items.length === 1 ? '' : 's'}`) : ''); break;
+    case 'secret': detail = el('span', {}, 'Secret ', refLink('Secret', spec.secretName, ns), spec.items ? muted(` · ${spec.items.length} item${spec.items.length === 1 ? '' : 's'}`) : ''); break;
     case 'persistentVolumeClaim': detail = el('span', {}, 'Claim ', refLink('PersistentVolumeClaim', spec.claimName, ns), spec.readOnly ? muted(' · read-only') : ''); break;
     case 'emptyDir': detail = `emptyDir${spec.medium ? ` · ${spec.medium}` : ''}${spec.sizeLimit ? ` · limit ${memText(spec.sizeLimit)}` : ''}`; break;
     case 'hostPath': detail = el('span', { class: 'mono', text: `${spec.path}${spec.type ? ` (${spec.type})` : ''}` }); break;

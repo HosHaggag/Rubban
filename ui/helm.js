@@ -80,7 +80,7 @@ export function showRelease(release) {
     if (!data) return;
     if (id === 'overview') body.replaceChildren(dl([
       ['Chart', release.chart], ['App version', release.app_version || release.appVersion], ['Status', statusBadge(release.status)], ['Revision', String(release.revision)],
-      ['Namespace', release.namespace], ['Updated', ago(release.updated)], ['Resources', `${data.resources.length} objects`],
+      ['Namespace', release.namespace], ['Updated', ago(release.updated)], ['Resources', `${data.resources.length} object${data.resources.length === 1 ? '' : 's'}`],
       ['Description', (data.history || []).at(-1)?.description],
     ]), data.notes ? section('Notes', el('pre', { class: 'output', text: data.notes }), { open: false }) : '');
     if (id === 'values') {
