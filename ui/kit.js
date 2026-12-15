@@ -613,7 +613,7 @@ export function displayError(error, title = '', { context = hooks.labelFor?.(err
   // The cluster whose sign-in failed, which the server names when one request reads two (Compare).
   const signInContext = error?.context || state.context;
   if (explained.kind === 'auth' && signInContext) buttons.push(button('Sign in again', () => hooks.signIn?.(signInContext), 'compact'));
-  if (['unreachable', 'dns', 'timeout', 'tls', 'auth'].includes(explained.kind)) buttons.push(button('Switch cluster', () => hooks.openSwitcher?.(), 'compact'));
+  if (['unreachable', 'dns', 'timeout', 'tls', 'auth', 'nocredentials'].includes(explained.kind)) buttons.push(button('Switch cluster', () => hooks.openSwitcher?.(), 'compact'));
   const code = text => String(text).split(/(`[^`]+`)/).map(part => (part.startsWith('`') && part.endsWith('`') ? el('code', { text: part.slice(1, -1) }) : part));
   return el('div', { class: `empty-state error-state ${explained.kind}` }, el('div', { class: 'empty-icon', text: explained.kind === 'forbidden' ? '⊘' : '⚠' }),
     el('h2', { text: explained.kind === 'other' && title ? title : explained.title }), el('p', { text: explained.text }),

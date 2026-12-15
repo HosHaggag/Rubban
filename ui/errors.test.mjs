@@ -13,3 +13,12 @@ test('raw network and API errors become plain words', () => {
   assert.equal(explainError(new Error('weird')).kind, 'other');
   assert.ok(!clusterDown(explainError(Object.assign(new Error('forbidden'), { status: 403 }))));
 });
+
+test('a context without credentials is explained as such, not as an untrusted certificate (T-022)', () => {
+  const message = '“no-credentials” has no credentials: its user in the kubeconfig has no token, client certificate or sign-in command, so kubectl asked for a user name and password. Add credentials to that user in the kubeconfig (or import a kubeconfig that has them), then retry.';
+  const explained = explainError({ message, status: 502 }, { context: 'no-credentials' });
+  assert.equal(explained.kind, 'nocredentials');
+  assert.equal(explained.title, '“no-credentials” has no credentials');
+  assert.ok(clusterDown(explained), 'the whole cluster is out of reach: one clear explanation');
+  assert.equal(explainError({ message: 'x509: certificate signed by unknown authority' }).kind, 'tls');
+});

@@ -10,6 +10,10 @@ export function explainError(error, { context = '' } = {}) {
   const target = host(detail);
   if (error?.code === 'credentials' || /executable .* not found|gke-gcloud-auth-plugin|kubelogin|token (has )?expired|refresh token|Unauthorized|status code 401|You must be logged in|invalid_grant|reauth/i.test(detail))
     return { kind: 'auth', title: `Signed out of ${where}`, text: 'The cluster did not accept your credentials, or the sign-in plugin they need is missing or expired.', hints: ['Sign in again with your cloud CLI (Rubban offers the right command when it can tell which one).', 'Check that `kubectl get ns` works in a terminal with the same kubeconfig.'], detail };
+  // Before the certificate test below: the server's sentence names "client certificate" as one of the
+  // credentials that are missing (internal/server/credentials.go noCredentials).
+  if (/has no credentials: its user in the kubeconfig/.test(detail))
+    return { kind: 'nocredentials', title: `${context ? `“${context}”` : 'This context'} has no credentials`, text: 'Its user in the kubeconfig has no token, client certificate or sign-in command, so kubectl asked for a user name and password that nobody could type.', hints: ['Add credentials to that user in the kubeconfig, or import a kubeconfig that has them.', 'Then press Reload on the Clusters page and open the cluster again.'], detail };
   if (status === 403 || /forbidden/i.test(detail))
     return { kind: 'forbidden', title: 'You do not have permission for this', text: `Your identity may not read this in ${where}. Other views may still work.`, hints: ['Check my access lists exactly which permissions you have here.', 'Ask a cluster administrator for the missing permission, or switch to a namespace you can read.'], detail };
   if (/connection refused|no route to host|network is unreachable|host is down|EHOSTUNREACH|ECONNREFUSED/i.test(detail))
@@ -28,4 +32,4 @@ export function explainError(error, { context = '' } = {}) {
 }
 
 // The errors that mean "the whole cluster is out of reach", as opposed to one view failing.
-export const clusterDown = explained => ['auth', 'unreachable', 'dns', 'timeout', 'tls', 'tool'].includes(explained?.kind);
+export const clusterDown = explained => ['auth', 'nocredentials', 'unreachable', 'dns', 'timeout', 'tls', 'tool'].includes(explained?.kind);
