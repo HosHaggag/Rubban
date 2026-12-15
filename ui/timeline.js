@@ -169,7 +169,8 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
     if (ref.kind === 'HelmRelease') { showRelease({ name: ref.name, namespace: ref.namespace }); return; }
     showResource({ kind: ref.kind, apiVersion: ref.apiVersion, metadata: { name: ref.name, namespace: ref.namespace } }, resourceForKind(ref.kind, ref.apiVersion || ''));
   }
-  const objectCell = entry => el('span', { class: 'tl-object' }, el('span', { class: 'kind-tag', text: entry.ref.kind === 'HorizontalPodAutoscaler' ? 'HPA' : entry.ref.kind }), ' ', link(entry.ref.name, () => openRef(entry.ref), `Open ${entry.ref.kind} ${entry.ref.name}`), namespace === '*' && entry.ref.namespace ? el('small', { class: 'muted', text: ` ${entry.ref.namespace}` }) : null);
+  // Titles: both can be cut off with an ellipsis in a narrow window.
+  const objectCell = entry => el('span', { class: 'tl-object', title: `${entry.ref.kind} ${entry.ref.name}${entry.ref.namespace ? ` in ${entry.ref.namespace}` : ''}` }, el('span', { class: 'kind-tag', text: entry.ref.kind === 'HorizontalPodAutoscaler' ? 'HPA' : entry.ref.kind }), ' ', link(entry.ref.name, () => openRef(entry.ref), `Open ${entry.ref.kind} ${entry.ref.name}`), namespace === '*' && entry.ref.namespace ? el('small', { class: 'muted', text: ` ${entry.ref.namespace}` }) : null);
 
   function jumpTo(id) {
     const entry = shown.find(item => item.id === id);
@@ -220,7 +221,7 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
     el('span', { class: `tl-icon cat-${entry.category} sev-${entry.severity}`, title: CATEGORIES.find(category => category.id === entry.category)?.label || entry.category }, svgIcon(CATEGORY_ICONS[entry.category] || CATEGORY_ICONS.warnings)),
     el('span', { class: 'tl-body' },
       el('span', { class: 'tl-line' },
-        el('span', { class: 'tl-title', text: entry.title }),
+        el('span', { class: 'tl-title', text: entry.title, title: entry.title }),
         entry.count > 1 ? badge(`×${entry.count}`, entry.severity === 'info' ? '' : 'warn') : null,
         entry.related?.length ? el('span', { class: 'tl-flag related', title: entry.related.map(item => item.text).join('\n') }, 'likely related') : null,
         fresh.has(entry.id) ? el('span', { class: 'tl-flag new', title: 'Appeared while the timeline was open' }, 'new') : null),

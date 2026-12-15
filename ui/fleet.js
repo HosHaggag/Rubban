@@ -233,7 +233,7 @@ export function fleetPage() {
   function matrix(section, title, rows, columns) {
     const head = el('tr', {}, el('th', { class: 'fleet-name-col', scope: 'col', text: section === 'workloads' ? 'Workload' : section === 'helm' ? 'Release' : 'Application' }), ...columns.map(context => columnHead(context, section)), el('th', { class: 'fleet-status-col', scope: 'col', text: 'Status' }), el('th', { class: 'fleet-action-col', scope: 'col' }));
     const lines = rows.map(row => {
-      const nameCell = el('td', { class: 'fleet-name' },
+      const nameCell = el('td', { class: 'fleet-name', title: `${KIND_LABEL[row.kind] || row.kind} ${row.namespace ? `${row.namespace}/` : ''}${row.name}` },
         el('div', { class: 'fleet-name-main' }, el('span', { class: 'kind-tag', text: KIND_LABEL[row.kind] || row.kind }), el('strong', { text: row.name })),
         el('div', { class: 'fleet-name-sub muted', text: [row.namespace, section === 'workloads' ? [...new Set(row.cells.filter(Boolean).flatMap(cell => cell.images.map(image => image.name)))].join(', ') : section === 'helm' ? row.cells.find(Boolean)?.chart : ''].filter(Boolean).join(' · ') }));
       const cellsNodes = columns.map((context, index) => {
