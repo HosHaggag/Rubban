@@ -649,7 +649,10 @@ a.link:hover{text-decoration:underline}
 @media(max-width:1180px){.usage-columns,.two-columns{grid-template-columns:1fr}}
 
 /* ---- Argo CD management ---- */
-.argo-cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+/* Eight tiles: two even rows of four, or one row when there is room for all eight. */
+.argo-cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (min-width:1500px){.argo-cards{grid-template-columns:repeat(8,minmax(0,1fr))}}
+@media (max-width:760px){.argo-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .argo-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;text-align:left;font-weight:400;color:inherit;background:var(--panel);border-color:var(--line)}
 .argo-card:hover{background:var(--panel-2);border-color:var(--line-strong)}
 .card-value small{margin-left:5px;font-size:12px;font-weight:500;letter-spacing:0;color:var(--muted)}
@@ -680,7 +683,8 @@ input.narrow{width:70px;padding:4px 8px}
 .resource-checks{display:flex;flex-direction:column;gap:5px;max-height:260px;overflow:auto;padding:4px 2px;font-size:11.5px}
 .argo-sync-form .mini-title{margin:14px 0 6px}
 @media(max-width:1180px){.argo-status{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.argo-operation{flex-wrap:nowrap;white-space:nowrap}
+/* The phase and its age wrap onto two lines in a narrow column instead of cutting the age off. */
+.argo-operation{gap:2px 8px;white-space:nowrap}
 /* RabbitMQ console */
 .good-text{color:var(--good-text)}
 .rabbitmq-bar{display:flex;align-items:center;gap:12px;margin:0 0 10px}
