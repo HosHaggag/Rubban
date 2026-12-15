@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// Pod builds a realistic pod for load tests: labels, an owner, two containers with requests and
-// limits, container statuses, conditions, a node and an IP. i selects deterministic variety: one in
-// twelve pods has restarts, one in forty is in CrashLoopBackOff, one in sixty is Pending.
 // ReplicaSetHash is the pod-template-hash of every generated Deployment's ReplicaSet: it ends the
 // ReplicaSet's name and labels its pods, as in a real cluster.
 const ReplicaSetHash = "7c66c444db"
 
+// Pod builds a realistic pod for load tests: labels, an owner, two containers with requests and
+// limits, container statuses, conditions, a node and an IP. i selects deterministic variety: one in
+// twelve pods has restarts, one in forty is in CrashLoopBackOff, one in sixty is Pending.
 func Pod(namespace, name string, i int) Object {
 	app := fmt.Sprintf("app-%d", i%37)
 	restarts := 0
