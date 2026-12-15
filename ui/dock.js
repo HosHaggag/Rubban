@@ -4,6 +4,7 @@ import { $, el, button, toast, task, socketURL, readStore, writeStore, download,
 import { currentTheme, onThemeChange } from './theme.js';
 import { chunkAt, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
+import { serverChangedText, serverChangedTitle } from './forwards.js';
 
 const sessions = [];
 let active = null;
@@ -28,6 +29,7 @@ function renderTabs() {
     const tab = el('div', { class: `dock-tab${session === active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(session === active), title: session.title, tabindex: '0' },
       el('span', { class: `dock-tab-icon ${session.kind}`, text: session.kind === 'logs' ? '≋' : '›_' }),
       el('span', { class: 'dock-tab-title', text: session.title }),
+      session.movedNote ? el('span', { class: 'dock-tab-moved', title: serverChangedTitle, 'aria-label': serverChangedTitle, text: '!' }) : null,
       el('span', { class: `dock-tab-state ${session.status || ''}` }),
       el('button', { type: 'button', class: 'dock-tab-close', 'aria-label': `Close ${session.title}`, text: '×', onclick: event => { event.stopPropagation(); close(session); } }));
     tab.addEventListener('click', () => activate(session));
@@ -35,6 +37,19 @@ function renderTabs() {
     tab.addEventListener('auxclick', event => { if (event.button === 1) close(session); });
     return tab;
   }));
+}
+// The server says the session's context name now points at another cluster: the session stays
+// connected to the old one, so its tab gets a mark and the session one line saying so.
+function markMoved(session, next) {
+  if (session.movedNote) return;
+  session.movedNote = el('div', { class: 'callout warn dock-moved', role: 'status', text: serverChangedText(session.context, next) });
+  session.root.prepend(session.movedNote);
+  renderTabs();
+}
+function clearMoved(session) {
+  if (!session.movedNote) return;
+  session.movedNote.remove(); session.movedNote = null;
+  renderTabs();
 }
 function setStatus(session, text, level = '') {
   session.statusText = text; session.status = level;
@@ -328,8 +343,10 @@ export function openLogs(target) {
       containers = [...new Set([...containers, ...containersOfPods(pods)])]; fillContainers();
       setStatus(session, podsStatus(pods), 'good');
     } else if (message.type === 'reader' && message.state === 'started') setStatus(session, podsStatus(pods), 'good');
+    else if (message.type === 'moved') markMoved(session, 'Reopen these logs to read from the new one.');
   }
   function connect() {
+    clearMoved(session);
     socket?.close(); lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; pods = []; patterns.reset(); renderAll();
     options.container = containerSelect.value; options.tail = tailSelect.value;
     const custom = sinceSelect.value === 'applied' ? customSince : null;
@@ -388,6 +405,7 @@ export async function openTerminal(target = {}) {
       let data; try { data = JSON.parse(event.data); } catch { terminal.write(event.data); return; }
       if (data.type === 'data') { terminal.write(data.data); if (session.status === 'good' && target.node && session.statusText !== 'Connected') setStatus(session, 'Connected', 'good'); }
       else if (data.type === 'error' || data.type === 'status') { const text = data.message || data.error || data.data || data.status || 'Terminal status changed'; setStatus(session, text, data.type === 'error' ? 'bad' : 'good'); terminal.writeln(`\r\n${text}`); }
+      else if (data.type === 'moved') markMoved(session, 'Open a new terminal to reach the new one.');
       else if (data.type === 'exit') { setStatus(session, `Exited${data.code !== undefined ? ` (${data.code})` : ''}`, 'done'); target.onExit?.(data.code); }
     });
     terminal.onData(data => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'input', data })); });

@@ -28,3 +28,8 @@ export function statusText(forward) {
   return forward.status === 'stopped' ? 'stopped' : forward.restarts ? `starting · restarted ${forward.restarts}×` : 'starting';
 }
 export const statusLevel = forward => (forward.status === 'ready' ? 'good' : forward.status === 'error' ? 'bad' : forward.status === 'stopped' ? '' : 'warn');
+
+// A session (a port forward, an exec terminal, a followed log) opened before the kubeconfig made its
+// context name point at another cluster keeps its connection to the old one; the server marks it.
+export const serverChangedTitle = 'Still on the previous cluster';
+export const serverChangedText = (context, next) => `The kubeconfig now points ${context} at another cluster. This is still connected to the cluster ${context} pointed at before. ${next}`;

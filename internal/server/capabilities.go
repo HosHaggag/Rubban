@@ -72,6 +72,11 @@ type Lifecycle interface {
 	TrackRun(cancel context.CancelFunc) func()
 }
 
+// Identities tells a long-lived session when its context name came to mean another server.
+type Identities interface {
+	ServerMoved(kubeContext string) <-chan struct{}
+}
+
 // ArgoCDPresence answers whether a cluster has Argo CD installed.
 type ArgoCDPresence interface {
 	HasArgoCD(ctx context.Context, kubeContext string) bool

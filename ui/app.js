@@ -25,7 +25,7 @@ import { createProblemStore } from './problems.js';
 import { kindLabel } from './problems-rules.js';
 import { searchContexts, groupByKind, resultDetail, searchable } from './search.js';
 import { permissionText, scopeText, groupByFeature, asText, summary } from './access.js';
-import { createForwardsPoller, statusText, statusLevel } from './forwards.js';
+import { createForwardsPoller, serverChangedText, serverChangedTitle, statusText, statusLevel } from './forwards.js';
 import { healthTone, healthFacets } from './health.js';
 import { volumeFill } from './volumes-core.js';
 import { createStaging, stage, partialList } from './feed-staging.js';
@@ -1621,7 +1621,8 @@ async function forwardsPage() {
   const restart = forward => task(async () => { await post(`/api/forwards/${encodeURIComponent(forward.id)}/restart`, {}); toast('Port forward restarted.'); load(); });
   const openForward = (forward, scheme = 'http') => openExternalLink(`${scheme}://localhost:${forward.localPort}`);
   const clusterCell = context => { const meta = infoFor(context); const mark = el('span', { class: 'tab-cluster', style: `color:${meta.color}` }, clusterIcon(meta.icon)); return el('span', { class: 'cluster-cell', title: context }, mark, meta.label); };
-  const statusCell = r => el('span', { class: 'forward-status' }, badge(statusText(r), statusLevel(r)), r.status === 'error' ? button('Restart', restart(r), 'compact quiet') : null);
+  const statusCell = r => el('span', { class: 'forward-status' }, badge(statusText(r), statusLevel(r)), r.status === 'error' ? button('Restart', restart(r), 'compact quiet') : null,
+    r.serverChanged ? el('span', { class: 'forward-moved', role: 'note', title: serverChangedText(r.context, 'Restart it to reach the new one.') }, badge(serverChangedTitle, 'warn'), button('Restart', restart(r), 'compact quiet')) : null);
   const view = table([], [
     { id: 'status', title: 'Status', locked: true, render: statusCell, sort: r => r.status },
     { id: 'name', title: 'Name', class: 'name', locked: true, render: r => r.name, sort: r => r.name },
@@ -1632,11 +1633,13 @@ async function forwardsPage() {
     { id: 'link', title: 'Open', render: r => (r.status === 'ready' && r.localPort ? link(`http://localhost:${r.localPort}`, () => openForward(r)) : '—') },
     { id: 'age', title: 'Started', render: r => (r.createdAt ? `${age(r.createdAt)} ago` : '—'), sort: r => -(new Date(r.createdAt).getTime() || 0) },
     { id: 'error', title: 'Details', class: 'wrap', hidden: true, render: r => r.error || '—' },
-  ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, placeholder: 'Filter forwards…', empty: 'No port forwards. Open a pod or service and choose Port forward.',
+  ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}|${r.serverChanged ? 1 : 0}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, placeholder: 'Filter forwards…', empty: 'No port forwards. Open a pod or service and choose Port forward.',
     menu: r => [{ icon: '↗', label: 'Open in browser', action: () => openForward(r), disabled: r.status !== 'ready' }, { icon: '↗', label: 'Open with HTTPS', action: () => openForward(r, 'https'), disabled: r.status !== 'ready' }, { icon: '⧉', label: 'Copy address', action: task(async () => { await navigator.clipboard.writeText(`http://localhost:${r.localPort}`); toast('Copied to clipboard.'); }) }, { icon: '↻', label: 'Restart', action: restart(r) }, '-', { icon: '■', label: 'Stop', danger: true, action: stop(r) }],
     bulk: (items, clear) => button(`Stop ${items.length}`, task(async () => { for (const item of items) await api(`/api/forwards/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {}); clear(); load(); }), 'danger compact') });
-  root.append(view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
-  async function load() { try { const response = await get('/api/forwards', {}, { signal }); view.update(response.items || []); forwardsPoller.observe(response.items || []); } catch (error) { if (!signal.aborted) toast(error.message, true); } }
+  const movedNote = el('div', { class: 'callout warn hidden', role: 'status' });
+  root.append(movedNote, view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
+  const noteMoved = items => { const moved = [...new Set(items.filter(r => r.serverChanged).map(r => r.context))]; movedNote.classList.toggle('hidden', !moved.length); movedNote.textContent = moved.length ? serverChangedText(moved.join(', '), `Forwards marked “${serverChangedTitle}” still reach it; restart them to reach the new one.`) : ''; };
+  async function load() { try { const response = await get('/api/forwards', {}, { signal }); view.update(response.items || []); noteMoved(response.items || []); forwardsPoller.observe(response.items || []); } catch (error) { if (!signal.aborted) toast(error.message, true); } }
   await load();
   if (signal.aborted) return root;
   const timer = setInterval(load, 3000); signal.addEventListener('abort', () => clearInterval(timer), { once: true });

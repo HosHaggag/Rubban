@@ -283,3 +283,42 @@ func TestIdentityPollReadsAChangeOnceTheFilesHoldStill(t *testing.T) {
 		t.Fatalf("a file that held still for one poll was not read (%d reads)", n)
 	}
 }
+
+// K1: sessions that stay connected learn when their context name comes to mean another server, and
+// only then: not on the first reading, not on new credentials for the same server.
+func TestServerMovedClosesOnlyWhenTheServerChanges(t *testing.T) {
+	var server, token atomic.Value
+	server.Store("https://a")
+	token.Store("t1")
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", Runner: func(context.Context, string, []string, RunOptions) (Result, error) {
+		return Result{Stdout: fmt.Sprintf(`{"contexts":[{"name":"a","context":{"cluster":"c","user":"u"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[{"name":"u","user":{"token":%q}}]}`, server.Load(), token.Load())}, nil
+	}})
+	defer b.Close()
+	closed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+	ctx := context.Background()
+	early := b.ServerMoved("a")
+	b.checkIdentities(ctx, true)
+	if closed(early) {
+		t.Fatal("the first reading has nothing to compare with")
+	}
+	token.Store("t2")
+	b.checkIdentities(ctx, true)
+	if closed(early) {
+		t.Fatal("new credentials for the same server are not another cluster")
+	}
+	server.Store("https://b")
+	b.checkIdentities(ctx, true)
+	if !closed(early) {
+		t.Fatal("a session opened before the server changed must be told")
+	}
+	if closed(b.ServerMoved("a")) {
+		t.Fatal("a session opened after the change is connected to the new server")
+	}
+}

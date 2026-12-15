@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -553,5 +554,37 @@ func TestConcurrentConsoleOpensShareOneKubectl(t *testing.T) {
 	wg.Wait()
 	if n := spawner.count(); n != 1 {
 		t.Fatalf("%d kubectl port-forwards for one console", n)
+	}
+}
+
+// K1: a forward started before the context name came to mean another server is marked, not stopped;
+// restarting it reaches the new server and clears the mark.
+func TestForwardIsMarkedWhenItsContextNowMeansAnotherServer(t *testing.T) {
+	var serverURL atomic.Value
+	serverURL.Store("https://a")
+	f, spawner := fwdFixture(t, func(args []string, _ server.RunOptions) server.Result {
+		if len(args) >= 2 && args[0] == "config" && args[1] == "view" {
+			return servertest.Out(fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[]}`, serverURL.Load()), 0)
+		}
+		return servertest.Out("", 0)
+	})
+	f.Get("/api/contexts")
+	created := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18081, "remotePort": 80})
+	id, _ := created.Value["id"].(string)
+	spawner.child(0).say("Forwarding from 127.0.0.1:18081 -> 80\n")
+	f.Get("/api/contexts")
+	if v := fwdItem(t, f, id); v["serverChanged"] != nil {
+		t.Fatalf("nothing changed, yet %v", v)
+	}
+	serverURL.Store("https://b")
+	f.Get("/api/contexts")
+	if v := fwdItem(t, f, id); v["serverChanged"] != true || v["status"] != "ready" {
+		t.Fatalf("the forward must keep running and be marked, got %v", v)
+	}
+	if r := f.Post("/api/forwards/"+id+"/restart", map[string]any{}); r.Status != 200 {
+		t.Fatalf("restart %d %v", r.Status, r.Value)
+	}
+	if v := fwdItem(t, f, id); v["serverChanged"] != nil {
+		t.Fatalf("a restarted forward reaches the new server, got %v", v)
 	}
 }

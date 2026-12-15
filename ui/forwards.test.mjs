@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeCount, createForwardsPoller, statusText, statusLevel } from './forwards.js';
+import { activeCount, createForwardsPoller, serverChangedText, statusText, statusLevel } from './forwards.js';
 
 test('only running forwards are counted', () => {
   assert.equal(activeCount([{ status: 'ready' }, { status: 'starting' }, { status: 'error' }, { status: 'stopped' }]), 2);
@@ -38,4 +38,11 @@ test('status text', () => {
   assert.equal(statusText({ status: 'error' }), 'error: the forward stopped');
   assert.equal(statusText({ status: 'starting', restarts: 1 }), 'starting · restarted 1×');
   assert.equal(statusLevel({ status: 'error' }), 'bad');
+});
+
+test('a session left on the previous cluster says which name moved and what to do', () => {
+  const text = serverChangedText('prod', 'Restart it to reach the new one.');
+  assert.match(text, /points prod at another cluster/);
+  assert.match(text, /still connected to the cluster prod pointed at before/);
+  assert.ok(text.endsWith('Restart it to reach the new one.'));
 });

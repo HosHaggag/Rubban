@@ -39,6 +39,7 @@ type Backend interface {
 	server.Processes
 	server.Children
 	server.Host
+	server.Identities
 }
 
 var fwdReadyRE = regexp.MustCompile(`Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+)`)
@@ -74,8 +75,9 @@ type portForward struct {
 	startedAt  time.Time // when the current child was launched
 	readyAt    time.Time // when the current child became ready
 	timer      *time.Timer
-	probe      bool // check that the local port is free before the first launch (restored forwards)
-	restarting bool // a manual restart is in progress
+	probe      bool            // check that the local port is free before the first launch (restored forwards)
+	restarting bool            // a manual restart is in progress
+	moved      <-chan struct{} // closed once the context name means another server than at launch
 }
 
 func (f *portForward) active() bool { return f.status == "starting" || f.status == "ready" }
@@ -193,6 +195,9 @@ type fwdView struct {
 	LastError  string `json:"lastError,omitempty"`
 	Keep       bool   `json:"keep"`
 	StartedAt  string `json:"startedAt,omitempty"`
+	// ServerChanged: the context name now points at another server; this kubectl is still
+	// connected to the one it was started against.
+	ServerChanged bool `json:"serverChanged,omitempty"`
 }
 
 // viewLocked requires s.mu.
@@ -202,6 +207,13 @@ func (s *fwdState) viewLocked(f *portForward) fwdView {
 		Restarts: f.restarts, Retrying: f.retrying, LastError: f.lastError, Keep: f.keep}
 	if !f.startedAt.IsZero() {
 		v.StartedAt = f.startedAt.UTC().Format("2006-01-02T15:04:05.000Z")
+	}
+	if f.moved != nil && f.active() {
+		select {
+		case <-f.moved:
+			v.ServerChanged = true
+		default:
+		}
 	}
 	for _, c := range s.console {
 		if c.forward.id == f.id {
@@ -299,6 +311,7 @@ func (s *fwdState) launchLocked(f *portForward) {
 	b := s.b
 	f.gen++
 	gen := f.gen
+	f.moved = b.ServerMoved(f.spec.Context)
 	if f.child != nil {
 		// Never leave a kubectl behind that holds the local port.
 		old := f.child

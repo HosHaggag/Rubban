@@ -72,7 +72,20 @@ func serveTerminal(b Backend, w http.ResponseWriter, r *http.Request) {
 		s.fail(code, reason, err)
 		return
 	}
+	if kubeContext := query["context"]; s.plan.remote && kubeContext != "" {
+		go s.noteServerMoved(kubeContext)
+	}
 	s.interact()
+}
+
+// noteServerMoved tells the dock when the session's context name comes to mean another server: the
+// exec or attach stays connected to the cluster it was opened against.
+func (s *terminalSession) noteServerMoved(kubeContext string) {
+	select {
+	case <-s.b.ServerMoved(kubeContext):
+		s.send(map[string]any{"type": "moved", "context": kubeContext})
+	case <-s.ctx.Done():
+	}
 }
 
 func (s *terminalSession) send(v any) { _ = server.SendWS(s.ctx, s.conn, v) }

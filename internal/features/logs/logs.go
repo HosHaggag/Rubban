@@ -5,6 +5,7 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,7 @@ type Backend interface {
 	server.Credentials
 	server.Processes
 	server.Children
+	server.Identities
 	RunnerInjected() bool
 }
 
@@ -139,6 +141,17 @@ func init() {
 	server.RegisterStream("/api/logs", func(b *server.Backend, w http.ResponseWriter, r *http.Request) { serveLogs(b, w, r) })
 }
 
+// noteServerMoved sends a control frame when the stream's context name comes to mean another server:
+// the kubectl following the logs stays connected to the cluster it was started against.
+func noteServerMoved(b Backend, conn *websocket.Conn, ctx context.Context, kubeContext string) {
+	select {
+	case <-b.ServerMoved(kubeContext):
+		data, _ := json.Marshal(map[string]any{"type": "moved", "context": kubeContext})
+		_ = conn.Write(ctx, websocket.MessageBinary, data)
+	case <-ctx.Done():
+	}
+}
+
 func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 	conn, err := b.AcceptWS(w, r)
 	if err != nil {
@@ -155,6 +168,9 @@ func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 		if len(v) > 0 {
 			query[k] = v[len(v)-1]
 		}
+	}
+	if kubeContext := query["context"]; kubeContext != "" && query["follow"] == "true" {
+		go noteServerMoved(b, conn, ctx, kubeContext)
 	}
 	// A selector follows every pod of the workload, new ones included.
 	if query["selector"] != "" {

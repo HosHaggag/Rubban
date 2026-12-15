@@ -66,6 +66,7 @@ type Backend interface {
 	server.Credentials
 	server.Processes
 	server.Host
+	server.Identities
 }
 
 // terminalState is a Backend's terminal bookkeeping, found through stateOf.

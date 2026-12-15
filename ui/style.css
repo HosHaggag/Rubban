@@ -439,6 +439,8 @@ td.mono-cell{font-family:var(--mono);font-variant-ligatures:none;font-size:11px;
 .dock-tab-icon{font:600 10px var(--mono);font-variant-ligatures:none;color:var(--accent-text);width:16px;text-align:center}
 .dock-tab-icon.logs{color:var(--info)}
 .dock-tab-title{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dock-tab-moved{color:var(--warn);font-weight:700;flex:none}
+.dock-moved{margin:6px 8px 0;flex:none}
 .dock-tab-state{width:6px;height:6px;border-radius:50%;background:var(--line-strong);flex:none}
 .dock-tab-state.good{background:var(--good)}.dock-tab-state.pending{background:var(--warn)}.dock-tab-state.bad{background:var(--bad)}.dock-tab-state.done{background:var(--line-strong)}
 .dock-tab-close{background:transparent;border:0;color:var(--dim);padding:2px 4px;font-size:13px;line-height:1}

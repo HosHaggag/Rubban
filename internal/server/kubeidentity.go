@@ -31,6 +31,8 @@ type identityBook struct {
 	stamp   string                     // the files as of the last reading
 	pending string                     // a newer stamp seen once, read when it holds for another poll
 	prints  map[string]contextIdentity // nil until the first reading
+	movedMu sync.Mutex                 // guards moved alone, so ServerMoved never waits for a reading
+	moved   map[string]chan struct{}   // closed when the server behind the name changes (ServerMoved)
 }
 
 // contextIdentity is what a context name resolves to, as two digests: the server (the context entry
@@ -173,14 +175,42 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	}
 	now := contextPrints(doc)
 	moved, refreshed := changedContexts(book.prints, now)
+	old := book.prints
 	book.stamp, book.prints = stamp, now
 	for _, name := range moved {
+		if _, had := old[name]; had {
+			book.movedMu.Lock()
+			if ch := book.moved[name]; ch != nil {
+				close(ch)
+				delete(book.moved, name)
+			}
+			book.movedMu.Unlock()
+		}
 		b.forgetContext(name)
 	}
 	for _, name := range refreshed {
 		b.reconnectContext(name)
 	}
 	return moved
+}
+
+// ServerMoved returns a channel that is closed once the server behind a context name is no longer
+// the one it is now: another cluster, or the name gone from the kubeconfig. New credentials for
+// the same server do not close it. A session that stays connected (an exec terminal, a log stream,
+// a port forward) takes it when it opens and tells the user when it closes.
+func (b *Backend) ServerMoved(kubeContext string) <-chan struct{} {
+	book := &b.identities
+	book.movedMu.Lock()
+	defer book.movedMu.Unlock()
+	if book.moved == nil {
+		book.moved = map[string]chan struct{}{}
+	}
+	ch := book.moved[kubeContext]
+	if ch == nil {
+		ch = make(chan struct{})
+		book.moved[kubeContext] = ch
+	}
+	return ch
 }
 
 // watchIdentities checks the kubeconfig files every interval (default 3 seconds) until the backend
