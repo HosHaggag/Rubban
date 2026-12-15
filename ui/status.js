@@ -11,6 +11,9 @@ export function statusOf(item) {
   if (problem) return [problem, /BackOff|Err|Error|OOMKilled|Invalid/.test(problem) ? 'bad' : 'warn'];
   if (item.status?.phase === 'Running' && containers.length && containers.some(c => !c.ready)) return ['Running · not ready', 'warn'];
   if (item.status?.phase) return [item.status.phase, ['Running', 'Active', 'Bound', 'Succeeded', 'Available'].includes(item.status.phase) ? 'good' : ['Failed', 'Lost'].includes(item.status.phase) ? 'bad' : 'warn'];
+  // A node (it has nodeInfo) in the words of the Nodes list: "NodeStatusUnknown" in amber said less, and
+  // more mildly, than the red "NotReady · no heartbeat" beside it.
+  if (ready && ready.type === 'Ready' && item.status?.nodeInfo) return ready.status === 'True' ? ['Ready', 'good'] : [ready.status === 'Unknown' ? 'NotReady · no heartbeat' : 'NotReady', 'bad'];
   if (ready) return [ready.status === 'True' ? 'Ready' : ready.reason || 'Not ready', ready.status === 'True' ? 'good' : 'warn'];
   if (item.spec?.suspend) return ['Suspended', 'warn'];
   if (item.status?.health?.status) return [item.status.health.status, item.status.health.status === 'Healthy' ? 'good' : 'warn'];
