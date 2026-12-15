@@ -91,6 +91,7 @@ type Server struct {
 	metrics         bool                  // serve metrics.k8s.io and the self reviews (SeedCluster)
 	summaries       map[string]Object     // node -> kubelet summary with volumes (SeedIncidents)
 	charts          bool                  // serve the chart repository at ChartsPath (SeedGitOps)
+	token           string                // RequireToken: the bearer token every request must carry
 }
 
 // New starts the server on a random loopback port.
@@ -111,6 +112,29 @@ func NewOn(addr string) (*Server, error) {
 	s.Server.Listener = listener
 	s.Server.Start()
 	return s, nil
+}
+
+// NewOnTLS is NewOn with HTTPS (a self-signed certificate, so clients skip verification): client-go
+// only runs exec credential plugins and sends tokens the way it does against a real cluster.
+func NewOnTLS(addr string) (*Server, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	s := newServer()
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.handle))
+	s.Server.Listener = listener
+	s.Server.StartTLS()
+	return s, nil
+}
+
+// RequireToken makes every Kubernetes request without "Authorization: Bearer <token>" answer 401
+// Unauthorized, as an API server does for expired or missing credentials. "" turns it off. The
+// request log and the chart repository stay open.
+func (s *Server) RequireToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
 }
 
 func newServer() *Server {
@@ -176,7 +200,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.reqLog = append([]Recorded(nil), s.reqLog[len(s.reqLog)-maxRequests/2:]...)
 	}
 	legacy := s.legacy
+	token := s.token
 	s.mu.Unlock()
+	if token != "" && r.Header.Get("Authorization") != "Bearer "+token {
+		send(w, 401, Object{"kind": "Status", "apiVersion": "v1", "status": "Failure", "code": 401, "reason": "Unauthorized", "message": "Unauthorized"})
+		return
+	}
 	path := r.URL.Path
 	verbs := []any{"get", "list", "watch", "create", "delete"}
 	if m := evictRE.FindStringSubmatch(path); m != nil && r.Method == http.MethodPost {

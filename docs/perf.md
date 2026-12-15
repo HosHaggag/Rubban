@@ -68,6 +68,15 @@ rollback) is finished a moment later as the Argo CD controller would. With `-var
 ingress-nginx is one revision ahead on chart 4.12.0, cert-manager is missing, storefront targets
 v1.9.0-rc.1 and there is an extra Application, preview-env.
 
+### Credentials (`-tls`, `-token`)
+
+`-tls` serves HTTPS with a self-signed certificate (the kubeconfig it writes sets
+`insecure-skip-tls-verify`); kubectl runs exec credential plugins only against HTTPS servers, so
+this is the way to see what Rubban does when a sign-in plugin fails. `-token T` answers 401
+Unauthorized to every request without `Authorization: Bearer T` (the kubeconfig carries the token),
+so a second context on the same server with another token, or none, behaves like expired
+credentials. The request log and the chart repository stay open.
+
 Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
 apply`/`diff` can be tried against it: create, replace, merge and strategic merge patches (lists of
 named items merged by name), server-side apply, delete, `dryRun=All`, aggregated discovery with its

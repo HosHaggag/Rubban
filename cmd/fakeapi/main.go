@@ -30,6 +30,8 @@ func main() {
 	ctxName := flag.String("context", "fakeapi", "name of the context (and its cluster and user) in the kubeconfig; two servers with different names can share one KUBECONFIG list")
 	variant := flag.String("variant", "", "\"staging\": the drift a staging twin has against a server seeded the same way (image tags, replicas, a missing app, a ConfigMap)")
 	gitops := flag.Bool("gitops", false, "also serve Helm releases (platform namespace), Argo CD with Applications (argocd namespace) and a chart repository at /_fakeapi/charts/")
+	useTLS := flag.Bool("tls", false, "serve HTTPS with a self-signed certificate (the kubeconfig skips verification), so client-go runs exec credential plugins as against a real cluster")
+	token := flag.String("token", "", "answer 401 Unauthorized to every request without this bearer token (the kubeconfig carries it), to try expired or wrong credentials")
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
 	pageDelay := flag.Duration("page-delay", 0, "extra time every list page after the first takes, like a loaded API server (e.g. 150ms)")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
@@ -38,19 +40,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-context: lowercase letters, digits and dashes only")
 		os.Exit(2)
 	}
+	if !regexp.MustCompile(`^[A-Za-z0-9._-]*$`).MatchString(*token) {
+		fmt.Fprintln(os.Stderr, "-token: letters, digits, dots, dashes and underscores only")
+		os.Exit(2)
+	}
 	if *printIncidents {
 		out, _ := json.MarshalIndent(livetest.Incidents, "", "  ")
 		fmt.Println(string(out))
 		return
 	}
 
-	server, err := livetest.NewOn(*addr)
+	newOn := livetest.NewOn
+	if *useTLS {
+		newOn = livetest.NewOnTLS
+	}
+	server, err := newOn(*addr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	server.SetPageSize(500)
 	server.SetPageDelay(*pageDelay)
+	server.RequireToken(*token)
 	// Keep the watch history bounded: churn would otherwise grow it by every change, all night.
 	server.SetHistoryLimit(1000)
 	livetest.SeedPods(server, *pods, *namespaces)
@@ -80,13 +91,20 @@ func main() {
 	fmt.Printf("fake API server: %s (%d pods in %d namespaces, %d changes/s; %s)\n", server.BaseURL(), *pods, *namespaces, *churn, what)
 
 	if *kubeconfig != "" {
+		insecure, user := "", ""
+		if *useTLS {
+			insecure = "\n    insecure-skip-tls-verify: true"
+		}
+		if *token != "" {
+			user = "token: " + *token
+		}
 		content := fmt.Sprintf(`apiVersion: v1
 kind: Config
 current-context: %[1]s
 clusters:
 - name: %[1]s
   cluster:
-    server: %[2]s
+    server: %[2]s%[3]s
 contexts:
 - name: %[1]s
   context:
@@ -94,8 +112,8 @@ contexts:
     user: %[1]s
 users:
 - name: %[1]s
-  user: {}
-`, *ctxName, server.BaseURL())
+  user: {%[4]s}
+`, *ctxName, server.BaseURL(), insecure, user)
 		path, _ := filepath.Abs(*kubeconfig)
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
