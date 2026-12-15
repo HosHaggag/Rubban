@@ -346,6 +346,8 @@ tr.table-spacer:hover td{background:transparent}
 .editor{font:11.5px/1.65 var(--mono);font-variant-ligatures:none;tab-size:2;width:100%;resize:vertical;min-height:340px;white-space:pre;background:var(--well);color:var(--cell);border-color:var(--line-strong);padding:12px;border-radius:var(--radius)}
 .output{white-space:pre-wrap;word-break:break-word;background:var(--well);border:1px solid var(--line);border-radius:var(--radius);font:11px/1.7 var(--mono);font-variant-ligatures:none;color:var(--cell);padding:12px;max-height:340px;overflow:auto}
 .output:empty{display:none}
+/* A form's error, under its button: the reason in the error colour, said once (no toast as well). */
+.output.error{color:var(--bad-text);border-color:color-mix(in srgb,var(--bad) 50%,transparent)}
 
 /* Forms and dialogs */
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
