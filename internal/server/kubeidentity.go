@@ -169,9 +169,7 @@ func (b *Backend) watchIdentities(done <-chan struct{}, interval time.Duration) 
 // live layer, the credential state, and the features' caches (their Forget hooks).
 func (b *Backend) forgetContext(name string) {
 	b.live.Forget(name)
-	b.auth.mu.Lock()
-	delete(b.auth.state, name)
-	b.auth.mu.Unlock()
+	b.forgetAuth(name)
 	for _, h := range hooks {
 		if h.Forget != nil {
 			h.Forget(b, name)

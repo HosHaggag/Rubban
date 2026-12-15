@@ -46,6 +46,19 @@ var authRules = []struct {
 	{regexp.MustCompile(`(?m)^\s*Unauthorized\s*$|\(Unauthorized\)|You must be logged in to the server`), "unauthorized", ""},
 }
 
+// promptedRE matches kubectl asking for a user name or password, which it does for a context whose
+// user has no credentials at all; with stdin closed it then fails with a bare "error: EOF".
+var promptedRE = regexp.MustCompile(`Please enter (Username|Password)`)
+
+// noCredentials is the message for such a context, instead of "error: EOF".
+func noCredentials(kubeContext string) string {
+	who := "This context"
+	if kubeContext != "" {
+		who = "“" + kubeContext + "”"
+	}
+	return who + " has no credentials: its user in the kubeconfig has no token, client certificate or sign-in command, so kubectl asked for a user name and password. Add credentials to that user in the kubeconfig (or import a kubeconfig that has them), then retry."
+}
+
 // knownPlugins maps an exec command (without directory or .exe) to the plugin name the API reports.
 var knownPlugins = map[string]string{
 	"gke-gcloud-auth-plugin": "gke-gcloud-auth-plugin",

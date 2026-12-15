@@ -130,6 +130,9 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 		if r := []rune(detail); len(r) > 2000 {
 			detail = string(r[:2000])
 		}
+		if promptedRE.MatchString(out.text()) || promptedRE.MatchString(errOut.text()) {
+			return nil, &live.Error{Status: 502, Message: noCredentials(kubeContext)}
+		}
 		return nil, &live.Error{Status: 502, Message: "Cluster connection failed: " + detail}
 	case <-ctx.Done():
 		proxy.Stop()

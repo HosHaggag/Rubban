@@ -229,6 +229,9 @@ func (b *Backend) Run(ctx context.Context, command string, args []string, opts R
 		if detail != "" {
 			msg += ": " + detail
 		}
+		if promptedRE.MatchString(res.Stdout) || promptedRE.MatchString(res.Stderr) {
+			msg = noCredentials(contextOfArgs(args))
+		}
 		p := apierr.New(msg, 502)
 		if failure, ok := classifyAuthFailure(detail); ok {
 			p.Code, p.Plugin = "credentials", failure.Plugin

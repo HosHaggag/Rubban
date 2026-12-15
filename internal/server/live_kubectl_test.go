@@ -136,3 +136,21 @@ func asLiveError(err error, target **live.Error) bool {
 	}
 	return false
 }
+
+// T-022: a context whose user has no credentials makes kubectl prompt for a user name and read the end
+// of its closed stdin; the user gets what is wrong instead of "error: EOF", from the proxy and from a
+// plain kubectl command alike.
+func TestNoCredentialsPromptIsExplained(t *testing.T) {
+	kubectl, _, _ := lvFakeKubectl(t, "printf 'Please enter Username: '\necho 'error: EOF' >&2\nexit 1\n")
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: kubectl})
+	defer b.Close()
+	_, err := kubectlProxyStarter{b}.Start(context.Background(), "no-credentials")
+	var le *live.Error
+	if !asLiveError(err, &le) || !strings.Contains(le.Message, "“no-credentials” has no credentials") || strings.Contains(le.Message, "EOF") {
+		t.Fatalf("proxy: %#v", err)
+	}
+	_, err = b.Kube(context.Background(), []string{"--context=no-credentials", "get", "namespaces"}, RunOptions{})
+	if err == nil || !strings.Contains(err.Error(), "“no-credentials” has no credentials") || strings.Contains(err.Error(), "EOF") {
+		t.Fatalf("kubectl: %v", err)
+	}
+}
