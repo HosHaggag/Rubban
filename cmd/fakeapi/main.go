@@ -31,6 +31,7 @@ func main() {
 	variant := flag.String("variant", "", "\"staging\": the drift a staging twin has against a server seeded the same way (image tags, replicas, a missing app, a ConfigMap)")
 	gitops := flag.Bool("gitops", false, "also serve Helm releases (platform namespace), Argo CD with Applications (argocd namespace) and a chart repository at /_fakeapi/charts/")
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
+	pageDelay := flag.Duration("page-delay", 0, "extra time every list page after the first takes, like a loaded API server (e.g. 150ms)")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
 	flag.Parse()
 	if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`).MatchString(*ctxName) {
@@ -49,6 +50,7 @@ func main() {
 		os.Exit(1)
 	}
 	server.SetPageSize(500)
+	server.SetPageDelay(*pageDelay)
 	// Keep the watch history bounded: churn would otherwise grow it by every change, all night.
 	server.SetHistoryLimit(1000)
 	livetest.SeedPods(server, *pods, *namespaces)

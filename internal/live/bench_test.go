@@ -118,7 +118,7 @@ func (l *countingListener) Fatal(error) {}
 // BenchmarkFlush delivers a coalesced batch of 50 upserts to one subscriber.
 func BenchmarkFlush(b *testing.B) {
 	w := benchWatch()
-	w.listeners[&listenerEntry{&countingListener{synced: make(chan struct{})}}] = struct{}{}
+	w.listeners[&listenerEntry{l: &countingListener{synced: make(chan struct{})}}] = struct{}{}
 	events := make([]Object, 50)
 	for i, line := range podEvents(50, "MODIFIED") {
 		v, _ := decodeJSON(line)

@@ -147,7 +147,22 @@ func collectionPath(t Resource, namespace string) string {
 	return root + scoped + "/" + t.Name
 }
 
-type listenerEntry struct{ l Listener }
+// PageListener is a Listener that can show the first list while it arrives: Begin, one Page per list
+// page as soon as it is decoded (remaining is the server's remainingItemCount after that page, or 0
+// when it gives none), then Synced. A listener that subscribes after Begin gets Reset as before, and a
+// later list (after the watch was lost) arrives as Changes, as for every Listener.
+type PageListener interface {
+	Listener
+	Begin()
+	Page(items []Object, remaining int64)
+	Synced(resourceVersion string, count int)
+}
+
+// listenerEntry is one subscriber; streamed is the list generation it received Begin for.
+type listenerEntry struct {
+	l        Listener
+	streamed uint64
+}
 
 // ResourceWatch is one shared LIST + WATCH stream for a resource, namespace and selector set.
 type ResourceWatch struct {
@@ -171,6 +186,7 @@ type ResourceWatch struct {
 	items           *omap[Object]
 	resourceVersion string
 	synced          bool
+	listGen         uint64 // counts list() calls, so a stream from a failed list is not finished by the next
 	mode            string
 	status          Status
 	stopped         bool
@@ -217,7 +233,7 @@ func (w *ResourceWatch) subscribe(l Listener) (func(), bool) {
 		w.lingerTimer.Stop()
 		w.lingerTimer = nil
 	}
-	entry := &listenerEntry{l}
+	entry := &listenerEntry{l: l}
 	w.listeners[entry] = struct{}{}
 	status := w.status
 	call(func() { l.Status(status) })
@@ -430,7 +446,11 @@ func (w *ResourceWatch) list(lease *Lease) error {
 	ctx := w.newAbort()
 	items := newOmap[Object]()
 	token, resourceVersion := "", ""
-	for {
+	w.mu.Lock()
+	w.listGen++
+	gen, first := w.listGen, !w.synced
+	w.mu.Unlock()
+	for pageIndex := 0; ; pageIndex++ {
 		query := append([]kv{{"limit", itoa(listPageSize)}}, w.selectorPairs()...)
 		if token != "" {
 			query = append(query, kv{"continue", token})
@@ -456,11 +476,26 @@ func (w *ResourceWatch) list(lease *Lease) error {
 		if kind == "" {
 			kind = w.target.Kind
 		}
-		for _, raw := range listOf(page["items"]) {
+		raws := listOf(page["items"])
+		var pageItems []Object
+		if first {
+			pageItems = make([]Object, 0, len(raws))
+		}
+		for _, raw := range raws {
 			item := Sanitize(listItem(page, kind, objOf(raw)), w.secret)
 			items.set(ItemKey(item), item)
+			if first {
+				pageItems = append(pageItems, item)
+			}
 		}
 		token = strOf(meta["continue"])
+		if first {
+			remaining := 0
+			if token != "" {
+				remaining = max(intOf(meta["remainingItemCount"]), 0)
+			}
+			w.streamPage(gen, pageItems, int64(remaining), pageIndex == 0)
+		}
 		if token == "" || w.isStopped() {
 			break
 		}
@@ -478,7 +513,15 @@ func (w *ResourceWatch) list(lease *Lease) error {
 		w.items = items
 		w.synced = true
 		snapshot := items.values()
-		w.emit(func(l Listener) { l.Reset(snapshot, resourceVersion) })
+		// Listeners that saw every page of this list only need to hear it is complete.
+		for entry := range w.listeners {
+			l := entry.l
+			if pl, ok := l.(PageListener); ok && entry.streamed == gen {
+				call(func() { pl.Synced(resourceVersion, len(snapshot)) })
+			} else {
+				call(func() { l.Reset(snapshot, resourceVersion) })
+			}
+		}
 	} else {
 		var upserts []Object
 		var deletes []string
@@ -507,6 +550,29 @@ func (w *ResourceWatch) list(lease *Lease) error {
 		w.setStatus("live", "Receiving live updates", 0)
 	}
 	return nil
+}
+
+// streamPage hands one page of the first list to the PageListeners: the first page starts their
+// stream (Begin); a listener that joined after it waits for Reset.
+func (w *ResourceWatch) streamPage(gen uint64, items []Object, remaining int64, begin bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped || w.synced {
+		return
+	}
+	for entry := range w.listeners {
+		pl, ok := entry.l.(PageListener)
+		if !ok {
+			continue
+		}
+		if begin {
+			entry.streamed = gen
+			call(pl.Begin)
+		}
+		if entry.streamed == gen {
+			call(func() { pl.Page(items, remaining) })
+		}
+	}
 }
 
 // listItem builds `{apiVersion: page.apiVersion, kind, ...raw}`.

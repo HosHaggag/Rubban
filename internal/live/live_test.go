@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1220,4 +1221,79 @@ func TestALingerExpiryThatFiresAsSomeoneSubscribesKeepsTheWatch(t *testing.T) {
 	}
 	h.api.Put("ADDED", configMap("b"))
 	again.next(t, pos, isKind("changes"))
+}
+
+// pageRecorder is a recorder that takes the first list page by page.
+type pageRecorder struct{ recorder }
+
+func (r *pageRecorder) Begin() { r.add(event{kind: "begin"}) }
+func (r *pageRecorder) Page(items []Object, remaining int64) {
+	r.add(event{kind: "page", items: items, rv: strconv.FormatInt(remaining, 10)})
+}
+func (r *pageRecorder) Synced(rv string, count int) {
+	r.add(event{kind: "synced", rv: rv, items: make([]Object, count)})
+}
+
+// The first list reaches a PageListener page by page while the next page is still being served; a
+// listener that joins during the list, paged or not, gets the whole list as Reset at the end.
+func TestFirstListIsStreamedPageByPage(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		h.api.Put("ADDED", configMap(name))
+	}
+	h.api.SetPageSize(2)
+	release := h.api.HoldPages(true)
+	paged := &pageRecorder{}
+	unsub, err := h.live.Watch(context.Background(), "fake", "configmaps", "default", paged, WatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+	_, pos := paged.next(t, 0, isKind("begin"))
+	page, pos := paged.next(t, pos, isKind("page"))
+	if len(page.items) != 2 || page.rv != "3" {
+		t.Fatalf("first page %d items, remaining %s", len(page.items), page.rv)
+	}
+	// The second page is held by the server: nothing more has arrived, and a late subscriber waits.
+	late, unsubLate := h.watch("configmaps", "default", WatchOptions{})
+	defer unsubLate()
+	latePaged := &pageRecorder{}
+	unsubLatePaged, err := h.live.Watch(context.Background(), "fake", "configmaps", "default", latePaged, WatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubLatePaged()
+	time.Sleep(50 * time.Millisecond)
+	if _, ok := paged.find(func(e event) bool { return e.kind == "synced" || e.kind == "reset" }); ok {
+		t.Fatal("synced before the rest of the list was served")
+	}
+	if _, ok := late.find(isKind("reset")); ok {
+		t.Fatal("a late subscriber got a partial reset")
+	}
+	release <- struct{}{}
+	page, pos = paged.next(t, pos, isKind("page"))
+	if len(page.items) != 2 || page.rv != "1" {
+		t.Fatalf("second page %d items, remaining %s", len(page.items), page.rv)
+	}
+	release <- struct{}{}
+	page, pos = paged.next(t, pos, isKind("page"))
+	if len(page.items) != 1 || page.rv != "0" {
+		t.Fatalf("last page %d items, remaining %s", len(page.items), page.rv)
+	}
+	synced, _ := paged.next(t, pos, isKind("synced"))
+	if len(synced.items) != 5 || synced.rv == "" {
+		t.Fatalf("synced %+v", synced)
+	}
+	if _, ok := paged.find(isKind("reset")); ok {
+		t.Fatal("a listener that saw every page also got a reset")
+	}
+	for name, r := range map[string]*recorder{"plain": late, "paged": &latePaged.recorder} {
+		reset, _ := r.next(t, 0, isKind("reset"))
+		if len(reset.items) != 5 {
+			t.Fatalf("%s late subscriber reset has %d items", name, len(reset.items))
+		}
+		if _, ok := r.find(func(e event) bool { return e.kind == "page" || e.kind == "begin" }); ok {
+			t.Fatalf("%s late subscriber got pages", name)
+		}
+	}
 }

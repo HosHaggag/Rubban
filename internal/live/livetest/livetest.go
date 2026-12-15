@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Object is a Kubernetes object.
@@ -82,6 +83,8 @@ type Server struct {
 	legacy          bool
 	evictStatus     int
 	pageSize        int
+	holdPages       chan struct{}
+	pageDelay       time.Duration
 	extra           map[string]registered // plural -> kind added with Register
 	historyLimit    int                   // 0 = keep every event
 	historyFloor    int                   // resourceVersion of the newest event dropped from history
@@ -333,7 +336,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	matching = sorted
 	rv := s.rv
-	pageSize := s.pageSize
+	pageSize, hold, pageDelay := s.pageSize, s.holdPages, s.pageDelay
 	s.mu.Unlock()
 	if name != "" {
 		for _, o := range matching {
@@ -350,6 +353,20 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Lists are paginated so continue tokens are exercised.
+	if hold != nil && r.URL.Query().Get("continue") != "" {
+		select { // HoldPages: every page after the first waits for the test.
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if pageDelay > 0 && r.URL.Query().Get("continue") != "" {
+		select { // SetPageDelay: a slow API server.
+		case <-time.After(pageDelay):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	start, _ := strconv.Atoi(r.URL.Query().Get("continue"))
 	end := start + pageSize
 	if start > len(matching) {
@@ -371,6 +388,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	meta := Object{"resourceVersion": strconv.Itoa(rv)}
 	if end < len(matching) {
 		meta["continue"] = strconv.Itoa(end)
+		meta["remainingItemCount"] = len(matching) - end
 	}
 	apiVersion := strings.TrimPrefix(strings.TrimPrefix(info.prefix, "/apis/"), "/api/")
 	send(w, 200, Object{"kind": info.kind + "List", "apiVersion": apiVersion, "metadata": meta, "items": items})
@@ -560,6 +578,25 @@ func (s *Server) ForbidWatch(plural string, on bool) {
 func (s *Server) SetFail(plural string, status, n int) {
 	s.mu.Lock()
 	s.failNext[plural] = failure{status, n}
+	s.mu.Unlock()
+}
+
+// HoldPages makes every list page after the first wait for a value on the returned channel (one value
+// per page); false turns it off.
+func (s *Server) HoldPages(on bool) chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdPages = nil
+	if on {
+		s.holdPages = make(chan struct{})
+	}
+	return s.holdPages
+}
+
+// SetPageDelay makes every list page after the first take d longer, like a loaded API server.
+func (s *Server) SetPageDelay(d time.Duration) {
+	s.mu.Lock()
+	s.pageDelay = d
 	s.mu.Unlock()
 }
 

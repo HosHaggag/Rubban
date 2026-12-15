@@ -168,6 +168,29 @@ func (l watchListener) Reset(items []live.Object, resourceVersion string) {
 	l.s.send(kobj.Obj{"type": "synced", "resourceVersion": resourceVersion, "count": len(items)})
 }
 
+// Begin, Page and Synced stream the first list as it arrives (live.PageListener): the same reset,
+// items… and synced messages as Reset, sent page by page, the last chunk of a page saying how many
+// items the server still has to send.
+func (l watchListener) Begin() {
+	l.b.ClearAuth(l.context)
+	l.s.send(kobj.Obj{"type": "reset"})
+}
+
+func (l watchListener) Page(items []live.Object, remaining int64) {
+	parts := chunked(items)
+	for i, part := range parts {
+		m := kobj.Obj{"type": "items", "items": part}
+		if i == len(parts)-1 && remaining > 0 {
+			m["remaining"] = remaining
+		}
+		l.s.send(m)
+	}
+}
+
+func (l watchListener) Synced(resourceVersion string, count int) {
+	l.s.send(kobj.Obj{"type": "synced", "resourceVersion": resourceVersion, "count": count})
+}
+
 func (l watchListener) Changes(upserts []live.Object, deletes []string) {
 	parts := chunked(upserts)
 	if len(parts) == 0 {

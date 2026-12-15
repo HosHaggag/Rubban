@@ -818,3 +818,38 @@ func TestDisableLiveOption(t *testing.T) {
 		t.Fatal("the live layer is on by default")
 	}
 }
+
+// The socket streams the first list page by page: reset, each page's items as they are served (the
+// last chunk of a page says how many the server still has), then synced with the full count.
+func TestLiveWatchStreamsTheFirstListPageByPage(t *testing.T) {
+	h := newLVHarness(t, nil)
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		h.api.Put("ADDED", lvConfigMap(name))
+	}
+	h.api.SetPageSize(2)
+	release := h.api.HoldPages(true)
+	stream := h.watch(map[string]string{"namespace": "default", "resource": "configmaps"})
+	first, pos := stream.next(0, lvType("items"))
+	if len(first["items"].([]any)) != 2 || first["remaining"] != float64(3) {
+		t.Fatalf("first page %v", first)
+	}
+	if len(lvTypes(stream.all(), "synced")) != 0 {
+		t.Fatal("synced before the rest was served")
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	synced, _ := stream.next(pos, lvType("synced"))
+	if synced["count"] != float64(5) {
+		t.Fatalf("synced %v", synced)
+	}
+	total := 0
+	for _, m := range lvTypes(stream.all(), "items") {
+		total += len(m["items"].([]any))
+	}
+	if total != 5 || len(lvTypes(stream.all(), "reset")) != 1 {
+		t.Fatalf("%d items, %d resets", total, len(lvTypes(stream.all(), "reset")))
+	}
+	if last := lvTypes(stream.all(), "items"); last[len(last)-1]["remaining"] != nil {
+		t.Fatalf("last page says items remain: %v", last[len(last)-1])
+	}
+}
