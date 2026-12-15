@@ -236,3 +236,10 @@ test('hostile log lines: unfinished sequences keep the newline, deep JSON shows 
   for (let i = 0; i < 200; i++) jsonOf(`{"n":${i},"f":"${filler}"}`);
   assert.ok(jsonMemoSize().chars <= 16 * 1024 * 1024, `${jsonMemoSize().chars} chars held`);
 });
+
+test('the dock text in chunks: the node holding an offset', async () => {
+  const { chunkAt } = await import('./logs-util.js');
+  const starts = [0, 10, 25, 25, 40];
+  assert.deepEqual([0, 9, 10, 24, 25, 39, 40, 99].map(offset => chunkAt(starts, offset)), [0, 0, 1, 1, 3, 3, 4, 4]);
+  assert.equal(chunkAt([0], 0), 0);
+});

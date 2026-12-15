@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
+import { chunkAt, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -79,9 +79,26 @@ export function openLogs(target) {
   if (!options.container && target.pod && containers.length === 1) options.container = containers[0];
   if (!options.container && target.pod && containers.length > 1) options.container = target.defaultContainer || containers[0];
   const output = el('pre', { class: `log-output${options.wrap ? ' wrap' : ''}`, tabindex: '0' });
-  // The text lives in one text node (the search highlighter depends on it); `lines` is the raw buffer it is
-  // drawn from, so filters and Pause can redraw without asking the cluster again.
-  const textNode = document.createTextNode(''); output.append(textNode);
+  // The text lives in text nodes that are only ever appended to (a small last node grows, then a new one
+  // starts: appending to one big node costs time in proportion to its length); `starts` holds each node's
+  // offset in the whole text, so search and highlights address the text by offset (rangeOf). `lines` is
+  // the raw buffer it is drawn from, so filters and Pause can redraw without asking the cluster again.
+  let textNodes = []; let starts = []; let textLength = 0;
+  const setText = text => { const node = document.createTextNode(text); output.replaceChildren(node); textNodes = [node]; starts = [0]; textLength = text.length; };
+  const appendText = text => {
+    const last = textNodes[textNodes.length - 1];
+    if (last && last.length < CHUNK_APPEND_LIMIT) last.appendData(text);
+    else { const node = document.createTextNode(text); output.append(node); textNodes.push(node); starts.push(textLength); }
+    textLength += text.length;
+  };
+  const allText = () => textNodes.map(node => node.data).join('');
+  const rangeOf = (start, end) => {
+    const range = new Range();
+    const from = chunkAt(starts, start); const to = chunkAt(starts, Math.max(start, end - 1));
+    range.setStart(textNodes[from], start - starts[from]); range.setEnd(textNodes[to], end - starts[to]);
+    return range;
+  };
+  setText('');
   const containerSelect = el('select', { class: 'dock-select', 'aria-label': 'Container' });
   const fillContainers = () => {
     const keep = containerSelect.value;
@@ -111,8 +128,7 @@ export function openLogs(target) {
     const needle = searchInput.value;
     if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } }
     if (!needle) { matches = []; matchIndex = -1; searchCount.textContent = ''; return; }
-    // The text node is never split, and must not be normalized: that would remove it while it is empty.
-    const text = textNode.textContent || '';
+    const text = allText();
     const lower = text.toLowerCase(); const query = needle.toLowerCase();
     const found = []; let at = lower.indexOf(query);
     while (at >= 0 && found.length < 5000) { found.push(at); at = lower.indexOf(query, at + query.length); }
@@ -120,7 +136,7 @@ export function openLogs(target) {
     if (!found.length) { searchCount.textContent = 'No matches'; matchIndex = -1; return; }
     matchIndex = step === 0 && matchIndex < 0 ? found.length - 1 : (matchIndex + step + found.length) % found.length;
     if (highlightSupported) {
-      const ranges = found.map(start => { const range = new Range(); range.setStart(textNode, start); range.setEnd(textNode, start + query.length); return range; });
+      const ranges = found.map(start => rangeOf(start, start + query.length));
       highlightOwner = session;
       // Above the pod and ANSI colours, which use the default priority 0.
       CSS.highlights.set('rubban-log-match', Object.assign(new Highlight(...ranges), { priority: 1 }));
@@ -149,11 +165,11 @@ export function openLogs(target) {
   const addMarks = (marks, base, colours = []) => {
     if (!highlightSupported) return;
     for (const span of colours) {
-      const range = new Range(); range.setStart(textNode, base + span.start); range.setEnd(textNode, base + span.end);
+      const range = rangeOf(base + span.start, base + span.end);
       ansiHighlights.get(span.style).add(range);
     }
     for (const mark of marks) {
-      const range = new Range(); range.setStart(textNode, base + mark.start); range.setEnd(textNode, base + mark.end);
+      const range = rangeOf(base + mark.start, base + mark.end);
       slotHighlights[colors.indexOf(mark.pod)].add(range);
     }
   };
@@ -175,7 +191,7 @@ export function openLogs(target) {
     needsFull = false;
     const { text, marks, colours } = renderLines(lines, filterOptions(), lineStyles, lineView());
     clearHighlights();
-    textNode.data = text; rendered = lines.length;
+    setText(text); rendered = lines.length;
     addMarks(marks, 0, colours);
     if (options.follow) output.scrollTop = output.scrollHeight;
     if (searchInput.value) { matchIndex = -1; search(0); }
@@ -186,8 +202,8 @@ export function openLogs(target) {
     const fresh = lines.slice(rendered); const freshStyles = lineStyles.slice(rendered); rendered = lines.length;
     const { text, marks, colours } = renderLines(fresh, filterOptions(), freshStyles, lineView());
     if (!text) return;
-    const base = textNode.length;
-    textNode.appendData(text); addMarks(marks, base, colours);
+    const base = textLength;
+    appendText(text); addMarks(marks, base, colours);
     if (options.follow) output.scrollTop = output.scrollHeight;
   }
   function ingest(chunk) {
@@ -253,10 +269,10 @@ export function openLogs(target) {
       onApply: value => {
         const parsed = parseInstant(value);
         if (parsed.error) return parsed.error;
-        const found = findLineAt(textNode.data, parsed.at);
+        const found = findLineAt(allText(), parsed.at);
         if (found.start === undefined) return found.newest ? `No line at or after ${value.trim()}; the newest is ${new Date(found.newest).toLocaleTimeString('en-GB')}.` : 'No line here has a timestamp yet.';
         options.follow = false; followToggle.querySelector('input').checked = false;
-        const range = new Range(); range.setStart(textNode, found.start); range.setEnd(textNode, found.end);
+        const range = rangeOf(found.start, found.end);
         if (highlightSupported) { highlightOwner = session; CSS.highlights.delete('rubban-log-match'); CSS.highlights.set('rubban-log-current', Object.assign(new Highlight(range), { priority: 2 })); }
         const rect = range.getBoundingClientRect(); const box = output.getBoundingClientRect();
         output.scrollTop += rect.top - box.top - box.height / 3;
@@ -335,7 +351,7 @@ export function openLogs(target) {
   containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', () => { if (sinceSelect.value === 'custom') askSince(); else { sinceBefore = sinceSelect.value; connect(); } }); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
   const session = { kind: 'logs', context: target.context, title: target.title || `${target.pod}${options.container && options.container !== '*' ? ` · ${options.container}` : ''}`, root,
     dispose: () => { socket?.close(); socket = null; clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); ansiHighlights.forEach((_, style) => CSS.highlights.delete(`rubban-ansi-${style}`)); podOwner = null; } } },
-    copy: () => window.getSelection()?.toString() || textNode.data, onShow: () => { registerPodHighlights(); if (options.follow) output.scrollTop = output.scrollHeight; } };
+    copy: () => window.getSelection()?.toString() || allText(), onShow: () => { registerPodHighlights(); if (options.follow) output.scrollTop = output.scrollHeight; } };
   add(session);
   registerPodHighlights();
   options.tail = tailSelect.value;

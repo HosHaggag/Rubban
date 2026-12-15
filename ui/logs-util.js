@@ -286,3 +286,17 @@ export function findLineAt(text, at) {
   }
   return { newest };
 }
+
+// ---- The dock's text in several text nodes
+// Appending to one big text node costs time in proportion to its length (80 ms at 255,000
+// characters), so the dock appends to a small last node or starts a new one. `starts` holds each
+// node's offset in the whole text, ascending; this is the node holding `offset` (an offset at the end
+// of one node and the start of the next goes to the next, the end of the text to the last node).
+export function chunkAt(starts, offset) {
+  let low = 0; let high = starts.length - 1;
+  while (low < high) { const mid = (low + high + 1) >> 1; if (starts[mid] <= offset) low = mid; else high = mid - 1; }
+  return low;
+}
+// Text appended to the last node while it is shorter than this; a new node after.
+export const CHUNK_APPEND_LIMIT = 4096;
+
