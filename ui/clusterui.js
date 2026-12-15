@@ -3,6 +3,7 @@ import { $, state, hooks, el, button, badge, info, toast, task, api, get, post, 
 import { clusterInfo, CLUSTER_COLORS, CLUSTER_ENVS } from './clusters.js';
 import { clusterIcon, CLUSTER_ICON_IDS } from './cluster-icons.js';
 import { isExpired, authOf, tooltip } from './credentials.js';
+import { execNotice, execMark } from './import-exec.js';
 
 const clusters = () => state.preferences.clusters || {};
 export const infoFor = name => clusterInfo(name, clusters());
@@ -127,11 +128,15 @@ export function openSwitcher({ newTab = false } = {}) {
 }
 
 // ---- Import --------------------------------------------------------------------------------------
+// The import just made, so the Clusters page can say once which programs it runs.
+let justImported = null;
 async function importKubeconfig({ name, content, source, fileName }) {
   const entry = await post('/api/kubeconfigs', { name, content, source, fileName });
   await hooks.reloadContexts();
   toast(`Imported ${entry.contexts.length} cluster${entry.contexts.length === 1 ? '' : 's'}.`);
-  if (!state.context && entry.contexts[0]) await hooks.selectContext(entry.contexts[0]);
+  justImported = entry;
+  // An import that runs a program to get credentials is not opened for the user: they read first.
+  if (!state.context && entry.contexts[0] && !execNotice(entry)) await hooks.selectContext(entry.contexts[0]);
   return entry;
 }
 export function importPanels(onDone = () => {}) {
@@ -149,10 +154,20 @@ export function importPanels(onDone = () => {}) {
 }
 
 // ---- Clusters page -------------------------------------------------------------------------------
+// "runs aws" under an import that runs a program to get credentials; amber when it is not a known
+// sign-in plugin, the full command in the tooltip.
+function runsMark(imported, context) {
+  const mark = execMark(imported, context);
+  if (!mark) return null;
+  const node = badge(mark.label, mark.unknown ? 'warn' : '');
+  node.title = mark.title;
+  return el('div', {}, node);
+}
 export async function clustersPage() {
   const root = page('Clusters', 'Name, colour and tag your clusters. Tag production clusters to be asked to type a resource name before destructive actions.');
   const body = el('div');
   const imports = (await get('/api/kubeconfigs')).kubeconfigs || [];
+  const fresh = justImported && imports.find(entry => entry.id === justImported.id); justImported = null;
   const draw = () => {
     const pinned = favorites();
     const rows = state.contexts.map(context => {
@@ -169,15 +184,18 @@ export async function clustersPage() {
       const remove = imported ? button('Remove import', task(async () => { await api(`/api/kubeconfigs/${imported.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); if (imported.contexts.includes(state.context)) await hooks.selectContext(''); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger') : null;
       const access = button('Access', () => hooks.showAccess(context.name), 'compact quiet');
       access.title = 'What can I do in this cluster?';
-      return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(`imported · ${imported.name}`) : badge('kubeconfig')), el('td', {}, access, remove));
+      return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(`imported · ${imported.name}`) : badge('kubeconfig'), runsMark(imported, context.name)), el('td', {}, access, remove));
     });
     // Imports made before a rule existed that the rule now refuses: left out of what kubectl reads,
     // shown here with the reason so nothing disappears silently.
+    const notice = fresh && execNotice(fresh);
+    const runs = notice ? [el('div', { class: `callout ${notice.unknown ? 'warn' : 'info'}` }, notice.text, ' ',
+      button('Remove import', task(async () => { await api(`/api/kubeconfigs/${fresh.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); if (fresh.contexts.includes(state.context)) await hooks.selectContext(''); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger'))] : [];
     const leftOut = imports.filter(entry => entry.problem).map(entry => el('div', { class: 'callout warn import-left-out' },
       el('div', {}, el('strong', { text: `“${entry.name}” is not loaded. ` }), entry.problem,
         ' It stays out of your cluster list until you remove it and import a corrected file.'),
       button('Remove import', task(async () => { await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger')));
-    body.replaceChildren(...[...leftOut, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows)), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
+    body.replaceChildren(...[...runs, ...leftOut, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows)), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
   };
   draw();
   root.append(panel('Your clusters', body, button('↻ Reload', task(async () => { await hooks.reloadContexts(); hooks.openView('clusters'); }), 'compact')), el('div', { style: 'height:14px' }), importPanels(() => hooks.openView('clusters')));

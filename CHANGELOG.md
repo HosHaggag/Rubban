@@ -69,6 +69,7 @@
 - **Topology counts the same on the index and the map.** The namespace index said "11 workloads" and the map of the same namespace "35 workloads", because the map counted every pod without an owner as a workload. Both now say "11 workloads · 24 standalone pods · 26 pods".
 - **A Helm release opened from the Timeline shows its chart and revision.** Its details said "Status unknown", "Revision undefined" and "Updated —"; they now show the chart, status, revision and time of the newest revision, as from Helm › Releases, and History marks the current revision.
 - **Settings refuses what would fail later.** Saving a Metrics service namespace that is not a namespace name, a path prefix with `..`, or a node shell image such as `--privileged` said Completed and failed somewhere else later as a bare "Invalid namespace.". Save now refuses it and names the setting and what it should look like; a value saved before this is named on the Metrics tab.
+- **An import says which program it runs to sign in.** A kubeconfig can name any program as its credential plugin, and kubectl runs it as you when one of its contexts opens. After an import, Clusters now says which commands it runs and for which contexts ("an unknown program" when it is not a common sign-in plugin), with **Remove import** beside it, and does not open such a context for you; the Source column shows "runs aws" with the full command in its tooltip.
 
 ## 0.14.1: Updates install on Windows again
 

@@ -39,6 +39,72 @@ type KubeconfigEntry struct {
 	// Problem, when set, says why the import is left out of the kubeconfig list kubectl reads (it
 	// breaks a rule added after it was imported). Computed on every listing, never stored.
 	Problem string `json:"problem,omitempty"`
+	// Exec lists the programs the import runs to get credentials (computed, never stored).
+	Exec []ExecPlugin `json:"exec,omitempty"`
+}
+
+// ExecPlugin is a credential plugin an imported kubeconfig names: kubectl runs Command with its
+// arguments, as the user, whenever one of Contexts is opened. Line is the command and arguments for
+// display (its env is left out: it may hold secrets). Known says the command is a common sign-in
+// plugin; anything else may be any program.
+type ExecPlugin struct {
+	Contexts []string `json:"contexts"`
+	Line     string   `json:"line"`
+	Known    bool     `json:"known"`
+}
+
+// signInPrograms are the credential plugins clouds and identity providers ship.
+var signInPrograms = map[string]bool{"gke-gcloud-auth-plugin": true, "gcloud": true, "kubelogin": true, "az": true, "aws": true,
+	"aws-iam-authenticator": true, "kubectl-oidc_login": true, "kubectl-oidc-login": true, "kubectl": true, "doctl": true,
+	"oci": true, "ibmcloud": true, "tsh": true, "pinniped": true, "rancher": true, "kubectl-gs": true, "civo": true, "linode-cli": true}
+
+// execPlugins reads the exec credential plugins of a kubeconfig document, per user, with the
+// contexts that use each user.
+func execPlugins(content string) []ExecPlugin {
+	var doc struct {
+		Users []struct {
+			Name string `yaml:"name"`
+			User struct {
+				Exec *struct {
+					Command string   `yaml:"command"`
+					Args    []string `yaml:"args"`
+				} `yaml:"exec"`
+			} `yaml:"user"`
+		} `yaml:"users"`
+		Contexts []struct {
+			Name    string `yaml:"name"`
+			Context struct {
+				User string `yaml:"user"`
+			} `yaml:"context"`
+		} `yaml:"contexts"`
+	}
+	if yaml.Unmarshal([]byte(content), &doc) != nil {
+		return nil
+	}
+	var out []ExecPlugin
+	for _, u := range doc.Users {
+		if u.User.Exec == nil || u.User.Exec.Command == "" {
+			continue
+		}
+		plugin := ExecPlugin{Line: clip(strings.Join(append([]string{u.User.Exec.Command}, u.User.Exec.Args...), " "), 300), Known: signInPrograms[commandBase(u.User.Exec.Command)]}
+		for _, c := range doc.Contexts {
+			if c.Context.User == u.Name {
+				plugin.Contexts = append(plugin.Contexts, c.Name)
+			}
+		}
+		if len(plugin.Contexts) > 0 {
+			out = append(out, plugin)
+		}
+	}
+	return out
+}
+
+func (s *kubeconfigStore) execOf(id string) []ExecPlugin {
+	data, err := os.ReadFile(s.fileFor(id))
+	if err != nil {
+		return nil
+	}
+	return execPlugins(string(data))
 }
 
 // kubeconfigNames are the names a kubeconfig defines. Unresolved, when set, says which context uses a
@@ -247,6 +313,7 @@ func (s *kubeconfigStore) list() []KubeconfigEntry {
 	refused := s.refusals()
 	for i := range entries {
 		entries[i].Problem = refused[entries[i].ID]
+		entries[i].Exec = s.execOf(entries[i].ID)
 	}
 	return entries
 }
@@ -464,6 +531,7 @@ func (s *kubeconfigStore) add(name, content, source, fileName string, existing k
 	if err := s.writeIndexLocked(append(append([]KubeconfigEntry{}, s.readIndexLocked()...), entry)); err != nil {
 		return KubeconfigEntry{}, err
 	}
+	entry.Exec = execPlugins(content)
 	return entry, nil
 }
 
