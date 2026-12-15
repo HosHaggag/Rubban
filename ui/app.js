@@ -1854,7 +1854,7 @@ const tourSteps = () => [
 const minorVersion = () => String(state.health?.version || '').split('.').slice(0, 2).join('.');
 function takeTour(reason = 'manual') {
   const cluster = Boolean(state.context);
-  startTour({ steps: tourSteps(), ctx: { cluster }, reason, skippedNote: cluster ? '' : 'Connect a cluster to see the table and row steps.',
+  startTour({ steps: tourSteps(), ctx: { cluster }, reason, skippedNote: cluster ? '' : 'Two steps, Details on click and Row actions, need an open cluster: pick one, then take the tour again.',
     savePreference: async () => { try { state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, tourCompletedVersion: minorVersion() || 'seen' } }); } catch { /* Preferences are optional here. */ } } });
 }
 // Last session's tabs come back like a browser's; tabs on clusters that are gone are dropped.
