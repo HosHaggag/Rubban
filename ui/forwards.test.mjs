@@ -42,7 +42,6 @@ test('status text', () => {
 
 test('a session left on the previous cluster says which name moved and what to do', () => {
   const text = serverChangedText('prod', 'Restart it to reach the new one.');
-  assert.match(text, /points prod at another cluster/);
-  assert.match(text, /still connected to the cluster prod pointed at before/);
-  assert.ok(text.endsWith('Restart it to reach the new one.'));
+  assert.equal(text, '“prod” now points at another cluster in your kubeconfig. This is still connected to the cluster it pointed at before. Restart it to reach the new one.');
+  assert.match(serverChangedText('prod, prod-eu', 'Restart them.'), /^“prod”, “prod-eu” now point at another cluster in your kubeconfig\. This is still connected to the cluster they pointed at before\./);
 });

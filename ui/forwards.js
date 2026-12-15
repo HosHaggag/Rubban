@@ -32,4 +32,10 @@ export const statusLevel = forward => (forward.status === 'ready' ? 'good' : for
 // A session (a port forward, an exec terminal, a followed log) opened before the kubeconfig made its
 // context name point at another cluster keeps its connection to the old one; the server marks it.
 export const serverChangedTitle = 'Still on the previous cluster';
-export const serverChangedText = (context, next) => `The kubeconfig now points ${context} at another cluster. This is still connected to the cluster ${context} pointed at before. ${next}`;
+// The context name in quotes (a name such as "default" reads as a word otherwise); several names for
+// the forwards list.
+export const serverChangedText = (context, next) => {
+  const names = String(context).split(', ');
+  const quoted = names.map(name => `“${name}”`).join(', ');
+  return `${quoted} now ${names.length > 1 ? 'point' : 'points'} at another cluster in your kubeconfig. This is still connected to the cluster ${names.length > 1 ? 'they' : 'it'} pointed at before. ${next}`;
+};
