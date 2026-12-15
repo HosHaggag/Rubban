@@ -67,6 +67,7 @@
 - **A context without credentials says so.** Opening a context whose user in the kubeconfig has no token, certificate or sign-in command showed "Cluster connection failed: error: EOF" in four banners (kubectl had asked for a user name and password nobody could type). It now says the context has no credentials and what to add to the kubeconfig.
 - **A cluster that keeps expiring watches is not hammered.** When the API server answered every new watch with "too old resource version" (410), Rubban listed again at once, thousands of times a second, while every view said Live. The first expiry still lists again at once; a second in a row now waits and retries like any other failure, and the view says it is reconnecting.
 - **Topology counts the same on the index and the map.** The namespace index said "11 workloads" and the map of the same namespace "35 workloads", because the map counted every pod without an owner as a workload. Both now say "11 workloads · 24 standalone pods · 26 pods".
+- **A Helm release opened from the Timeline shows its chart and revision.** Its details said "Status unknown", "Revision undefined" and "Updated —"; they now show the chart, status, revision and time of the newest revision, as from Helm › Releases, and History marks the current revision.
 
 ## 0.14.1: Updates install on Windows again
 

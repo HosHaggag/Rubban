@@ -3,6 +3,7 @@
 import { state, hooks, $, el, button, badge, info, loading, get, post, table, dl, section, toast, task, confirmAction, modal, makeForm, copyButton, age, clusterQuery, empty } from './kit.js';
 import { renderMarkdown } from './markdown.js';
 import { resourceForKind } from './kinds.js';
+import { completeRelease } from './helm-release.js';
 
 const statusBadge = status => badge(status || 'unknown', status === 'deployed' ? 'good' : /failed/.test(status || '') ? 'bad' : 'warn');
 const helmTime = value => { if (!value) return ''; const date = new Date(String(value).replace(/ \+0000 UTC$/, 'Z').replace(' ', 'T')); return Number.isFinite(date.getTime()) ? date : null; };
@@ -109,7 +110,7 @@ export function showRelease(release) {
     if (id === 'notes') body.replaceChildren(data.notes ? el('pre', { class: 'output', text: data.notes }) : el('p', { class: 'muted', text: 'This release has no notes.' }));
   };
   for (const [id, title] of tabDefs) { const node = button(title, () => showTab(id), `quiet compact${id === 'overview' ? ' active' : ''}`); node.dataset.tab = id; tabs.append(node); }
-  get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(result => { data = result; if (state.selected?.name === release.name) showTab(active); }).catch(error => body.replaceChildren(info(error.message, 'error')));
+  get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(result => { data = result; release = completeRelease(release, result.history); if (state.selected?.name === release.name) showTab(active); }).catch(error => body.replaceChildren(info(error.message, 'error')));
 }
 const CLUSTER_KINDS = new Set(['Namespace', 'ClusterRole', 'ClusterRoleBinding', 'CustomResourceDefinition', 'StorageClass', 'PersistentVolume', 'IngressClass', 'PriorityClass', 'MutatingWebhookConfiguration', 'ValidatingWebhookConfiguration', 'APIService', 'Node', 'RuntimeClass', 'ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding']);
 const isClusterScoped = kind => CLUSTER_KINDS.has(kind);
