@@ -163,6 +163,13 @@ function runsMark(imported, context) {
   node.title = mark.title;
   return el('div', {}, node);
 }
+// Remove import rebuilds the page; focus then goes to its Reload button instead of falling to the page body.
+let refocusAfterRemove = false;
+const removeButton = entry => button('Remove import', task(async () => {
+  await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences');
+  if ((entry.contexts || []).includes(state.context)) await hooks.selectContext('');
+  await hooks.reloadContexts(); toast('Import removed.'); refocusAfterRemove = true; hooks.openView('clusters');
+}), 'compact danger');
 export async function clustersPage() {
   const root = page('Clusters', 'Name, colour and tag your clusters. Tag production clusters to be asked to type a resource name before destructive actions.');
   const body = el('div');
@@ -181,7 +188,7 @@ export async function clustersPage() {
       if (saved.env) env.value = saved.env;
       const pin = el('input', { type: 'checkbox', checked: pinned.includes(context.name), 'aria-label': `Pin ${context.name}`, onchange: task(async () => { await toggleFavoriteName(context.name); draw(); }) });
       const imported = imports.find(entry => entry.id === context.source);
-      const remove = imported ? button('Remove import', task(async () => { await api(`/api/kubeconfigs/${imported.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); if (imported.contexts.includes(state.context)) await hooks.selectContext(''); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger') : null;
+      const remove = imported ? removeButton(imported) : null;
       const access = button('Access', () => hooks.showAccess(context.name), 'compact quiet');
       access.title = 'What can I do in this cluster?';
       return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(`imported · ${imported.name}`) : badge('kubeconfig'), runsMark(imported, context.name)), el('td', {}, access, remove));
@@ -190,14 +197,16 @@ export async function clustersPage() {
     // shown here with the reason so nothing disappears silently.
     const notice = fresh && execNotice(fresh);
     const runs = notice ? [el('div', { class: `callout ${notice.unknown ? 'warn' : 'info'}` }, notice.text, ' ',
-      button('Remove import', task(async () => { await api(`/api/kubeconfigs/${fresh.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); if (fresh.contexts.includes(state.context)) await hooks.selectContext(''); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger'))] : [];
+      removeButton(fresh))] : [];
     const leftOut = imports.filter(entry => entry.problem).map(entry => el('div', { class: 'callout warn import-left-out' },
       el('div', {}, el('strong', { text: `“${entry.name}” is not loaded. ` }), entry.problem,
         ' It stays out of your cluster list until you remove it and import a corrected file.'),
-      button('Remove import', task(async () => { await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger')));
+      removeButton(entry)));
     body.replaceChildren(...[...runs, ...leftOut, el('div', { class: 'cluster-table-wrap' }, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows))), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
   };
   draw();
-  root.append(panel('Your clusters', body, button('↻ Reload', task(async () => { await hooks.reloadContexts(); hooks.openView('clusters'); }), 'compact')), el('div', { style: 'height:14px' }), importPanels(() => hooks.openView('clusters')));
+  const reload = button('↻ Reload', task(async () => { await hooks.reloadContexts(); hooks.openView('clusters'); }), 'compact');
+  if (refocusAfterRemove) { refocusAfterRemove = false; requestAnimationFrame(() => { if (reload.isConnected) reload.focus(); }); }
+  root.append(panel('Your clusters', body, reload), el('div', { style: 'height:14px' }), importPanels(() => hooks.openView('clusters')));
   return root;
 }

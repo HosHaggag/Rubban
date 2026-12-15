@@ -1110,7 +1110,7 @@ async function resourcePage(tab) {
   // Built-in views name the resource without its group (cronjobs, deployments): find those by name, core first.
   const discovered = state.discovery.find(r => r.name === plural && (r.group || '') === groupParts.join('.')) || (groupParts.length ? undefined : state.discovery.find(r => r.name === plural));
   const clusterScoped = discovered ? !discovered.namespaced : ['nodes', 'namespaces', 'persistentvolumes', 'storageclasses', 'clusterroles', 'clusterrolebindings', 'customresourcedefinitions', 'ingressclasses', 'priorityclasses', 'runtimeclasses', 'mutatingwebhookconfigurations', 'validatingwebhookconfigurations'].includes(resource);
-  const root = page(tab.title, `${clusterScoped ? 'Cluster-scoped' : state.namespace === '*' ? 'All namespaces' : state.namespace} · ${discovered?.kind || resource}${discovered?.group ? ` · ${discovered.group}/${discovered.version || ''}` : ''}`, actions(status, button(template ? `Create ${template.kind}` : 'Create resource', () => createManifest(template?.kind), 'primary compact'), button('↻ Refresh', refreshView, 'compact')));
+  const root = page(tab.title, `${clusterScoped ? 'Cluster-scoped' : state.namespace === '*' ? 'All namespaces' : state.namespace} · ${discovered?.kind || template?.kind || resource}${discovered?.group ? ` · ${discovered.group}/${discovered.version || ''}` : ''}`, actions(status, button(template ? `Create ${template.kind}` : 'Create resource', () => createManifest(template?.kind), 'primary compact'), button('↻ Refresh', refreshView, 'compact')));
   root.classList.add('fill-page');
   if (resource === 'secrets') root.append(info('Secret names, types and keys are listed here. Values are fetched only when you reveal them in a secret’s details.'));
   const strip = el('div', { class: 'usage-strip' });
@@ -1534,6 +1534,8 @@ function closeDrawer({ restoreFocus = false } = {}) {
   const row = back?.key ? [...document.querySelectorAll(`#main :is(${RETURN_ROWS})`)].find(node => node.dataset.key === back.key) : null;
   const target = back?.node?.isConnected ? back.node : row || $('#main');
   target.focus({ preventScroll: Boolean(row || back?.node?.isConnected) });
+  // The log dock may have opened meanwhile and covered the row: bring it back into view, moving as little as possible.
+  if (target !== $('#main')) target.scrollIntoView({ block: 'nearest' });
 }
 function drawerBack() {
   const previous = (state.drawerHistory || []).pop();
