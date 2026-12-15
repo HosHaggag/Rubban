@@ -215,7 +215,8 @@ function argoProblems(app, ctx) {
   // An error condition (ComparisonError: the repository cannot be read, InvalidSpecError, …) is
   // the cause behind Missing and Unknown: it leads the second line when health says nothing more.
   const error = (Array.isArray(app.status?.conditions) ? app.status.conditions : []).find(c => /Error$/.test(c?.type || '') && c.message);
-  const cause = error ? `${error.type}: ${error.message}` : '';
+  // Argo CD often starts the message with the type already ("ComparisonError: rpc error: …"): say it once.
+  const cause = !error ? '' : error.message.startsWith(error.type) ? error.message : `${error.type}: ${error.message}`;
   const message = app.status?.health?.message || cause;
   if (health === 'Degraded') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', 'Application is degraded', detail('Degraded', message)));
   else if (health === 'Missing') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', 'Resources are missing from the cluster', detail('Missing', message)));

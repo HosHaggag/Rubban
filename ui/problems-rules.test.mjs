@@ -116,6 +116,9 @@ test('Argo CD applications', () => {
   const broken = { ...app('Unknown', 'Missing'), status: { sync: { status: 'Unknown' }, health: { status: 'Missing' }, conditions: [{ type: 'ComparisonError', message: 'rpc error: code = Unknown desc = authentication required' }] } };
   const rows = evaluate('applications.argoproj.io', [broken], ctx());
   assert.deepEqual(rows.map(r => r.detail), ['Argo CD: Missing · ComparisonError: rpc error: code = Unknown desc = authentication required', 'Argo CD: sync Unknown · ComparisonError: rpc error: code = Unknown desc = authentication required']);
+  // A message that already starts with its type is not prefixed twice.
+  const prefixed = { ...broken, status: { ...broken.status, conditions: [{ type: 'ComparisonError', message: 'ComparisonError: rpc error: code = Unknown desc = authentication required' }] } };
+  assert.equal(evaluate('applications.argoproj.io', [prefixed], ctx())[0].detail, 'Argo CD: Missing · ComparisonError: rpc error: code = Unknown desc = authentication required');
   // Argo CD's own health message still comes first; a condition that is not an error is not a cause.
   const said = { ...broken, status: { ...broken.status, health: { status: 'Missing', message: 'Deployment billing is missing' }, conditions: [{ type: 'SyncWindow', message: 'blocked' }] } };
   assert.deepEqual(evaluate('applications.argoproj.io', [said], ctx()).map(r => r.detail), ['Argo CD: Missing · Deployment billing is missing', 'Argo CD: sync Unknown']);
