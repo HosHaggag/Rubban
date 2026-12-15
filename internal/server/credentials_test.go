@@ -66,6 +66,9 @@ func TestRemedyFromExecConfig(t *testing.T) {
 		{"aws args profile", user("aws", []any{"eks", "get-token", "--profile", "dev"}, nil), remedy{Preset: "aws-sso-login", Label: "aws sso login --profile dev", Profile: "dev"}},
 		{"aws no profile", user("aws", []any{"eks"}, nil), remedy{Preset: "aws-sso-login", Label: "aws sso login"}},
 		{"aws bad profile", user("aws", nil, map[string]string{"AWS_PROFILE": "x; rm -rf /"}), remedy{Preset: "aws-sso-login", Label: "aws sso login"}},
+		// A profile from an imported kubeconfig that would read as another option of aws is dropped too.
+		{"aws option as profile", user("aws", []any{"eks", "get-token", "--profile", "--debug"}, nil), remedy{Preset: "aws-sso-login", Label: "aws sso login"}},
+		{"aws dash profile", user("aws", nil, map[string]string{"AWS_PROFILE": "-x"}), remedy{Preset: "aws-sso-login", Label: "aws sso login"}},
 		{"other plugin", user("kubectl", []any{"oidc-login"}, nil), genericRemedy},
 		{"no exec", kobj.Obj{"token": "REDACTED"}, genericRemedy},
 		{"no user", nil, genericRemedy},

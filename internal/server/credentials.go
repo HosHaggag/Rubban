@@ -179,7 +179,8 @@ func contextOfArgs(args []string) string {
 
 // --- remedies -------------------------------------------------------------------------------
 
-var profileRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+// An AWS profile name from the kubeconfig; it must not start with a dash, or aws would read it as an option.
+var profileRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 
 // remedy is the sign-in command offered for a context.
 type remedy struct {
