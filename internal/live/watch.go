@@ -196,8 +196,11 @@ type ResourceWatch struct {
 	resyncRequested bool
 	// epoch counts Forget calls: a list that began before one may hold the old cluster's objects and
 	// is thrown away; forceReset makes the next list replace every subscriber's items, not diff them.
-	epoch          uint64
-	forceReset     bool
+	epoch      uint64
+	forceReset bool
+	// goneStreak counts 410s since the watch last delivered an event: the first one lists again at
+	// once, a second in a row backs off like any other failure.
+	goneStreak     int
 	pendingUpserts *omap[Object]
 	pendingDeletes *omap[struct{}]
 	flushTimer     *time.Timer
@@ -388,8 +391,14 @@ func (w *ResourceWatch) loop() {
 		}
 		if e.Gone {
 			w.resourceVersion = ""
-			w.mu.Unlock()
-			continue
+			w.goneStreak++
+			if w.goneStreak < 2 {
+				w.mu.Unlock()
+				continue
+			}
+			// Expired again before the new watch delivered anything (a server whose watch cache lags
+			// the one that served the list, or that refuses every watch): listing again at once would
+			// hammer it, so this is a failure like any other, with backoff and a status that says so.
 		}
 		if e.WatchForbidden && w.mode != "poll" {
 			w.mode = "poll"
@@ -462,6 +471,7 @@ func (w *ResourceWatch) cycle() (err error) {
 	}
 	w.mu.Lock()
 	w.attempt = 0
+	w.goneStreak = 0
 	w.mu.Unlock()
 	return nil
 }
@@ -735,11 +745,12 @@ func (w *ResourceWatch) handleEvent(event Object) error {
 	object := objOf(event["object"])
 	switch typ {
 	case "BOOKMARK":
+		w.mu.Lock()
 		if rv := strOf(objOf(object["metadata"])["resourceVersion"]); rv != "" {
-			w.mu.Lock()
 			w.resourceVersion = rv
-			w.mu.Unlock()
 		}
+		w.goneStreak = 0
+		w.mu.Unlock()
 		return nil
 	case "ERROR":
 		code := intOf(object["code"])
@@ -759,6 +770,10 @@ func (w *ResourceWatch) handleEvent(event Object) error {
 	key := ItemKey(item)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	switch typ {
+	case "ADDED", "MODIFIED", "DELETED":
+		w.goneStreak = 0
+	}
 	switch typ {
 	case "ADDED", "MODIFIED":
 		w.items.set(key, item)

@@ -1355,3 +1355,40 @@ func TestForgetMovesWatchesToTheClusterTheContextNowNames(t *testing.T) {
 		t.Fatalf("the old cluster received %d more requests after Forget", after-before)
 	}
 }
+
+// T-026: a server that answers every new watch with 410 Expired gets one immediate relist, then
+// backoff with a status that is not "live", instead of thousands of requests a second.
+func TestRepeatedGoneBacksOffInsteadOfRelistingInATightLoop(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.MaxBackoff = 2 * time.Second })
+	h.api.Put("ADDED", configMap("a"))
+	rec, _ := h.watch("configmaps", "default", WatchOptions{})
+	_, pos := rec.next(t, 0, isKind("reset"))
+	rec.next(t, pos, isState("live"))
+	waitFor(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+	res, err := http.Post(h.api.BaseURL()+"/_fakeapi/faults?gone=1&for=1500ms", "text/plain", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	lists := func() int {
+		return h.api.Count(func(r string) bool { return strings.HasPrefix(r, "/api/v1/namespaces/default/configmaps?limit=") })
+	}
+	before := lists()
+	time.Sleep(time.Second)
+	if n := lists() - before; n > 4 {
+		t.Fatalf("%d lists in a second while every watch is refused with 410", n)
+	}
+	if _, ok := rec.find(func(e event) bool { return e.kind == "status" && e.status.State == "reconnecting" }); !ok {
+		t.Fatal("repeated 410s must not leave the status at live")
+	}
+	waitFor(t, "live again after the fault", func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for i := len(rec.events) - 1; i >= 0; i-- {
+			if rec.events[i].kind == "status" {
+				return rec.events[i].status.State == "live"
+			}
+		}
+		return false
+	})
+}
