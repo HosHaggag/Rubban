@@ -23,8 +23,10 @@ export function partialList(staging, synced) {
   return { items: [...staging.map.values()], loaded, total: staging.remaining ? loaded + staging.remaining : null };
 }
 
-// "Loading 500 of about 10,000…" for a table's count while the rest arrives.
+// "500 of about 10,000…" for a table's count while the rest arrives (the page's badge says Loading;
+// the longer "Loading 500 of about 10,000…" pushed Columns onto a second toolbar line at 1280, and
+// the table jumped back up when the list was complete). Without an estimate, "Loading 500…".
 export function loadingText({ loaded, total }) {
   const number = value => value.toLocaleString('en-US');
-  return total && total > loaded ? `Loading ${number(loaded)} of about ${number(total)}…` : `Loading ${number(loaded)}…`;
+  return total && total > loaded ? `${number(loaded)} of about ${number(total)}…` : `Loading ${number(loaded)}…`;
 }

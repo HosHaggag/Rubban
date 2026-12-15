@@ -517,6 +517,7 @@ export function table(items, columns, onRow, options = {}) {
     if (selectable) syncSelection();
     // Detached on first paint (the page is attached right after it is built): fix the window then.
     if (virtual && !body.isConnected) scheduleWindows();
+    count.title = partial ? 'Still loading: health counts and select-all wait for the whole list.' : '';
     count.textContent = partial ? loadingText(partial) : pending ? '' : `${filtered.length.toLocaleString()}${needle || facetTest ? ` of ${current.length.toLocaleString()}` : ''} ${filtered.length === 1 ? 'item' : 'items'}`;
   }
   const search = el('input', { class: 'table-search', type: 'search', placeholder: options.placeholder || 'Filter resources…', 'aria-label': 'Filter table', oninput: event => { rows(event.target.value); if (virtual) scroller.scrollTop = 0; } });

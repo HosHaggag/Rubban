@@ -293,6 +293,7 @@ tr.table-spacer:hover td{background:transparent}
 .live-status.polling{color:var(--info-text);border-color:color-mix(in srgb,var(--info) 40%,transparent)}
 .live-status.polling .live-dot{background:var(--info)}
 .live-status.connecting .live-dot,.live-status.reconnecting .live-dot{background:var(--warn)}
+.live-status.listing .live-dot{background:var(--info)}
 .live-status.reconnecting{color:var(--warn-text);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
 .live-status.snapshot .live-dot{background:var(--muted)}
 .live-status.error{color:var(--bad-text);border-color:color-mix(in srgb,var(--bad) 60%,transparent)}

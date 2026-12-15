@@ -596,8 +596,8 @@ function accessPanel() {
   return node;
 }
 // ---- Live data: WebSocket subscriptions to shared Kubernetes watches -------------------------
-const LIVE_LABELS = { connecting: 'Connecting', live: 'Live', reconnecting: 'Reconnecting', polling: 'Polling', snapshot: 'Snapshot', error: 'Error' };
-const LIVE_RANK = { error: 5, reconnecting: 4, connecting: 3, snapshot: 2, polling: 1, live: 0 };
+const LIVE_LABELS = { connecting: 'Connecting', listing: 'Loading', live: 'Live', reconnecting: 'Reconnecting', polling: 'Polling', snapshot: 'Snapshot', error: 'Error' };
+const LIVE_RANK = { error: 5, reconnecting: 4, connecting: 3, listing: 3, snapshot: 2, polling: 1, live: 0 };
 function liveBadge() {
   const label = el('span', { class: 'live-label', text: LIVE_LABELS.connecting });
   const node = el('span', { class: 'live-status connecting', role: 'status', title: 'Connecting to the cluster…' }, el('span', { class: 'live-dot' }), label);
@@ -607,7 +607,7 @@ function liveBadge() {
     sources.set(source, status);
     const worst = [...sources.values()].sort((a, b) => (LIVE_RANK[b.state] ?? 3) - (LIVE_RANK[a.state] ?? 3))[0];
     node.className = `live-status ${worst.state}`; label.textContent = LIVE_LABELS[worst.state] || worst.state; node.title = worst.message || '';
-    state.pageLive = [...sources.values()].every(status => ['live', 'polling', 'connecting', 'reconnecting'].includes(status.state));
+    state.pageLive = [...sources.values()].every(status => ['live', 'polling', 'connecting', 'listing', 'reconnecting'].includes(status.state));
   };
   return node;
 }
@@ -632,7 +632,13 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
   const schedule = () => { if (!flushTimer) flushTimer = setTimeout(emit, 120); };
   // The first list as it arrives, for the views that draw a partial list (onPartial), at most five
   // times a second; a list that completes within that time is never drawn partially.
-  const emitPartial = () => { partialTimer = null; if (feed.closed) return; const partial = partialList(staged, feed.synced); if (partial) each(listener => listener.onPartial?.(partial.items, partial)); };
+  const emitPartial = () => {
+    partialTimer = null; if (feed.closed) return;
+    const partial = partialList(staged, feed.synced); if (!partial) return;
+    // The cluster answers: the badge says the list is still arriving, not that it is connecting.
+    if (feed.status?.state === 'connecting') setStatus({ state: 'listing', message: 'Reading the list from the cluster…' });
+    each(listener => listener.onPartial?.(partial.items, partial));
+  };
   const schedulePartial = () => { if (!partialTimer && [...feed.listeners].some(listener => listener.onPartial)) partialTimer = setTimeout(emitPartial, 200); };
   const setStatus = status => { feed.status = status; each(listener => listener.onStatus?.(status)); };
   const forget = () => { if (feeds.get(key) === feed) feeds.delete(key); };
@@ -1109,18 +1115,20 @@ async function resourcePage(tab) {
   const toneOf = resource === 'persistentvolumeclaims' ? item => healthTone(resource, item, { fill: volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.level || '' }) : item => healthTone(resource, item);
   const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.version()}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase()}…` });
   root.append(strip, view);
-  let items = [];
+  // `received`: the list has arrived once. Until then a pods or usage refresh must not draw the
+  // empty list, which said "No resources found" and "0 items" while the first page was on its way.
+  let items = []; let received = false;
   // The totals strip sums every pod: at most once a second on a busy list.
   let stripAt = 0; let stripTimer = null;
   const drawStrip = () => { stripTimer = null; stripAt = Date.now(); if (!signal.aborted) strip.replaceChildren(...usageStrip(resource, items, ctx)); };
   const renderStrip = () => { if (stripTimer) return; const wait = 1000 - (Date.now() - stripAt); if (wait <= 0) drawStrip(); else stripTimer = setTimeout(drawStrip, wait); };
   signal.addEventListener('abort', () => clearTimeout(stripTimer), { once: true });
   let throttle = null;
-  const refreshRows = () => { if (throttle) return; throttle = setTimeout(() => { throttle = null; if (signal.aborted) return; view.update(items); renderStrip(); }, 400); };
+  const refreshRows = () => { if (throttle) return; throttle = setTimeout(() => { throttle = null; if (signal.aborted || !received) return; view.update(items); renderStrip(); }, 400); };
   signal.addEventListener('abort', () => clearTimeout(throttle), { once: true });
   const resync = consumeResync();
   liveList({ resource, signal, resync, onStatus: value => status.track('list', value),
-    onData: (next, change) => { items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); renderStrip(); syncSelected(change); },
+    onData: (next, change) => { received = true; items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); renderStrip(); syncSelected(change); },
     // The rows drawn while the rest of a big list arrives; counts, the totals strip and select-all wait.
     onPartial: (next, progress) => view.updatePartial(resource === 'events' ? next : next.sort(byNamespaceName), progress),
     onError: error => { if (root.contains(view)) view.replaceWith(error.status === 404 || /doesn't have a resource type|does not serve/.test(error.message) ? unavailableResource(resource) : displayError(error)); } });

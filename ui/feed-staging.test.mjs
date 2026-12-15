@@ -14,7 +14,7 @@ test('the staged first list: pages accumulate, the estimate comes from remaining
   stage(staging, { type: 'items', items: [pod(1), pod(2)] }, key);
   stage(staging, { type: 'items', items: [pod(3)], remaining: 9997 }, key);
   assert.deepEqual({ ...partialList(staging, false), items: undefined }, { items: undefined, loaded: 3, total: 10000 });
-  assert.equal(loadingText(partialList(staging, false)), 'Loading 3 of about 10,000…');
+  assert.equal(loadingText(partialList(staging, false)), '3 of about 10,000…');
   // The same object twice (a page boundary moved) counts once.
   stage(staging, { type: 'items', items: [pod(3), pod(4)] }, key);
   assert.equal(partialList(staging, false).loaded, 4);
