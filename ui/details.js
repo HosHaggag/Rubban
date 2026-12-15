@@ -776,7 +776,7 @@ function crdOverview(selected) {
 function eventOverview(selected) {
   const event = selected.item; const target = involved(event);
   return [section('Event', dl([
-    ['Type', badge(event.type || 'Normal', event.type === 'Warning' ? 'warn' : 'good')], ['Reason', event.reason], ['Message', event.message || event.note],
+    ['Type', badge(event.type || 'Normal', event.type === 'Warning' ? 'warn' : '')], ['Reason', event.reason], ['Message', event.message || event.note],
     ['Involved object', target.name ? kindRef({ ...target, namespace: target.namespace || event.metadata?.namespace }) : ''],
     ['Field', target.fieldPath], ['Source', [event.source?.component || event.reportingController || event.reportingComponent, event.source?.host].filter(Boolean).join(' on ')],
     ['First seen', dateText(event.firstTimestamp || event.eventTime || event.metadata?.creationTimestamp)], ['Last seen', dateText(event.lastTimestamp || event.series?.lastObservedTime || event.eventTime)],

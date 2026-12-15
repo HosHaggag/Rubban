@@ -55,7 +55,7 @@ test('node roles, control planes and conditions', () => {
   assert.deepEqual(nodeCondition({}), ['Unknown', 'warn']);
   assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'True' }, { type: 'DiskPressure', status: 'False' })), ['Ready', 'good']);
   assert.deepEqual(nodeCondition({ ...conditions({ type: 'Ready', status: 'True' }, { type: 'MemoryPressure', status: 'True' }), spec: { unschedulable: true } }), ['Ready, SchedulingDisabled, MemoryPressure', 'warn']);
-  assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'Unknown' })), ['Unknown', 'bad']);
+  assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'Unknown' })), ['NotReady · no heartbeat', 'bad']);
   assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'False' })), ['NotReady', 'bad']);
 });
 

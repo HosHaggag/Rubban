@@ -38,7 +38,9 @@ export function nodeCondition(item) {
   if (!item.status?.conditions) return ['Unknown', 'warn'];
   const ready = item.status.conditions.find(c => c.type === 'Ready');
   const pressures = item.status.conditions.filter(c => c.type !== 'Ready' && c.status === 'True').map(c => c.type);
-  const parts = [ready?.status === 'True' ? 'Ready' : ready?.status === 'Unknown' ? 'Unknown' : 'NotReady'];
+  // Ready=Unknown is a node whose kubelet stopped reporting: kubectl prints "Unknown", which reads as
+  // "Rubban does not know"; say that it is not ready and why.
+  const parts = [ready?.status === 'True' ? 'Ready' : ready?.status === 'Unknown' ? 'NotReady · no heartbeat' : 'NotReady'];
   if (item.spec?.unschedulable) parts.push('SchedulingDisabled');
   parts.push(...pressures);
   return [parts.join(', '), ready?.status !== 'True' ? 'bad' : parts.length > 1 ? 'warn' : 'good'];

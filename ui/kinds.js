@@ -433,7 +433,7 @@ const firstSeen = event => new Date(event.firstTimestamp || event.eventTime || e
 export const involved = event => event.involvedObject || event.regarding || {};
 export function eventColumns() {
   return [
-    { id: 'type', title: 'Type', keep: true, render: item => badge(item.type || 'Normal', item.type === 'Warning' ? 'warn' : 'good'), sort: item => item.type },
+    { id: 'type', title: 'Type', keep: true, render: item => badge(item.type || 'Normal', item.type === 'Warning' ? 'warn' : ''), sort: item => item.type },
     { id: 'message', title: 'Message', class: 'wrap', locked: true, min: 240, render: item => item.message || item.note || '—', sort: item => item.message || item.note },
     { id: 'reason', title: 'Reason', class: 'name', render: item => item.reason || '—', sort: item => item.reason },
     { id: 'namespace', title: 'Namespace', give: 2, render: item => item.metadata?.namespace || involved(item).namespace || '—', sort: item => item.metadata?.namespace },
