@@ -51,7 +51,7 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 	case method == "POST" && route == "/api/kubeconfigs":
 		return b.routeKubeconfigAdd(q)
 	case method == "DELETE" && strings.HasPrefix(route, "/api/kubeconfigs/"):
-		if err := b.kubecfgs.remove(strings.TrimPrefix(route, "/api/kubeconfigs/")); err != nil {
+		if err := b.removeImport(strings.TrimPrefix(route, "/api/kubeconfigs/")); err != nil {
 			return nil, 0, err
 		}
 		b.checkIdentities(context.WithoutCancel(q.Ctx), true)

@@ -475,6 +475,12 @@ func clip(s string, n int) string {
 }
 
 func (s *kubeconfigStore) remove(id string) error {
+	_, err := s.removeEntry(id)
+	return err
+}
+
+// removeEntry deletes an import and returns what it was.
+func (s *kubeconfigStore) removeEntry(id string) (KubeconfigEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries := s.readIndexLocked()
@@ -485,11 +491,81 @@ func (s *kubeconfigStore) remove(id string) error {
 		}
 	}
 	if idx < 0 {
-		return apierr.New("Imported kubeconfig not found", 404)
+		return KubeconfigEntry{}, apierr.New("Imported kubeconfig not found", 404)
 	}
+	removed := entries[idx]
 	_ = os.Remove(s.fileFor(id))
 	rest := append(append([]KubeconfigEntry{}, entries[:idx]...), entries[idx+1:]...)
-	return s.writeIndexLocked(rest)
+	return removed, s.writeIndexLocked(rest)
+}
+
+// definedElsewhere lists the context names the user's own files and the remaining imports define.
+func (s *kubeconfigStore) definedElsewhere() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range basePaths() {
+		if data, err := os.ReadFile(p); err == nil {
+			for _, n := range looseNames(data).Contexts {
+				out[n] = true
+			}
+		}
+	}
+	for _, n := range s.importedNames().Contexts {
+		out[n] = true
+	}
+	return out
+}
+
+// removeImport deletes an import and forgets what was saved for the contexts only it defined: their
+// label, colour, icon and environment tag, their pin and their Metrics setting. A context name is not
+// an identity: a later import that reuses the name must not inherit "staging" for a production
+// cluster (and skip the production guard). A name the user's own kubeconfig or another import also
+// defines keeps its preferences.
+func (b *Backend) removeImport(id string) error {
+	removed, err := b.kubecfgs.removeEntry(id)
+	if err != nil {
+		return err
+	}
+	elsewhere := b.kubecfgs.definedElsewhere()
+	var gone []string
+	for _, name := range removed.Contexts {
+		if !elsewhere[name] {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	prefs, err := b.ReadPreferences()
+	if err != nil || prefs == nil {
+		return nil
+	}
+	changed := false
+	for _, key := range []string{"clusters", "prometheusByContext"} {
+		if m, ok := prefs[key].(map[string]any); ok {
+			for _, name := range gone {
+				if _, has := m[name]; has {
+					delete(m, name)
+					changed = true
+				}
+			}
+		}
+	}
+	if list, ok := prefs["favoriteContexts"].([]any); ok {
+		kept := make([]any, 0, len(list))
+		for _, v := range list {
+			if name, _ := v.(string); contains(gone, name) {
+				changed = true
+				continue
+			}
+			kept = append(kept, v)
+		}
+		prefs["favoriteContexts"] = kept
+	}
+	if !changed {
+		return nil
+	}
+	_, err = b.writePreferences(prefs)
+	return err
 }
 
 // validateClusters checks the per-cluster display preferences.

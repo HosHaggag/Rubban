@@ -166,7 +166,7 @@ export async function clustersPage() {
       if (saved.env) env.value = saved.env;
       const pin = el('input', { type: 'checkbox', checked: pinned.includes(context.name), 'aria-label': `Pin ${context.name}`, onchange: task(async () => { await toggleFavoriteName(context.name); draw(); }) });
       const imported = imports.find(entry => entry.id === context.source);
-      const remove = imported ? button('Remove import', task(async () => { await api(`/api/kubeconfigs/${imported.id}`, { method: 'DELETE' }); if (imported.contexts.includes(state.context)) await hooks.selectContext(''); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger') : null;
+      const remove = imported ? button('Remove import', task(async () => { await api(`/api/kubeconfigs/${imported.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); if (imported.contexts.includes(state.context)) await hooks.selectContext(''); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger') : null;
       const access = button('Access', () => hooks.showAccess(context.name), 'compact quiet');
       access.title = 'What can I do in this cluster?';
       return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(`imported · ${imported.name}`) : badge('kubeconfig')), el('td', {}, access, remove));
@@ -176,7 +176,7 @@ export async function clustersPage() {
     const leftOut = imports.filter(entry => entry.problem).map(entry => el('div', { class: 'callout warn import-left-out' },
       el('div', {}, el('strong', { text: `“${entry.name}” is not loaded. ` }), entry.problem,
         ' It stays out of your cluster list until you remove it and import a corrected file.'),
-      button('Remove import', task(async () => { await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger')));
+      button('Remove import', task(async () => { await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger')));
     body.replaceChildren(...[...leftOut, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows)), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
   };
   draw();

@@ -849,3 +849,43 @@ func TestPreferencesRefuseSettingsThatWouldFailAtUse(t *testing.T) {
 		t.Fatalf("an unchanged old value blocked saving the theme: %d %v", r.Status, r.Value)
 	}
 }
+
+// R3 follow-up (a): removing an import forgets the preferences of the contexts only it defined, so a
+// re-used name starts untagged; a name the user's own kubeconfig also defines keeps them.
+func TestRemovingAnImportForgetsItsContextsPreferences(t *testing.T) {
+	own := filepath.Join(t.TempDir(), "config")
+	_ = os.WriteFile(own, []byte("apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: [{name: shared, context: {cluster: x, user: y}}]\n"), 0o600)
+	t.Setenv("KUBECONFIG", own)
+	f := newFixture(t, func([]string, RunOptions) Result { return out(map[string]any{}, 0) })
+	// An import from before the clash rule that also defines "shared".
+	s := f.b.kubecfgs
+	_ = os.MkdirAll(s.dir, 0o700)
+	_ = os.WriteFile(s.fileFor("aaaaaaaaaaaaaaaa"), []byte("apiVersion: v1\nkind: Config\nclusters: [{name: sc, cluster: {server: 'https://s'}}]\nusers: [{name: su, user: {token: t}}]\ncontexts: [{name: swap, context: {cluster: sc, user: su}}, {name: shared, context: {cluster: sc, user: su}}]\n"), 0o600)
+	_ = os.WriteFile(s.indexPath(), []byte(`[{"id":"aaaaaaaaaaaaaaaa","name":"vendor","contexts":["swap","shared"]}]`), 0o600)
+	prefs := map[string]any{
+		"theme":               "dark",
+		"clusters":            map[string]any{"swap": map[string]any{"env": "staging", "label": "Vendor"}, "shared": map[string]any{"env": "production"}, "mine": map[string]any{"color": "#112233"}},
+		"favoriteContexts":    []any{"swap", "shared", "mine"},
+		"prometheusByContext": map[string]any{"swap": map[string]any{"mode": "off"}},
+	}
+	if r := f.do("PUT", "/api/preferences", prefs, nil); r.Status != 200 {
+		t.Fatalf("prefs %d %v", r.Status, r.Value)
+	}
+	if r := f.do("DELETE", "/api/kubeconfigs/aaaaaaaaaaaaaaaa", nil, nil); r.Status != 200 {
+		t.Fatalf("remove %d %v", r.Status, r.Value)
+	}
+	got, _ := f.b.ReadPreferences()
+	clusters := got["clusters"].(map[string]any)
+	if _, kept := clusters["swap"]; kept {
+		t.Fatalf("swap kept its preferences: %v", clusters)
+	}
+	if clusters["shared"] == nil || clusters["mine"] == nil || got["theme"] != "dark" {
+		t.Fatalf("other preferences lost: %v", got)
+	}
+	if !reflect.DeepEqual(got["favoriteContexts"], []any{"shared", "mine"}) {
+		t.Fatalf("pins %v", got["favoriteContexts"])
+	}
+	if _, kept := got["prometheusByContext"].(map[string]any)["swap"]; kept {
+		t.Fatal("swap kept its Metrics setting")
+	}
+}
