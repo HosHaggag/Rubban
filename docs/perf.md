@@ -258,3 +258,21 @@ socket messages, and 0.2–0.7 s of parsing and drawing in the browser. No singl
 own is above 20 % of the cold load; the API server's paging is the largest and it is not Rubban's.
 What would change how the load feels is drawing the first page while the rest arrives
 (`proposals/dev-first-load.md`).
+
+### The first page drawn while the rest arrives
+
+The first list of a feed is now sent page by page (`live.PageListener`: reset, each page's items
+with the API server's `remainingItemCount`, then synced), and table list views draw what has arrived
+at most five times a second ("Loading 2,500 of about 10,000…"); counts, health chips, select-all and
+the totals strip wait for synced, and Problems, the Overview, Capacity, Rightsizing and the badges
+take only complete lists, as before. Browser, cold (a fresh `rubban web` each run, Enter on Pods in
+Ctrl+K to the first drawn row and to the final count), `fakeapi -pods 10000 -namespaces 20 -churn
+50 -page-delay 100ms` (every page after the first 100 ms late, like a loaded API server):
+
+| | First rows | Whole list |
+|---|---|---|
+| Before (integration head, two runs) | 4.2–4.3 s | 4.2–4.3 s |
+| After (two runs) | 0.05–0.07 s | 4.1–4.2 s |
+
+The whole list takes as long as before: the pages are the same, only drawn earlier. The e2e test
+checks this view (`test/e2e/firstload.mjs`).

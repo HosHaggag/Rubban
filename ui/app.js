@@ -28,6 +28,7 @@ import { permissionText, scopeText, groupByFeature, asText, summary } from './ac
 import { createForwardsPoller, statusText, statusLevel } from './forwards.js';
 import { healthTone, healthFacets } from './health.js';
 import { volumeFill } from './volumes-core.js';
+import { createStaging, stage, partialList } from './feed-staging.js';
 import { diagnosisCard } from './diagnosis-view.js';
 import { explainError, clusterDown } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
@@ -615,8 +616,8 @@ const FEED_LINGER_MS = 5 * 60 * 1000;
 const feeds = new Map();
 function openFeed(key, { context, namespace, resource, fieldSelector }) {
   const feed = { key, items: new Map(), synced: false, status: null, listeners: new Set(), closed: false, snapshot: false };
-  let staging = null; let socket = null; let attempt = 0; let resyncNext = false;
-  let retryTimer = null; let flushTimer = null; let lingerTimer = null;
+  const staged = createStaging(); let socket = null; let attempt = 0; let resyncNext = false;
+  let retryTimer = null; let flushTimer = null; let lingerTimer = null; let partialTimer = null;
   let changed = new Set(); let deleted = new Set();
   const abort = new AbortController();
   const each = fn => { for (const listener of [...feed.listeners]) { try { fn(listener); } catch (error) { console.error(error); } } };
@@ -627,12 +628,16 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
     each(listener => listener.onData([...feed.items.values()], change));
   };
   const schedule = () => { if (!flushTimer) flushTimer = setTimeout(emit, 120); };
+  // The first list as it arrives, for the views that draw a partial list (onPartial), at most five
+  // times a second; a list that completes within that time is never drawn partially.
+  const emitPartial = () => { partialTimer = null; if (feed.closed) return; const partial = partialList(staged, feed.synced); if (partial) each(listener => listener.onPartial?.(partial.items, partial)); };
+  const schedulePartial = () => { if (!partialTimer && [...feed.listeners].some(listener => listener.onPartial)) partialTimer = setTimeout(emitPartial, 200); };
   const setStatus = status => { feed.status = status; each(listener => listener.onStatus?.(status)); };
   const forget = () => { if (feeds.get(key) === feed) feeds.delete(key); };
   feed.close = () => {
     if (feed.closed) return;
     feed.closed = true; forget();
-    clearTimeout(retryTimer); clearTimeout(flushTimer); clearTimeout(lingerTimer);
+    clearTimeout(retryTimer); clearTimeout(flushTimer); clearTimeout(lingerTimer); clearTimeout(partialTimer);
     abort.abort(); const ws = socket; socket = null; ws?.close();
   };
   const fail = error => { forget(); each(listener => listener.onError?.(error)); feed.close(); };
@@ -652,10 +657,10 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
       if (socket !== ws) return;
       let message; try { message = JSON.parse(event.data); } catch { return; }
       if (message.type === 'status') setStatus(message);
-      else if (message.type === 'reset') staging = new Map();
-      else if (message.type === 'items') for (const item of message.items || []) staging?.set(liveKey(item), item);
+      else if (message.type === 'reset' || message.type === 'items') { if (stage(staged, message, liveKey) && !feed.synced) schedulePartial(); }
       else if (message.type === 'synced') {
-        const previous = feed.items; feed.items = staging || new Map(); staging = null; attempt = 0;
+        clearTimeout(partialTimer); partialTimer = null;
+        const previous = feed.items; feed.items = staged.map || new Map(); staged.map = null; attempt = 0;
         if (feed.synced) { for (const [id, item] of feed.items) if (liveStamp(previous.get(id) || {}) !== liveStamp(item)) changed.add(id); for (const id of previous.keys()) if (!feed.items.has(id)) deleted.add(id); }
         feed.synced = true; emit();
         if (credentials.clear(context)) authChanged();
@@ -678,7 +683,7 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
     if (feed.closed) return;
     if (feed.snapshot) { snapshot(); return; }
     clearTimeout(retryTimer); resyncNext = true;
-    const ws = socket; socket = null; ws?.close(); staging = null;
+    const ws = socket; socket = null; ws?.close(); staged.map = null;
     connect();
   };
   feed.subscribe = listener => {
@@ -689,6 +694,7 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
       if (!feed.listeners.has(listener) || feed.closed) return;
       if (feed.status) listener.onStatus?.(feed.status);
       if (feed.synced) listener.onData([...feed.items.values()], { changed: new Set(), deleted: new Set(), map: feed.items, cached: true });
+      else if (listener.onPartial) { const partial = partialList(staged, false); if (partial) listener.onPartial(partial.items, partial); }
     });
   };
   feed.unsubscribe = listener => {
@@ -699,13 +705,14 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
   feed.start = resync => { resyncNext = resync; connect(); };
   return feed;
 }
-function liveList({ resource, context = state.context, namespace = state.namespace, fieldSelector, signal, onData, onStatus, onError, resync = false }) {
+// onPartial(items, { loaded, total }), for table list views only: the first list while it arrives.
+function liveList({ resource, context = state.context, namespace = state.namespace, fieldSelector, signal, onData, onStatus, onError, onPartial, resync = false }) {
   if (signal?.aborted) return;
   const key = JSON.stringify(fieldSelector ? [context, namespace, resource, fieldSelector] : [context, namespace, resource]);
   let feed = feeds.get(key);
   if (!feed || feed.closed) { feed = openFeed(key, { context, namespace, resource, fieldSelector }); feeds.set(key, feed); feed.start(resync); }
   else if (resync) feed.resync();
-  const listener = { onData, onStatus, onError };
+  const listener = { onData, onStatus, onError, onPartial };
   feed.subscribe(listener);
   signal?.addEventListener('abort', () => feed.unsubscribe(listener), { once: true });
 }
@@ -1104,6 +1111,8 @@ async function resourcePage(tab) {
   const resync = consumeResync();
   liveList({ resource, signal, resync, onStatus: value => status.track('list', value),
     onData: (next, change) => { items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); renderStrip(); syncSelected(change); },
+    // The rows drawn while the rest of a big list arrives; counts, the totals strip and select-all wait.
+    onPartial: (next, progress) => view.updatePartial(resource === 'events' ? next : next.sort(byNamespaceName), progress),
     onError: error => { if (root.contains(view)) view.replaceWith(error.status === 404 || /doesn't have a resource type|does not serve/.test(error.message) ? unavailableResource(resource) : displayError(error)); } });
   if (withPods) liveList({ resource: 'pods', namespace: podScopeFor(resource) || state.namespace, signal, resync, onStatus: value => status.track('pods', value), onData: pods => { ctx.setPods(pods); refreshRows(); }, onError: () => { ctx.setPods(null); refreshRows(); } });
   queueMicrotask(() => { if (throttle && items.length) { clearTimeout(throttle); throttle = null; view.update(items); renderStrip(); } });

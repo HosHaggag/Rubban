@@ -5,6 +5,7 @@
 //   npm run test:e2e -- --shots DIR       keep a screenshot of every view and incident
 //   npm run test:e2e -- --refusal         only check that it refuses to run beside another context
 //   npm run test:e2e -- --no-clusters     skip the two-cluster phase
+//   npm run test:e2e -- --no-firstload    skip the 10,000-pod first-load phase
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, findBrowser, sleep } from './cdp.mjs';
@@ -15,6 +16,7 @@ import { checkRefusal } from './refusal.mjs';
 import { smokeClusters } from './clusters.mjs';
 import { smokeCrossCluster } from './crosscluster.mjs';
 import { smokeGitOps } from './gitops.mjs';
+import { smokeFirstLoad } from './firstload.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -70,6 +72,23 @@ try {
   if (results[0]?.uncovered.length) console.log(`incidents with no expected Problems row or Diagnosis yet: ${results[0].uncovered.join(', ')}`);
   code = results.some(r => r.failures.length) ? 1 : 0;
   stack.stop(); stack = null;
+  if (!args.includes('--no-firstload')) {
+    // A big list on a slow API server: the first rows come while the rest arrives.
+    stack = await startStack({ pods: 10000, namespaces: 20, churn: 5, clusters: [{ name: 'fakeapi', flags: ['-page-delay', '100ms'] }] });
+    const b = await launch({ theme: 'light', browser });
+    try {
+      const page = await b.newPage();
+      await page.goto(stack.url); await page.waitFor('#context-switcher', { visible: false }); await sleep(1500);
+      if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
+      if (await page.count('.context-choice')) await page.click('.context-choice');
+      await sleep(500);
+      const first = await smokeFirstLoad(page);
+      console.log(`first load at 10,000 pods: first row ${first.timings?.firstRow} ms, complete ${first.timings?.synced} ms, ${first.failures.length} failure(s)`);
+      for (const f of first.failures) console.log('  ' + f);
+      if (first.failures.length) code = 1;
+    } finally { await b.close(); }
+    stack.stop(); stack = null;
+  }
   if (!args.includes('--no-clusters')) {
     // Phase two: two clusters, prod and staging with drift, in one light-theme browser.
     stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents', '-gitops'] }, { name: 'staging', flags: ['-variant', 'staging', '-gitops'] }] });

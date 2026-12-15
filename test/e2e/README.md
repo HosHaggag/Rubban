@@ -17,6 +17,9 @@ dark theme:
   drawer race, each opened on one cluster while the other comes to the front (tab keys, Ctrl+K, a
   click on the other tab): every write must reach the intended server and none the other. Helm
   checks need `helm` on the PATH and are skipped, with a note, without it.
+- the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
+  while the rest of the list arrives, the count says it is still loading, health counts and
+  select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
 
 ```bash
 npm run test:e2e                      # about eight minutes
@@ -55,4 +58,5 @@ interrupted) it stops the processes it started, with their children, and removes
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
+| `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

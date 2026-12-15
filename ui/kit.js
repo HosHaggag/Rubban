@@ -2,6 +2,7 @@
 // small layout primitives. Feature modules import from here; app.js wires the hooks.
 import { windowRange, covers, planColumns, rowTarget } from './virtual.js';
 import { explainError } from './errors.js';
+import { loadingText } from './feed-staging.js';
 export const $ = (selector, root = document) => root.querySelector(selector);
 const TOKEN = document.querySelector('meta[name="rubban-token"]')?.content || '';
 
@@ -194,6 +195,8 @@ export function table(items, columns, onRow, options = {}) {
   const selectable = keyed && typeof options.bulk === 'function';
   const selection = new Map();
   let current = items; let pending = Boolean(options.pending);
+  // { loaded, total } while a big list is still arriving (updatePartial): counts and select-all wait.
+  let partial = null;
   let rowCache = new Map(); let lastFiltered = [];
   let virtual = false; let rowHeight = 33; let rendered = [0, 0];
   const searchCache = new WeakMap();
@@ -273,7 +276,7 @@ export function table(items, columns, onRow, options = {}) {
   // Checkbox state of the rendered rows and the select-all box.
   function syncRows() {
     for (const tr of body.children) if (tr._check) { const id = tr.dataset.key; tr._check.checked = selection.has(id); tr.classList.toggle('selected-row', selection.has(id)); }
-    if (headCheck) { headCheck.checked = lastFiltered.length > 0 && selection.size >= lastFiltered.length && lastFiltered.every(item => selection.has(keyOf(item))); headCheck.indeterminate = !headCheck.checked && selection.size > 0 && lastFiltered.some(item => selection.has(keyOf(item))); }
+    if (headCheck) { headCheck.checked = lastFiltered.length > 0 && selection.size >= lastFiltered.length && lastFiltered.every(item => selection.has(keyOf(item))); headCheck.indeterminate = !headCheck.checked && selection.size > 0 && lastFiltered.some(item => selection.has(keyOf(item))); headCheck.disabled = Boolean(partial); headCheck.title = partial ? 'Select all when the whole list has loaded' : ''; }
   }
   function syncSelection() {
     syncRows();
@@ -343,7 +346,7 @@ export function table(items, columns, onRow, options = {}) {
     }
     if (!filtered.length) {
       const needle = search.value.trim();
-      body.append(el('tr', {}, el('td', { colspan }, el('div', { class: 'list-note', text: pending ? 'Loading from your cluster…' : needle ? 'No results match this search.' : facet && current.length ? 'Nothing here matches this filter.' : options.empty || 'No resources found in this scope.' }))));
+      body.append(el('tr', {}, el('td', { colspan }, el('div', { class: 'list-note', text: pending || partial ? 'Loading from your cluster…' : needle ? 'No results match this search.' : facet && current.length ? 'Nothing here matches this filter.' : options.empty || 'No resources found in this scope.' }))));
     }
     if (selectable) syncRows();
     if (trs.length && body.isConnected) { fit(); if (virtual && !calibrating) calibrate(trs); }
@@ -489,14 +492,14 @@ export function table(items, columns, onRow, options = {}) {
     if (!facetBar) return;
     // One pass when the facets say which one an item belongs to (classify); a test per facet otherwise.
     const classify = options.facets.classify;
-    let counts;
-    if (classify) {
+    let counts = [];
+    if (pending || partial) { /* Counted once the whole list is here. */ } else if (classify) {
       const byId = new Map();
       for (const item of current) { let id; try { id = classify(item); } catch { continue; } byId.set(id, (byId.get(id) || 0) + 1); }
       counts = options.facets.map(entry => byId.get(entry.id) || 0);
     } else counts = options.facets.map(entry => current.reduce((sum, item) => { try { return sum + (entry.test(item) ? 1 : 0); } catch { return sum; } }, 0));
     if (facet && !options.facets.some(entry => entry.id === facet)) facet = '';
-    const chip = (id, label, count, tone = '') => el('button', { type: 'button', class: `facet${facet === id ? ' active' : ''}${tone ? ` facet-${tone}` : ''}${count === 0 && id ? ' empty' : ''}`, 'aria-pressed': facet === id ? 'true' : 'false', onclick: () => { facet = facet === id ? '' : id; rows(); } }, tone ? el('i', { class: `facet-dot ${tone}` }) : null, label, el('b', { text: pending ? '…' : count.toLocaleString() }));
+    const chip = (id, label, count, tone = '') => el('button', { type: 'button', class: `facet${facet === id ? ' active' : ''}${tone ? ` facet-${tone}` : ''}${count === 0 && id && !partial ? ' empty' : ''}`, 'aria-pressed': facet === id ? 'true' : 'false', onclick: () => { facet = facet === id ? '' : id; rows(); } }, tone ? el('i', { class: `facet-dot ${tone}` }) : null, label, el('b', { text: pending || partial ? '…' : count.toLocaleString() }));
     facetBar.replaceChildren(chip('', 'All', current.length), ...options.facets.map((entry, index) => chip(entry.id, entry.label, counts[index], entry.tone)));
   }
   function rows(filter = search.value) {
@@ -514,7 +517,7 @@ export function table(items, columns, onRow, options = {}) {
     if (selectable) syncSelection();
     // Detached on first paint (the page is attached right after it is built): fix the window then.
     if (virtual && !body.isConnected) scheduleWindows();
-    count.textContent = pending ? '' : `${filtered.length.toLocaleString()}${needle || facetTest ? ` of ${current.length.toLocaleString()}` : ''} ${filtered.length === 1 ? 'item' : 'items'}`;
+    count.textContent = partial ? loadingText(partial) : pending ? '' : `${filtered.length.toLocaleString()}${needle || facetTest ? ` of ${current.length.toLocaleString()}` : ''} ${filtered.length === 1 ? 'item' : 'items'}`;
   }
   const search = el('input', { class: 'table-search', type: 'search', placeholder: options.placeholder || 'Filter resources…', 'aria-label': 'Filter table', oninput: event => { rows(event.target.value); if (virtual) scroller.scrollTop = 0; } });
   const toolbarExtra = [];
@@ -542,10 +545,12 @@ export function table(items, columns, onRow, options = {}) {
   entry.root = root;
   // Live tables: replace the item set; only rows whose stamp changed are rendered again.
   root.update = next => {
-    pending = false; current = next;
+    pending = false; partial = null; current = next;
     if (selection.size) { const present = new Set(next.map(keyOf)); for (const id of [...selection.keys()]) if (!present.has(id)) selection.delete(id); }
     rows();
   };
+  // The rows received so far of a list still arriving; the next update() replaces them all.
+  root.updatePartial = (next, progress) => { pending = false; partial = progress; current = next; rows(); };
   // Re-render the rows on screen (ages and other time-based text).
   root.refresh = () => { rowCache = new Map(); paint(); };
   root.items = () => current;

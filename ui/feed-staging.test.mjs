@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createStaging, stage, partialList, loadingText } from './feed-staging.js';
+
+const key = item => item.metadata.uid;
+const pod = n => ({ metadata: { uid: `u${n}`, name: `pod-${n}`, namespace: 'shop' } });
+
+test('the staged first list: pages accumulate, the estimate comes from remaining, a reset starts over', () => {
+  const staging = createStaging();
+  assert.equal(partialList(staging, false), null, 'nothing before reset');
+  assert.equal(stage(staging, { type: 'items', items: [pod(1)] }, key), false, 'items without a reset are ignored');
+  stage(staging, { type: 'reset' }, key);
+  assert.equal(partialList(staging, false), null, 'nothing to draw yet');
+  stage(staging, { type: 'items', items: [pod(1), pod(2)] }, key);
+  stage(staging, { type: 'items', items: [pod(3)], remaining: 9997 }, key);
+  assert.deepEqual({ ...partialList(staging, false), items: undefined }, { items: undefined, loaded: 3, total: 10000 });
+  assert.equal(loadingText(partialList(staging, false)), 'Loading 3 of about 10,000…');
+  // The same object twice (a page boundary moved) counts once.
+  stage(staging, { type: 'items', items: [pod(3), pod(4)] }, key);
+  assert.equal(partialList(staging, false).loaded, 4);
+  assert.equal(partialList(staging, false).total, null, 'a page without remaining gives no estimate');
+  assert.equal(loadingText(partialList(staging, false)), 'Loading 4…');
+  // A complete list on screen stays there while a relist arrives.
+  assert.equal(partialList(staging, true), null);
+  stage(staging, { type: 'reset' }, key);
+  assert.equal(staging.map.size, 0);
+  assert.equal(stage(staging, { type: 'status', state: 'live' }, key), false);
+});

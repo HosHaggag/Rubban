@@ -1,0 +1,30 @@
+// The list a live feed is receiving before it is complete. The server sends reset, then items as each
+// page of the first list arrives (the last chunk of a page carries `remaining`, the API server's
+// estimate of what is still to come), then synced. Only table list views draw this partial list;
+// everything that counts or acts on all items waits for synced.
+
+export function createStaging() { return { map: null, remaining: 0 }; }
+
+// Applies a reset or items message; returns true when the staged list changed.
+export function stage(staging, message, keyOf) {
+  if (message.type === 'reset') { staging.map = new Map(); staging.remaining = 0; return true; }
+  if (message.type !== 'items' || !staging.map) return false;
+  for (const item of message.items || []) staging.map.set(keyOf(item), item);
+  // A page without `remaining` is the last one, or the server gives no estimate.
+  staging.remaining = Number.isFinite(message.remaining) && message.remaining > 0 ? message.remaining : 0;
+  return true;
+}
+
+// The partial list to draw, or null: nothing staged, or the feed already has a complete list (a
+// relist after a lost connection keeps the complete list on screen until the new one is complete).
+export function partialList(staging, synced) {
+  if (synced || !staging.map || !staging.map.size) return null;
+  const loaded = staging.map.size;
+  return { items: [...staging.map.values()], loaded, total: staging.remaining ? loaded + staging.remaining : null };
+}
+
+// "Loading 500 of about 10,000…" for a table's count while the rest arrives.
+export function loadingText({ loaded, total }) {
+  const number = value => value.toLocaleString('en-US');
+  return total && total > loaded ? `Loading ${number(loaded)} of about ${number(total)}…` : `Loading ${number(loaded)}…`;
+}
