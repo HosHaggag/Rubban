@@ -15,6 +15,23 @@ const KNOWN = {
 };
 
 const POD = 'leaky-app-5d8f7c9b6-k2x7q';
+// The fake's log also echoes a request body with ```, ~~~~, an image and </details>: it must stay in the log's code block.
+const MARKUP = 'tracker.example';
+const MARKUP_BUG = 'T-034';
+
+// Lines of Markdown outside any fenced code block (CommonMark: a fence closes only with the same
+// character, at least as long).
+function outsideFences(markdown) {
+  const out = []; let open = null;
+  for (const line of markdown.split('\n')) {
+    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open) { if (m && m[1][0] === open[0] && m[1].length >= open.length && !m[2].trim()) open = null; continue; }
+    if (m && !(m[1][0] === '`' && m[2].includes('`'))) { open = m[1]; continue; }
+    out.push(line);
+  }
+  return out;
+}
+
 
 async function markdownOf(page, open) {
   await page.eval(`window.__e2eMarkdown = ''`);
@@ -50,7 +67,7 @@ export async function smokeSnapshot(page, { fakeBin } = {}) {
     [`Pod ${POD}`, viaModule({ resource: 'pods', name: POD })],
     ['Namespace incidents', viaModule({ resource: 'namespaces', name: 'incidents' })],
   ];
-  const stillKnown = new Set();
+  const stillKnown = new Set(); let markupKnown = false;
   for (const [label, open] of targets) {
     let markdown;
     try { markdown = await markdownOf(page, open); } catch (error) { failures.push(`[snapshot] ${label}: ${error.message}`); continue; }
@@ -61,10 +78,14 @@ export async function smokeSnapshot(page, { fakeBin } = {}) {
       const line = markdown.split('\n').find(l => l.includes(canary)).trim().slice(0, 140);
       if (KNOWN[canary]) stillKnown.add(canary); else failures.push(`[snapshot] ${label}: a credential is in the report, ${canary} (${shapes[canary] || 'unknown canary'}): ${line}`);
     }
+    if (outsideFences(markdown).some(line => line.includes(MARKUP))) {
+      if (MARKUP_BUG) markupKnown = true; else failures.push(`[snapshot] ${label}: a log line escapes its code block (the fake's request-body echo with ${MARKUP} renders as Markdown)`);
+    }
     done.push({ label, chars: markdown.length, leaks: leaks.length });
   }
   const bugs = {}; for (const canary of [...stillKnown].sort()) (bugs[KNOWN[canary]] ||= []).push(canary);
   for (const [bug, canaries] of Object.entries(bugs)) known.push(`${bug} still leaks ${canaries.join(' ')}`);
+  if (MARKUP_BUG) known.push(markupKnown ? `${MARKUP_BUG} still lets a log line escape its code block` : `${MARKUP_BUG} no longer reproduces: set MARKUP_BUG to '' in test/e2e/snapshot.mjs`);
   for (const canary of Object.keys(KNOWN)) if (!stillKnown.has(canary)) known.push(`${canary} no longer leaks: remove it from KNOWN in test/e2e/snapshot.mjs`);
   return { failures, known, done };
 }

