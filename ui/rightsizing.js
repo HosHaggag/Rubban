@@ -19,6 +19,8 @@ const STATUS_RANK = { under: 0, over: 1, none: 2, ok: 3, nodata: 4 };
 
 // ---- Session samples: every metrics-server refresh of the selected cluster is kept --------------
 const samples = core.createSampleStore();
+// The highest memory use seen per container of a workload this session (the Advisor's memory-limit fix).
+export const sessionUsage = (context, namespace, kind, name) => samples.forWorkload(context, namespace, kind, name);
 export function startRightsizingSampler(usage) {
   usage.onChange(() => { if (state.context) samples.add(state.context, usage.pods); });
 }

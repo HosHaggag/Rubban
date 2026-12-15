@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { analyze, podSecurityLevel, scoreOf, gradeOf, objectSummary, pssCounts, filterFindings, groupFindings, applyPatch, cleanForApply, fixDocument, patchText, managedBy, toYAML, RULES, RULE_BY_ID, CATEGORIES, SEVERITIES, WEIGHTS, isSystemNamespace } from './advisor-rules.js';
+import { analyze, podSecurityLevel, scoreOf, gradeOf, objectSummary, pssCounts, filterFindings, groupFindings, applyPatch, cleanForApply, fixDocument, patchText, managedBy, toYAML, RULES, RULE_BY_ID, CATEGORIES, SEVERITIES, WEIGHTS, isSystemNamespace, memoryLimitPlan } from './advisor-rules.js';
+import { parseMemory } from './format.js';
 
 const require = createRequire(import.meta.url);
 const YAML = require('yaml');
@@ -69,7 +70,9 @@ test('requests, limits and the node size', () => {
   assert.deepEqual(requests.patch.spec.template.spec.containers, [{ name: 'a', resources: { requests: { cpu: '100m', memory: '128Mi' } } }]);
   const limits = findingOf(result, 'memory-limit-missing');
   assert.deepEqual(limits.containers, ['a']);
-  assert.deepEqual(limits.patch.spec.template.spec.containers[0].resources, { limits: { memory: '256Mi' } });
+  // No usage known: no value is guessed (a limit at the request, or a fixed one, can OOM-kill it).
+  assert.equal(limits.patch, undefined);
+  assert.match(limits.fix, /No memory usage is known for a, so no value is suggested/);
   const tooBig = findingOf(result, 'requests-exceed-nodes');
   assert.equal(tooBig.severity, 'critical');
   assert.match(tooBig.detail, /CPU 49 cores > 8 cores/); // a: 0, b: 1 (from its limit), c: 48; the cordoned node does not count
@@ -485,4 +488,62 @@ test('where replicas run: one node, one zone, all on spot in production', () => 
     const one = baseObjects({ nodes: [node('x', 'a', { [key]: value })], deployments: [deployment('api', { replicas: 1 })], pods: [rsPod('api', 'a', 'x')] });
     assert.ok(findingOf(analyze(one, { production: true }), 'replicas-all-spot'), key);
   }
+});
+
+test('the memory-limit fix never proposes a limit below the use seen', () => {
+  const MI = 1024 * 1024;
+  const pod = goodPod({ containers: [
+    goodContainer('api', { resources: { requests: { cpu: '100m', memory: '256Mi' } } }), // uses more than its request
+    goodContainer('cache', { resources: { requests: { cpu: '100m', memory: '1Gi' } } }), // uses far less
+    goodContainer('worker', { resources: { requests: { cpu: '100m', memory: '128Mi' } } }), // no samples
+  ] });
+  const seen = new Map([['api', { memory: 700 * MI, since: 0, until: 20 * 60_000 }], ['cache', { memory: 100 * MI, since: 0, until: 20 * 60_000 }]]);
+  const asked = [];
+  const memoryUsage = s => { asked.push(`${s.kind}/${s.name}`); return seen; };
+  const result = analyze(baseObjects({ deployments: [deployment('shop', { pod })], poddisruptionbudgets: [pdbFor('shop', { app: 'shop' })] }), { memoryUsage });
+  assert.deepEqual(asked, ['Deployment/shop']);
+  const limits = findingOf(result, 'memory-limit-missing');
+  assert.deepEqual(limits.containers, ['api', 'cache', 'worker']);
+  const patched = Object.fromEntries(limits.patch.spec.template.spec.containers.map(c => [c.name, c.resources.limits.memory]));
+  // api: 700Mi × 1.5 = 1050Mi, rounded up to 1088Mi, well above the 256Mi request the old fix used.
+  assert.deepEqual(patched, { api: '1088Mi', cache: '1Gi' }); // cache: its request is larger than 150Mi; worker is left out
+  for (const [name, value] of Object.entries(patched)) assert.ok(parseMemory(value) >= seen.get(name).memory * 1.5, `${name} ${value}`);
+  assert.match(limits.fix, /api: highest use 700 MiB over 20m → 1088Mi/);
+  assert.match(limits.fix, /cache: highest use 100 MiB over 20m, request 1Gi → 1Gi/);
+  assert.match(limits.fix, /No memory usage is known for worker, so the patch leaves it out/);
+  // The rule's own text (Advisor's "How to fix") states the method, not numbers.
+  assert.match(RULES.find(r => r.id === 'memory-limit-missing').fix, /larger of the memory request and 1.5 × the highest use/);
+  // A bare pod cannot be patched: no plan, no usage lookup needed.
+  asked.length = 0;
+  const bare = analyze(baseObjects({ pods: [{ metadata: { name: 'solo', namespace: 'shop' }, spec: pod, status: { phase: 'Running' } }] }), { memoryUsage });
+  assert.equal(findingOf(bare, 'memory-limit-missing').patch, undefined);
+  assert.deepEqual(asked, []);
+});
+
+test('memoryLimitPlan', () => {
+  const MI = 1024 * 1024;
+  const plan = memoryLimitPlan([{ name: 'a', resources: {} }, { name: 'b', resources: { requests: { memory: '64Mi' } } }], new Map([['a', { memory: 10 * MI, since: 5, until: 5 }], ['b', { memory: 0 }]]));
+  assert.deepEqual([...plan.limits], [['a', '32Mi']]); // 15Mi rounds up to the 32Mi floor
+  assert.match(plan.fix, /a: highest use 10 MiB → 32Mi/); // no window when only one sample time is known
+  assert.match(plan.fix, /No memory usage is known for b/); // a zero sample is not a measurement
+  assert.deepEqual([...memoryLimitPlan([{ name: 'a' }], null).limits], []);
+});
+
+test('the liveness fix only probes a port the readiness probe already proves', () => {
+  const pod = goodPod({ containers: [
+    goodContainer('web', { livenessProbe: undefined, readinessProbe: { httpGet: { path: '/ready', port: 'http' } } }),
+    goodContainer('slow', { livenessProbe: undefined, readinessProbe: { tcpSocket: { port: 9000 } }, startupProbe: { tcpSocket: { port: 9000 }, failureThreshold: 60 } }),
+    goodContainer('guess', { livenessProbe: undefined, readinessProbe: { exec: { command: ['true'] } }, ports: [{ containerPort: 8080 }] }),
+  ] });
+  const finding = findingOf(analyze(baseObjects({ deployments: [deployment('shop', { pod })], poddisruptionbudgets: [pdbFor('shop', { app: 'shop' })] })), 'liveness-missing');
+  assert.deepEqual(finding.containers, ['web', 'slow', 'guess']);
+  assert.deepEqual(finding.patch.spec.template.spec.containers, [
+    { name: 'web', livenessProbe: { tcpSocket: { port: 'http' }, periodSeconds: 20, failureThreshold: 3 }, startupProbe: { tcpSocket: { port: 'http' }, periodSeconds: 10, failureThreshold: 30 } },
+    { name: 'slow', livenessProbe: { tcpSocket: { port: 9000 }, periodSeconds: 20, failureThreshold: 3 } }, // its own startup probe is kept
+  ]); // guess: the declared 8080 is not known to answer, so no liveness probe is guessed for it
+  assert.match(finding.fix, /web: http, slow: 9000/);
+  assert.match(finding.fix, /guess has no TCP or HTTP readiness probe/);
+  // Nothing proven at all: no patch.
+  const only = goodPod({ containers: [goodContainer('guess', { livenessProbe: undefined, readinessProbe: undefined, ports: [{ containerPort: 8080 }] })] });
+  assert.equal(findingOf(analyze(baseObjects({ deployments: [deployment('one', { pod: only })] })), 'liveness-missing').patch, undefined);
 });

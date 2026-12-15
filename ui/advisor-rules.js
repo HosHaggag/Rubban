@@ -8,6 +8,7 @@
 import { parseCPU, parseMemory, formatCPU, formatBytes, formatDuration, matchesSelector } from './format.js';
 import { missedRun } from './cronjobs-core.js';
 import { shellArg } from './shell.js';
+import { roundMemory, memoryQuantity } from './rightsizing-core.js';
 
 export const CATEGORIES = ['Reliability', 'Security', 'Efficiency', 'Hygiene'];
 export const SEVERITIES = ['critical', 'warning', 'info'];
@@ -141,10 +142,35 @@ export function podSecurityLevel(pod = {}, podMeta = {}) {
   return { level, baseline: [...baseline], restricted: [...baseline, ...restricted] };
 }
 
+// ---- A memory limit that does not kill ----------------------------------------------------------
+// A limit at the request OOM-kills a container that uses more than its request the moment it is
+// applied. The suggestion is the larger of the request and the highest use seen × LIMIT_HEADROOM, and
+// only for containers whose use is known; for the others the user sets the value.
+export const LIMIT_HEADROOM = 1.5;
+// usage: Map(container -> { memory (bytes, highest seen), since, until }) or null when unknown.
+export function memoryLimitPlan(containers, usage) {
+  const limits = new Map(); const known = []; const unknown = [];
+  for (const c of containers) {
+    const peak = usage?.get(c.name)?.memory;
+    if (!(peak > 0)) { unknown.push(c); continue; }
+    const request = parseMemory(c.resources?.requests?.memory) || 0;
+    const value = memoryQuantity(roundMemory(Math.max(request, peak * LIMIT_HEADROOM)));
+    limits.set(c.name, value);
+    const u = usage.get(c.name);
+    const window = u.until > u.since ? ` over ${formatDuration(u.until - u.since)}` : '';
+    known.push(`${c.name}: highest use ${formatBytes(peak)}${window}${request > peak * LIMIT_HEADROOM ? `, request ${c.resources.requests.memory}` : ''} → ${value}`);
+  }
+  const parts = ['Set a memory limit above what the container uses at its busiest: a limit below that gets it OOM-killed.'];
+  if (known.length) parts.push(`The suggested patch uses the larger of the memory request and ${LIMIT_HEADROOM} × the highest use metrics-server reported while Rubban had this cluster open (${known.join('; ')}). Check it against a busy period before applying.`);
+  if (unknown.length) parts.push(`No memory usage is known for ${names(unknown)}, so ${known.length ? 'the patch leaves it out' : 'no value is suggested'}: set the limit yourself, above its use at the busiest time (Metrics or Rightsizing shows it when metrics-server or Prometheus is available).`);
+  return { limits, fix: parts.join(' ') };
+}
+
 // ---- Rules ----------------------------------------------------------------------------------------
 // Each rule: id, category, severity, title, why, fix, scope (what it looks at), needs (feeds it depends
 // on — skipped when one is unavailable), applies(subject, ctx) and check(subject, ctx) → null when the
-// object passes, or { detail, containers?, patch?, manifest? }.
+// object passes, or { detail, containers?, patch?, manifest?, fix? } (fix replaces the rule's text for
+// this finding when it names numbers of its own).
 const DANGEROUS_CAPS = new Set(['ALL', 'SYS_ADMIN', 'NET_ADMIN', 'SYS_MODULE', 'SYS_PTRACE', 'SYS_RAWIO', 'BPF']);
 // Where a workload's ready replicas run. Pods are found through their owner (a Deployment's pods
 // through their ReplicaSet, named <deployment>-<pod-template-hash>), indexed once per analysis.
@@ -199,7 +225,7 @@ export const RULES = [
   // Reliability
   { id: 'readiness-missing', category: 'Reliability', severity: 'warning', title: 'No readiness probe', scope: 'workload',
     why: 'Without a readiness probe a pod receives traffic as soon as its process starts, before it can answer, and keeps receiving it when it stops answering.',
-    fix: 'Add a readiness probe that checks the endpoint the container serves. The suggested patch probes the first declared port over TCP; an HTTP health path is better when the app has one.',
+    fix: 'Add a readiness probe that checks the endpoint the container serves. The suggested patch probes the first declared port over TCP; an HTTP health path is better when the app has one. A declared port is not always one the container listens on: if it does not, the new pods never become ready and the rollout stops at them while the remaining old pods keep serving (Roll back undoes it).',
     applies: s => LONG_RUNNING.has(s.resource),
     check: s => {
       const missing = servingContainers(s.pod).filter(c => !c.readinessProbe);
@@ -208,12 +234,20 @@ export const RULES = [
     } },
   { id: 'liveness-missing', category: 'Reliability', severity: 'info', title: 'No liveness probe', scope: 'workload',
     why: 'A container that hangs without exiting is never restarted unless a liveness probe notices.',
-    fix: 'Add a liveness probe that fails only when the process is stuck (not when a dependency is down), with a generous initial delay. The suggested patch checks the first declared port over TCP.',
+    fix: 'Add a liveness probe that fails only when the process is stuck (not when a dependency is down). The suggested patch checks over TCP the port the readiness probe already reaches, behind a startup probe that gives the container 5 minutes to start; a container without such a readiness probe gets no patch, since a liveness probe on a port it does not listen on restarts every pod in a loop.',
     applies: s => LONG_RUNNING.has(s.resource),
     check: s => {
       const missing = servingContainers(s.pod).filter(c => !c.livenessProbe);
       if (!missing.length) return null;
-      return { detail: `Missing in ${names(missing)}`, containers: missing.map(c => c.name), patch: s.patchable ? containerPatch(s, missing, c => (c.ports?.[0]?.containerPort ? { livenessProbe: { tcpSocket: { port: c.ports[0].containerPort }, initialDelaySeconds: 15, periodSeconds: 20 } } : null)) : undefined };
+      const result = { detail: `Missing in ${names(missing)}`, containers: missing.map(c => c.name) };
+      if (!s.patchable) return result;
+      // Only a port the pods are already seen answering on: a declared port may not be listened on.
+      const proven = c => c.readinessProbe?.tcpSocket?.port ?? c.readinessProbe?.httpGet?.port;
+      const covered = missing.filter(c => proven(c) !== undefined); const left = missing.filter(c => proven(c) === undefined);
+      const parts = ['Add a liveness probe that fails only when the process is stuck (not when a dependency is down).'];
+      if (covered.length) parts.push(`The suggested patch checks over TCP the port each readiness probe already reaches (${covered.map(c => `${c.name}: ${proven(c)}`).join(', ')}) every 20 s and restarts after 3 failures, behind a startup probe that gives the container 5 minutes to start.`);
+      if (left.length) parts.push(`${names(left)} ${left.length === 1 ? 'has' : 'have'} no TCP or HTTP readiness probe, so no port is known to answer and the patch leaves ${left.length === 1 ? 'it' : 'them'} out: a liveness probe on a port the container does not listen on restarts every pod in a loop. Add the readiness probe first.`);
+      return { ...result, fix: parts.join(' '), patch: containerPatch(s, covered, c => ({ livenessProbe: { tcpSocket: { port: proven(c) }, periodSeconds: 20, failureThreshold: 3 }, ...(c.startupProbe ? {} : { startupProbe: { tcpSocket: { port: proven(c) }, periodSeconds: 10, failureThreshold: 30 } }) })) };
     } },
   { id: 'probe-port-unknown', category: 'Reliability', severity: 'warning', title: 'Probe checks a port the container does not declare', scope: 'workload',
     why: 'A probe aimed at the wrong port never succeeds: a readiness probe keeps the pod out of its Service for good, a liveness probe restarts it in a loop.',
@@ -438,7 +472,7 @@ export const RULES = [
     } },
   { id: 'drop-capabilities', category: 'Security', severity: 'info', title: 'Does not drop all capabilities', scope: 'workload',
     why: 'Containers start with a default set of Linux capabilities most applications never use. The restricted Pod Security Standard requires dropping ALL.',
-    fix: 'Set securityContext.capabilities.drop: [ALL] and add back only what the process needs (usually nothing, sometimes NET_BIND_SERVICE).',
+    fix: 'Set securityContext.capabilities.drop: [ALL] and add back only what the process needs (usually nothing, sometimes NET_BIND_SERVICE). A process that needs one (a port below 1024, changing file owners) then fails, so check before applying.',
     applies: () => true,
     check: s => {
       const bad = containersOf(s.pod).filter(c => !list(c.securityContext?.capabilities?.drop).map(normCap).includes('ALL'));
@@ -458,7 +492,7 @@ export const RULES = [
     } },
   { id: 'readonly-root-fs', category: 'Security', severity: 'info', title: 'Root file system is writable', scope: 'workload',
     why: 'A read-only root file system stops an attacker, or a bug, from changing the container\'s binaries and configuration at run time.',
-    fix: 'Set securityContext.readOnlyRootFilesystem: true, and mount an emptyDir where the application writes (/tmp, caches).',
+    fix: 'Set securityContext.readOnlyRootFilesystem: true, and mount an emptyDir where the application writes (/tmp, caches). The suggested patch sets only the flag: check first that the application writes nowhere else, because a write to the root file system then fails, possibly long after the pod became ready.',
     applies: () => true,
     check: s => {
       const bad = containersOf(s.pod).filter(c => c.securityContext?.readOnlyRootFilesystem !== true);
@@ -466,7 +500,7 @@ export const RULES = [
     } },
   { id: 'default-sa-token', category: 'Security', severity: 'info', title: 'Default service account token is mounted', scope: 'workload',
     why: 'Every pod gets an API token for its service account unless told otherwise. Pods that never call the Kubernetes API should not carry one an attacker could use.',
-    fix: 'Set automountServiceAccountToken: false on the pod (or on the default ServiceAccount), or give the workload its own ServiceAccount with only the permissions it needs.',
+    fix: 'Set automountServiceAccountToken: false on the pod (or on the default ServiceAccount), or give the workload its own ServiceAccount with only the permissions it needs. An application that calls the Kubernetes API can no longer authenticate after the suggested patch.',
     applies: s => !s.pod.serviceAccountName || s.pod.serviceAccountName === 'default',
     check: (s, ctx) => {
       if (s.pod.automountServiceAccountToken === false) return null;
@@ -488,11 +522,15 @@ export const RULES = [
     } },
   { id: 'memory-limit-missing', category: 'Efficiency', severity: 'warning', title: 'No memory limit', scope: 'workload',
     why: 'A container without a memory limit can use all of the node\'s memory; the kernel then kills processes in other pods.',
-    fix: 'Set a memory limit. Equal to the memory request gives the most predictable behaviour; the suggested patch does that (256Mi when there is no request).',
+    fix: `Set a memory limit above what the container uses at its busiest: a limit below that gets it OOM-killed. The suggested patch uses the larger of the memory request and ${LIMIT_HEADROOM} × the highest use seen while Rubban has had the cluster open; with no usage known, it suggests no value.`,
     applies: () => true,
-    check: s => {
+    check: (s, ctx) => {
       const bad = containersOf(s.pod).filter(c => c.resources?.limits?.memory === undefined);
-      return bad.length ? { detail: `Missing in ${names(bad)}`, containers: bad.map(c => c.name), patch: s.patchable ? containerPatch(s, bad, c => ({ resources: { limits: { memory: c.resources?.requests?.memory || '256Mi' } } })) : undefined } : null;
+      if (!bad.length) return null;
+      const result = { detail: `Missing in ${names(bad)}`, containers: bad.map(c => c.name) };
+      if (!s.patchable) return result;
+      const plan = memoryLimitPlan(bad, ctx.memoryUsage?.(s));
+      return { ...result, fix: plan.fix, patch: containerPatch(s, bad, c => (plan.limits.has(c.name) ? { resources: { limits: { memory: plan.limits.get(c.name) } } } : null)) };
     } },
   { id: 'hpa-no-range', category: 'Efficiency', severity: 'warning', title: 'Autoscaler cannot scale', scope: 'hpa',
     why: 'With minReplicas equal to maxReplicas the HorizontalPodAutoscaler never changes the replica count; it only adds moving parts.',
@@ -560,9 +598,10 @@ export const RULE_BY_ID = new Map(RULES.map(rule => [rule.id, rule]));
 
 // ---- Engine ---------------------------------------------------------------------------------------
 // objects: { [resource]: items[] } — a missing key means that feed is unavailable and its rules are skipped.
-// options: { context, namespace ('*' or a name), production, includeSystem }.
+// options: { context, namespace ('*' or a name), production, includeSystem, now, memoryUsage(subject) →
+// Map(container -> { memory, since, until }) or null, the highest memory use seen per container }.
 // Returns { findings, checks: [{ id, rule, namespace, category, severity, failed }], pss: [...], skipped: [rule ids] }.
-export function analyze(objects = {}, { namespace = '*', production = false, includeSystem = false, now = null } = {}) {
+export function analyze(objects = {}, { namespace = '*', production = false, includeSystem = false, now = null, memoryUsage = null } = {}) {
   const inScope = ns => (namespace === '*' ? includeSystem || !isSystemNamespace(ns) : ns === namespace);
   const scoped = resource => list(objects[resource]).filter(item => inScope(meta(item).namespace || ''));
   const available = resource => Array.isArray(objects[resource]);
@@ -571,7 +610,7 @@ export function analyze(objects = {}, { namespace = '*', production = false, inc
   const podsByNamespace = new Map();
   for (const pod of list(objects.pods)) { const ns = meta(pod).namespace || ''; if (!podsByNamespace.has(ns)) podsByNamespace.set(ns, []); podsByNamespace.get(ns).push(pod); }
   const ctx = {
-    production, largest, podsByNamespace,
+    production, largest, podsByNamespace, memoryUsage,
     allPods: list(objects.pods), allNodes: list(objects.nodes), placement: null,
     pdbs: list(objects.poddisruptionbudgets),
     hpaTargets: new Set(list(objects.horizontalpodautoscalers).map(hpa => `${meta(hpa).namespace}/${hpa.spec?.scaleTargetRef?.kind}/${hpa.spec?.scaleTargetRef?.name}`)),
@@ -608,7 +647,7 @@ export function analyze(objects = {}, { namespace = '*', production = false, inc
       const result = rule.check(subject, ctx);
       checks.push({ id, rule: rule.id, namespace: ns, category: rule.category, severity: rule.severity, failed: Boolean(result) });
       if (!result) continue;
-      findings.push({ id, rule: rule.id, category: rule.category, severity: rule.severity, title: rule.title, why: rule.why, fix: rule.fix, resource: entry.resource, kind: kindOf(entry.resource), namespace: ns, name: m.name, detail: result.detail || '', containers: result.containers || [], patch: result.patch, manifest: result.manifest });
+      findings.push({ id, rule: rule.id, category: rule.category, severity: rule.severity, title: rule.title, why: rule.why, fix: result.fix || rule.fix, resource: entry.resource, kind: kindOf(entry.resource), namespace: ns, name: m.name, detail: result.detail || '', containers: result.containers || [], patch: result.patch, manifest: result.manifest });
     }
   }
   const pss = subjects.map(s => ({ resource: s.resource, kind: s.kind, namespace: s.namespace, name: s.name, ...podSecurityLevel(s.pod, s.podMeta) }));

@@ -3,6 +3,7 @@
 // Review → Apply flow (review.js), so nothing changes before the diff has been seen.
 import { $, state, hooks, el, button, badge, info, loading, empty, page, section, task, get, readStore, writeStore, modal, copyButton, link } from './kit.js';
 import { reviewBar } from './review.js';
+import { sessionUsage } from './rightsizing.js';
 import { labelFor, envFor } from './clusterui.js';
 import { RESOURCES, RESOURCE_OPTIONS, CLUSTER_SCOPED, CATEGORIES, SEVERITIES, SCORE_FORMULA, PSS_LEVELS, analyze, scoreOf, objectSummary, pssCounts, filterFindings, groupFindings, fixDocument, patchText, managedBy, toYAML } from './advisor-rules.js';
 
@@ -135,12 +136,15 @@ export function advisorPage({ liveList, showResource }) {
   let result = null; let settled = false; let timer = null;
   let headerSignature = ''; let listSignature = '';
 
+  // Memory use per container, as Rightsizing samples it, for long-running workloads (whose pods are
+  // matched by name); a Job's pods are too short-lived to know.
+  const memoryUsage = s => (['deployments', 'statefulsets', 'daemonsets'].includes(s.resource) ? sessionUsage(context, s.namespace, s.kind, s.name) : null);
   const recompute = () => {
     timer = null;
     if (signal.aborted) return;
     const objects = {};
     for (const resource of RESOURCES) if (Array.isArray(data[resource])) objects[resource] = data[resource];
-    result = analyze(objects, { namespace, production, includeSystem: view.includeSystem, now: Date.now() });
+    result = analyze(objects, { namespace, production, includeSystem: view.includeSystem, now: Date.now(), memoryUsage });
     lastResults.set(context, result);
     draw();
   };
@@ -155,6 +159,8 @@ export function advisorPage({ liveList, showResource }) {
       onData: items => { data[resource] = items; delete errors[resource]; answered.add(resource); if (answered.size === RESOURCES.length) settle(); schedule(); },
       onError: error => { delete data[resource]; errors[resource] = error?.message || 'unavailable'; answered.add(resource); if (answered.size === RESOURCES.length) settle(); schedule(); } });
   }
+  // New memory samples can turn a memory-limit finding without a value into one with a suggested patch.
+  hooks.usage?.onChange(schedule, signal);
   includeSystem.addEventListener('change', () => { view.includeSystem = includeSystem.checked; writeStore(VIEW_KEY, view); headerSignature = listSignature = ''; recompute(); });
 
   function drawHeader(score, suppressed) {
@@ -303,7 +309,7 @@ export function advisorPage({ liveList, showResource }) {
     const pssByKey = new Map(result.pss.map(entry => [`${entry.resource}|${entry.namespace}|${entry.name}`, entry]));
     let shown = filterFindings(result.findings, { ...filters, text, suppressed });
     if (pssMatch) shown = shown.filter(finding => pssByKey.get(`${finding.resource}|${finding.namespace}|${finding.name}`)?.level === pssMatch[1]);
-    const signature = `${view.by}|${filters.text}|${[...suppressed].join(',')}|${shown.map(finding => `${finding.id}:${finding.detail}`).join(';')}`;
+    const signature = `${view.by}|${filters.text}|${[...suppressed].join(',')}|${shown.map(finding => `${finding.id}:${finding.detail}:${finding.fix}`).join(';')}`;
     if (signature === listSignature) return;
     listSignature = signature;
     if (!result.findings.length) {
