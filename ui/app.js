@@ -1268,12 +1268,14 @@ async function applicationsPage() {
   const status = liveBadge();
   const root = page('Applications', 'Workloads grouped into applications by their instance, Argo CD, Helm and app labels.', actions(status, button('↻ Refresh', refreshView, 'compact')));
   const view = table([], [
-    { title: 'Application', class: 'name', render: app => app.name }, { title: 'Namespace', render: app => app.namespace },
-    { title: 'Workloads', render: workloadSummary }, { id: 'ready', title: 'Ready', render: app => `${app.ready}/${app.desired}`, sort: app => app.desired },
+    { title: 'Application', class: 'name', render: app => app.name }, { title: 'Namespace', give: () => (state.namespace && state.namespace !== '*' ? 3 : undefined), render: app => app.namespace },
+    { title: 'Workloads', give: 4, render: workloadSummary }, { id: 'ready', title: 'Ready', render: app => `${app.ready}/${app.desired}`, sort: app => app.desired },
     { id: 'cpu', title: 'CPU', class: 'usage', sortDesc: true, render: app => (app.summary?.measured ? usageCell('cpu', app.summary.cpu, app.summary.cpuLimit && !app.summary.cpuLimitMissing ? { base: app.summary.cpuLimit, baseLabel: 'limits' } : { base: app.summary.cpuRequest, baseLabel: 'requests' }) : el('span', { class: 'muted', text: '—' })), sort: app => (app.summary?.measured ? app.summary.cpu : NaN), tooltip: app => (app.summary ? `${app.summary.pods} pods · requests ${formatCPU(app.summary.cpuRequest)} · limits ${formatCPU(app.summary.cpuLimit)}` : '') },
     { id: 'memory', title: 'Memory', class: 'usage', sortDesc: true, render: app => (app.summary?.measured ? usageCell('memory', app.summary.memory, app.summary.memoryLimit && !app.summary.memoryLimitMissing ? { base: app.summary.memoryLimit, baseLabel: 'limits' } : { base: app.summary.memoryRequest, baseLabel: 'requests' }) : el('span', { class: 'muted', text: '—' })), sort: app => (app.summary?.measured ? app.summary.memory : NaN), tooltip: app => (app.summary ? `requests ${formatBytes(app.summary.memoryRequest)} · limits ${formatBytes(app.summary.memoryLimit)}` : '') },
-    { title: 'Status', render: app => badge(...app.status) }, { title: 'Managed by', render: app => app.managedByText },
-    { title: 'Version', render: app => app.versionText }, { title: 'Age', render: app => age(app.created) },
+    // When the window is narrow, Version, Managed by, Workloads and Age give way (in that order) so the
+    // status stays whole; the id keeps Status among the columns that never give way.
+    { id: 'status', title: 'Status', render: app => badge(...app.status) }, { title: 'Managed by', give: 2, render: app => app.managedByText },
+    { title: 'Version', give: 1, render: app => app.versionText }, { title: 'Age', give: 5, render: app => age(app.created) },
   ], showApplication, { id: 'applications', rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${appCtx.version()}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', empty: 'No Deployments, StatefulSets or DaemonSets in this scope.' });
   root.append(view);
   const byKind = {}; const loaded = new Set(); let previous = new Map();
