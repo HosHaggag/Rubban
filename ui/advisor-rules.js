@@ -7,7 +7,7 @@
 // `patch` is a strategic-merge patch for the object itself; `manifest` is a new object to create.
 import { parseCPU, parseMemory, formatCPU, formatBytes, formatDuration, matchesSelector } from './format.js';
 import { missedRun } from './cronjobs-core.js';
-import { shellArg } from './shell.js';
+import { flowYAML, shellArg, shown, unplainValue } from './shell.js';
 import { roundMemory, memoryQuantity } from './rightsizing-core.js';
 
 export const CATEGORIES = ['Reliability', 'Security', 'Efficiency', 'Hygiene'];
@@ -768,14 +768,22 @@ export function fixDocument(finding, live) {
   if (!finding.patch || !live) return null;
   return applyPatch(cleanForApply(live), finding.patch);
 }
-// A kubectl command applying the patch, or the manifest to create, for the clipboard. Throws when a
-// value cannot be pasted safely (shell.js).
+// A kubectl command applying the patch, or the manifest to create, for the clipboard. The patch is
+// YAML without quotes, which every shell passes on unchanged (shell.js). Throws when a
+// value cannot be pasted safely; a patch with a value that is not a plain word is applied with Fix….
 export function patchText(finding, context = '') {
   if (finding.manifest) return toYAML(finding.manifest);
   if (!finding.patch) return '';
   const ctx = context ? `${shellArg(context, 'context name', { prefix: '--context=' })} ` : '';
   const ns = finding.namespace && finding.resource !== 'namespaces' ? `-n ${shellArg(finding.namespace, 'namespace')} ` : '';
-  return `kubectl ${ctx}${ns}patch ${shellArg(finding.resource, 'resource')} ${shellArg(finding.name, 'name')} --type=strategic -p ${shellArg(JSON.stringify(finding.patch), 'patch', { json: true })}`;
+  const command = `kubectl ${ctx}${ns}patch ${shellArg(finding.resource, 'resource')} ${shellArg(finding.name, 'name')} --type=strategic`;
+  // One top-level key in block style with a flow value (`spec: {replicas: 2}`): kubectl takes an
+  // argument that starts with { for JSON and would refuse the flow mapping.
+  const keys = Object.keys(finding.patch);
+  const patch = keys.length === 1 && flowYAML(finding.patch) !== null ? `${keys[0]}: ${flowYAML(finding.patch[keys[0]])}` : null;
+  if (patch === null && unplainValue(finding.patch) === undefined) throw new Error('Not copied: this patch changes more than one top-level field, so no one-line command carries it unchanged through every shell. Press Fix… to review the change and apply it from Rubban, or apply the patch from a file with kubectl patch --patch-file.');
+  if (patch === null) throw new Error(`Not copied: ${shown(unplainValue(finding.patch))} in this patch is not a plain word, so no one-line command carries it unchanged through every shell. Press Fix… to review the change and apply it from Rubban, or apply the patch from a file with kubectl patch --patch-file.`);
+  return `${command} -p ${shellArg(patch, 'patch')}`;
 }
 // Marks objects managed by Helm or Argo CD, whose next sync would undo a direct change.
 export function managedBy(object) {

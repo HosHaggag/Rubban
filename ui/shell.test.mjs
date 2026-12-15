@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { shellArg } from './shell.js';
+import { flowYAML, shellArg, unplainValue } from './shell.js';
 
 const has = shell => { try { execFileSync(shell, ['-c', 'exit 0'], { stdio: 'ignore' }); return true; } catch { return false; } };
 
@@ -31,9 +31,8 @@ test('a value single quotes cannot hold in every shell is refused with the reaso
   // The refusal shows invisible characters escaped, so the user can see what is there.
   assert.throws(() => shellArg('a\u202eb', 'context name'), /a\\u202eb/);
   assert.throws(() => shellArg('a\nb', 'context name'), /a\\nb/);
-  // A JSON argument may hold double quotes, never a single quote.
-  assert.equal(shellArg('{"a":1}', 'patch', { json: true }), `'{"a":1}'`);
-  assert.throws(() => shellArg(`{"a":"it's"}`, 'patch', { json: true }), /Not copied/);
+  // No argument holds a double quote, JSON included: Windows PowerShell 5.1 passes it on unescaped (T-037).
+  assert.throws(() => shellArg('{"a":1}', 'patch'), /Not copied/);
 });
 
 // PowerShell is not on the test machines; its rules are the comments in shell.js and the cases above.
@@ -50,3 +49,13 @@ for (const shell of ['bash', 'zsh', 'dash']) {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+test('flowYAML writes plain words without quotes and refuses anything else', () => {
+  assert.equal(flowYAML({ spec: { replicas: 2, paused: false, list: ['a', 'b/c'], none: null, empty: {}, memory: '384Mi' } }), '{spec: {replicas: 2, paused: false, list: [a, b/c], none: null, empty: {}, memory: 384Mi}}');
+  for (const bad of ['yes', 'Off', '~', 'null', '1', '1.5', '0x1F', '1e3', '2026-12-15', '.5', 'a b', 'a:b', 'a"b', "a'b", 'a#b', '-a', '', 'ü']) {
+    assert.equal(flowYAML({ a: bad }), null, JSON.stringify(bad));
+    assert.equal(unplainValue({ ok: 'x', a: [bad] }), bad);
+  }
+  assert.equal(flowYAML({ 'a b': 1 }), null);
+  assert.equal(flowYAML({ a: Infinity }), null);
+});

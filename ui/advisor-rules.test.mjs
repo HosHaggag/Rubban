@@ -357,12 +357,32 @@ test('strategic merge, cleaning and the Fix document', () => {
   assert.equal(fixDocument({ resource: 'jobs' }, live), null);
 });
 
+// T-037: every patch a rule proposes is copied without a quote of either kind, and kubectl's YAML reader
+// gives back exactly the patch.
+test('a copied patch has no quotes and reads back as the same patch', () => {
+  const patches = [{ spec: { replicas: 2 } }, { spec: { maxUnavailable: 1, concurrencyPolicy: 'Forbid', suspend: false, x: null } },
+    { spec: { template: { spec: { containers: [{ name: 'app', resources: { limits: { memory: '384Mi', cpu: '1500m' } }, securityContext: { capabilities: { add: ['NET_BIND_SERVICE'], drop: ['ALL'] } }, livenessProbe: { httpGet: { path: '/healthz', port: 'http' } } }],
+      topologySpreadConstraints: [{ maxSkew: 1, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'ScheduleAnyway', labelSelector: { matchLabels: { 'app.kubernetes.io/name': 'api-v2' } } }] } } } }];
+  for (const patch of patches) {
+    const text = patchText({ resource: 'deployments', namespace: 'shop', name: 'api', patch });
+    assert.ok(!/["'‘’]/.test(text.replace(/ -p '(.*)'$/, ' -p $1')), text);
+    assert.deepEqual(YAML.parse(text.match(/ -p '(.*)'$/)[1], { version: '1.1' }), patch);
+  }
+  // kubectl reads an argument that starts with { as JSON, so a patch with two top-level fields is not copied.
+  assert.throws(() => patchText({ resource: 'deployments', name: 'x', patch: { metadata: { labels: { a: 'b' } }, spec: { replicas: 2 } } }), /more than one top-level field/);
+  // A quantity that YAML could read as a number is not plain.
+  assert.throws(() => patchText({ resource: 'deployments', name: 'x', patch: { spec: { cpu: '1' } } }), /"1" in this patch/);
+});
+
 test('patch text for the clipboard', () => {
   const text = patchText({ resource: 'deployments', namespace: 'shop', name: 'api', patch: { spec: { replicas: 2 } } }, 'prod-eu');
-  assert.equal(text, `kubectl --context=prod-eu -n shop patch deployments api --type=strategic -p '{"spec":{"replicas":2}}'`);
-  assert.equal(patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: 1 } }, 'prod eu'), `kubectl '--context=prod eu' -n shop patch deployments x --type=strategic -p '{"a":1}'`);
-  // A value a shell could read as the end of the argument is refused, not copied (shell.js).
-  assert.throws(() => patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: "it's" } }), /Not copied: the patch/);
+  assert.equal(text, `kubectl --context=prod-eu -n shop patch deployments api --type=strategic -p 'spec: {replicas: 2}'`);
+  assert.equal(patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: 1 } }, 'prod eu'), `kubectl '--context=prod eu' -n shop patch deployments x --type=strategic -p 'a: 1'`);
+  // T-037: Windows PowerShell 5.1 drops the double quotes of a JSON argument, and a value holding
+  // `" --context=prod "` became arguments of its own. A value that is not a plain word is refused.
+  for (const bad of ["it's", 'NET_RAW" --context=prod "x', 'a b', 'true', '2', '2026-12-15', 'a:b', '', '{x}', 'a,b', '#x', '-x', '$(x)', '`x`', 'a\\']) {
+    assert.throws(() => patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: [bad] } }), /^Error: Not copied: .* in this patch is not a plain word.*Fix…/, JSON.stringify(bad));
+  }
   assert.throws(() => patchText({ resource: 'deployments', namespace: 'shop', name: 'x', patch: { a: 1 } }, 'a\u2019; calc; \u2019'), /Not copied: the context name/);
   assert.equal(YAML.parse(patchText({ manifest: { kind: 'LimitRange', metadata: { name: 'd' } } })).kind, 'LimitRange');
   assert.equal(patchText({ resource: 'deployments', name: 'x' }), '');
