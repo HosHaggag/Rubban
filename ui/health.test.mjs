@@ -59,3 +59,9 @@ test('a TLS Secret whose certificate expired or is about to is toned like Proble
   assert.equal(healthTone('secrets', secret(90 * day)), '');
   assert.equal(healthTone('secrets', { type: 'Opaque' }), '');
 });
+
+test('Argo CD applications: the chips use Argo CD\'s words, a Degraded application under Degraded / missing', () => {
+  const facets = healthFacets('applications.argoproj.io');
+  assert.deepEqual(facets.map(f => f.label), ['Healthy', 'Progressing / out of sync', 'Degraded / missing']);
+  assert.equal(facets.find(f => f.test({ status: { health: { status: 'Degraded' }, sync: { status: 'OutOfSync' } } })).label, 'Degraded / missing');
+});

@@ -90,7 +90,9 @@ const FACET_KINDS = new Set(['pods', 'jobs', 'nodes', 'persistentvolumeclaims', 
 // tones are not cached by object, since that knowledge changes without the object changing.
 export function healthFacets(resource, toneFor = null) {
   if (!FACET_KINDS.has(resource)) return null;
-  const words = resource === 'pods' ? ['Running', 'Pending / not ready', 'Failing'] : resource === 'nodes' ? ['Ready', 'Pressure / cordoned', 'Not ready'] : ['Healthy', 'Degraded', 'Failing'];
+  // Argo CD's own words: its Degraded is the red group, so "Degraded 0 · Failing 2" put a Degraded
+  // application under Failing.
+  const words = resource === 'pods' ? ['Running', 'Pending / not ready', 'Failing'] : resource === 'nodes' ? ['Ready', 'Pressure / cordoned', 'Not ready'] : resource === 'applications.argoproj.io' ? ['Healthy', 'Progressing / out of sync', 'Degraded / missing'] : ['Healthy', 'Degraded', 'Failing'];
   // A live list hands the same objects back on every batch until they change, so an item's tone is
   // remembered by the object: counting the chips of 10,000 pods then costs one lookup each.
   const tones = new WeakMap();
