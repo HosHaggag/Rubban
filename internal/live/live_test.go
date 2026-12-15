@@ -1297,3 +1297,61 @@ func TestFirstListIsStreamedPageByPage(t *testing.T) {
 		}
 	}
 }
+
+// T-021: a context name is not an identity. When the kubeconfig behind "fake" starts naming another
+// cluster, Forget must stop the old proxy, rediscover, and replace every subscriber's objects with
+// the new cluster's, even where both clusters have an object with the same uid and resourceVersion.
+func TestForgetMovesWatchesToTheClusterTheContextNowNames(t *testing.T) {
+	a, b := livetest.New(), livetest.New()
+	defer a.Close()
+	defer b.Close()
+	a.Put("ADDED", configMap("app", "cluster", "a"))
+	b.Put("ADDED", configMap("app", "cluster", "b"))
+	var target atomic.Value
+	target.Store(a.BaseURL())
+	var mu sync.Mutex
+	var made []*fakeProxy
+	l := New(Config{Starter: StarterFunc(func(context.Context, string) (Proxy, error) {
+		p := newFakeProxy(target.Load().(string))
+		mu.Lock()
+		made = append(made, p)
+		mu.Unlock()
+		return p, nil
+	}), FlushInterval: 20 * time.Millisecond})
+	defer l.Close()
+	rec := &recorder{}
+	unsub, err := l.Watch(context.Background(), "fake", "configmaps", "default", rec, WatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+	first, pos := rec.next(t, 0, isKind("reset"))
+	if got := objOf(first.items[0]["data"])["cluster"]; got != "a" {
+		t.Fatalf("first list came from %v", got)
+	}
+	rec.next(t, pos, isState("live"))
+	waitFor(t, "watch open on a", func() bool { return a.Watchers() == 1 })
+
+	target.Store(b.BaseURL())
+	l.Forget("fake")
+	second, _ := rec.next(t, pos, isKind("reset"))
+	if len(second.items) != 1 || objOf(second.items[0]["data"])["cluster"] != "b" {
+		t.Fatalf("after Forget the subscriber must hold cluster b's objects, got %v", second.items)
+	}
+	mu.Lock()
+	oldStopped := made[0].isStopped()
+	mu.Unlock()
+	if !oldStopped {
+		t.Fatal("the proxy to the old cluster must be stopped")
+	}
+	before := a.Count(func(string) bool { return true })
+	if _, err := l.List(context.Background(), "fake", "configmaps", "default", ListOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Discover(context.Background(), "fake", false); err != nil {
+		t.Fatal(err)
+	}
+	if after := a.Count(func(string) bool { return true }); after != before {
+		t.Fatalf("the old cluster received %d more requests after Forget", after-before)
+	}
+}

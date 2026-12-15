@@ -342,6 +342,13 @@ func routeAccessCheck(b deps, q *server.Request) (any, int, error) {
 }
 
 func init() {
+	// The kubeconfig behind a context name changed: its answers were about the old credentials.
+	server.RegisterHooks(server.Hooks{Forget: func(b *server.Backend, kubeContext string) {
+		c := memoFor(b)
+		c.mu.Lock()
+		server.ForgetKeys(c.m, kubeContext)
+		c.mu.Unlock()
+	}})
 	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "POST" || q.Route != "/api/access/check" {
 			return nil, 0, false, nil

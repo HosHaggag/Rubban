@@ -194,10 +194,14 @@ type ResourceWatch struct {
 	attempt         int
 	abort           context.CancelFunc
 	resyncRequested bool
-	pendingUpserts  *omap[Object]
-	pendingDeletes  *omap[struct{}]
-	flushTimer      *time.Timer
-	lingerTimer     *time.Timer
+	// epoch counts Forget calls: a list that began before one may hold the old cluster's objects and
+	// is thrown away; forceReset makes the next list replace every subscriber's items, not diff them.
+	epoch          uint64
+	forceReset     bool
+	pendingUpserts *omap[Object]
+	pendingDeletes *omap[struct{}]
+	flushTimer     *time.Timer
+	lingerTimer    *time.Timer
 }
 
 func newResourceWatch(parent context.Context, key, kubeContext string, target Resource, namespace string, selectors []kv, pool *Pool, tx *transport, tm timings, onStopped func(*ResourceWatch)) *ResourceWatch {
@@ -292,6 +296,28 @@ func (w *ResourceWatch) resync() {
 		w.abort()
 	}
 }
+
+// forget is Live.Forget for one watch: the objects it holds may come from the cluster the context
+// named before, so it lists again through a fresh proxy and sends a full reset.
+func (w *ResourceWatch) forget() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	w.epoch++
+	w.forceReset = true
+	w.resyncRequested = true
+	w.resourceVersion = ""
+	w.pendingUpserts.clear()
+	w.pendingDeletes.clear()
+	if w.abort != nil {
+		w.abort()
+	}
+}
+
+// errStaleList ends a list that began before forget; the loop lists again at once.
+var errStaleList = newError("The kubeconfig behind this context changed; listing again.", 503)
 
 func (w *ResourceWatch) stop() { w.stopWhen(false) }
 
@@ -448,7 +474,7 @@ func (w *ResourceWatch) list(lease *Lease) error {
 	token, resourceVersion := "", ""
 	w.mu.Lock()
 	w.listGen++
-	gen, first := w.listGen, !w.synced
+	gen, first, epoch := w.listGen, !w.synced, w.epoch
 	w.mu.Unlock()
 	for pageIndex := 0; ; pageIndex++ {
 		query := append([]kv{{"limit", itoa(listPageSize)}}, w.selectorPairs()...)
@@ -508,8 +534,20 @@ func (w *ResourceWatch) list(lease *Lease) error {
 	if w.stopped {
 		return nil
 	}
+	if w.epoch != epoch {
+		w.resyncRequested = true
+		return errStaleList
+	}
 	w.resourceVersion = resourceVersion
-	if !w.synced {
+	if w.forceReset && w.synced {
+		w.forceReset = false
+		w.items = items
+		w.pendingUpserts.clear()
+		w.pendingDeletes.clear()
+		snapshot := items.values()
+		w.emit(func(l Listener) { l.Reset(snapshot, resourceVersion) })
+	} else if !w.synced {
+		w.forceReset = false
 		w.items = items
 		w.synced = true
 		snapshot := items.values()

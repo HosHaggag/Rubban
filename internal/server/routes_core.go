@@ -54,6 +54,7 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 		if err := b.kubecfgs.remove(strings.TrimPrefix(route, "/api/kubeconfigs/")); err != nil {
 			return nil, 0, err
 		}
+		b.checkIdentities(context.WithoutCancel(q.Ctx), true)
 		return kobj.Obj{"removed": true}, 200, nil
 	case method == "GET" && route == "/api/namespaces":
 		return b.routeNamespaces(q)
@@ -80,6 +81,7 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 }
 
 func (b *Backend) routeContexts(q *Request) (any, int, error) {
+	b.checkIdentities(q.Ctx, true)
 	res, err := b.Kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{})
 	if err != nil {
 		return nil, 0, err
@@ -125,6 +127,7 @@ func (b *Backend) routeKubeconfigAdd(q *Request) (any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	b.checkIdentities(context.WithoutCancel(q.Ctx), true)
 	return entry, 201, nil
 }
 

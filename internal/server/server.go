@@ -58,6 +58,9 @@ type Options struct {
 	ProxyStarter live.ProxyStarter
 	// LiveConfig tunes the live layer's timings (tests). Its Starter field is ignored.
 	LiveConfig live.Config
+	// IdentityPoll is how often the kubeconfig files are checked for changes made outside Rubban
+	// (default 3 seconds; tests shorten it).
+	IdentityPoll time.Duration
 }
 
 // Connection describes a started backend.
@@ -81,6 +84,9 @@ type Backend struct {
 	kubecfgs *kubeconfigStore
 	live     *live.Live // nil when the live layer is off
 	auth     authBook
+
+	identities   identityBook
+	identityStop chan struct{}
 
 	port     atomic.Int64
 	closed   atomic.Bool
@@ -120,6 +126,7 @@ func New(opts Options) *Backend {
 		b.runner = b.execRunner
 	}
 	b.kubecfgs = newKubeconfigStore(dataDir)
+	b.identityStop = make(chan struct{})
 	b.initLive()
 	for _, h := range hooks {
 		if h.New != nil {
@@ -138,6 +145,9 @@ type Hooks struct {
 	Start   func(b *Backend)
 	Closing func(b *Backend)
 	Close   func(b *Backend)
+	// Forget runs when the kubeconfig behind a context name changed (see kubeidentity.go): drop
+	// everything kept for that name.
+	Forget func(b *Backend, kubeContext string)
 }
 
 var hooks []Hooks
@@ -259,6 +269,7 @@ func (b *Backend) Start(port int) (Connection, error) {
 		MaxHeaderBytes:    64 * 1024,
 	}
 	go func() { _ = b.srv.Serve(ln) }()
+	go b.watchIdentities(b.identityStop, b.opts.IdentityPoll)
 	for _, h := range hooks {
 		if h.Start != nil {
 			h.Start(b)
@@ -284,6 +295,7 @@ func (b *Backend) Close() error {
 	if !b.closed.CompareAndSwap(false, true) {
 		return nil
 	}
+	close(b.identityStop)
 	b.runMu.Lock()
 	for _, cancel := range b.runs {
 		cancel()

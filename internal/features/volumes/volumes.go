@@ -79,6 +79,13 @@ func (s *state) contextLock(kubeContext string) *sync.Mutex {
 }
 
 func init() {
+	// The kubeconfig behind a context name changed: its nodes' readings belong to the old cluster.
+	server.RegisterHooks(server.Hooks{Forget: func(b *server.Backend, kubeContext string) {
+		s := stateOf(b)
+		s.mu.Lock()
+		server.ForgetKeys(s.nodes, kubeContext)
+		s.mu.Unlock()
+	}})
 	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method == "GET" && q.Route == "/api/volumes" {
 			v, err := routeVolumes(b, q)

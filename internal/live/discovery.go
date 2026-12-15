@@ -300,6 +300,13 @@ func (c *discoveryCache) fetch(kubeContext string, e *discoveryEntry) {
 	close(e.done)
 }
 
+// forget drops a context's discovery; a fetch still running answers its waiters but is not kept.
+func (c *discoveryCache) forget(kubeContext string) {
+	c.mu.Lock()
+	delete(c.m, kubeContext)
+	c.mu.Unlock()
+}
+
 // resolve finds the resource a name refers to, refreshing discovery once when it is unknown.
 func (c *discoveryCache) resolve(ctx context.Context, kubeContext, resource string) (Resource, error) {
 	d, err := c.get(ctx, kubeContext, false)

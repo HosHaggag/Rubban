@@ -16,6 +16,15 @@ import (
 )
 
 func init() {
+	// The kubeconfig behind a context name changed: the Prometheus found and the kubelets that
+	// failed were the old cluster's.
+	server.RegisterHooks(server.Hooks{Forget: func(b *server.Backend, kubeContext string) {
+		st := stateOf(b)
+		st.mu.Lock()
+		server.ForgetKeys(st.kubelet, kubeContext)
+		server.ForgetKeys(st.prom, kubeContext)
+		st.mu.Unlock()
+	}})
 	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method == "GET" && q.Route == "/api/metrics" {
 			v, status, err := routeMetrics(b, q)

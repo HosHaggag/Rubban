@@ -51,6 +51,7 @@ type lvOptions struct {
 	runner  func(args []string) Result // inject a kubectl runner (enables the fallback path)
 	starter func(h *lvHarness) live.ProxyStarter
 	config  live.Config
+	poll    time.Duration // Options.IdentityPoll
 }
 
 func newLVHarness(t *testing.T, tweak func(*lvOptions)) *lvHarness {
@@ -63,6 +64,7 @@ func newLVHarness(t *testing.T, tweak func(*lvOptions)) *lvHarness {
 	opts := Options{DataDir: filepath.Join(t.TempDir(), "data"), LiveConfig: lo.config,
 		UI: fstest.MapFS{"index.html": {Data: []byte("x")}}}
 	opts.LiveConfig.FlushInterval = 20 * time.Millisecond
+	opts.IdentityPoll = lo.poll
 	if lo.starter != nil {
 		opts.ProxyStarter = lo.starter(h)
 	} else {

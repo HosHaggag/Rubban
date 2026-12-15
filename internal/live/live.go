@@ -383,6 +383,31 @@ func (l *Live) Invalidate(kubeContext string) {
 	l.pool.InvalidateContext(kubeContext)
 }
 
+// Forget drops everything the live layer holds for a context because the kubeconfig behind its name
+// changed (an import removed or replaced, the user's own file edited): a context name is not an
+// identity. The proxy still talks to the old server with the old credentials, discovery describes
+// the old cluster, and every open watch holds the old cluster's objects. The proxy stops first, so
+// nothing reaches the old server again; then each watch lists through a fresh proxy and replaces its
+// subscribers' items with a full reset, never a diff against the old cluster's objects.
+func (l *Live) Forget(kubeContext string) {
+	if l == nil {
+		return
+	}
+	l.pool.InvalidateContext(kubeContext)
+	l.discovery.forget(kubeContext)
+	l.mu.Lock()
+	var watches []*ResourceWatch
+	for _, w := range l.watches {
+		if w.context == kubeContext {
+			watches = append(watches, w)
+		}
+	}
+	l.mu.Unlock()
+	for _, w := range watches {
+		w.forget()
+	}
+}
+
 // Close stops every watch and proxy.
 func (l *Live) Close() {
 	if l == nil {

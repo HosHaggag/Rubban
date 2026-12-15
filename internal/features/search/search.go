@@ -494,6 +494,13 @@ func routeSearch(b deps, q *server.Request) (any, int, error) {
 }
 
 func init() {
+	// The kubeconfig behind a context name changed: its index lists the old cluster's objects.
+	server.RegisterHooks(server.Hooks{Forget: func(b *server.Backend, kubeContext string) {
+		s := indexFor(b)
+		s.mu.Lock()
+		server.ForgetKeys(s.m, kubeContext)
+		s.mu.Unlock()
+	}})
 	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		if q.Method != "GET" || q.Route != "/api/search" {
 			return nil, 0, false, nil
