@@ -92,6 +92,7 @@ type Server struct {
 	summaries       map[string]Object     // node -> kubelet summary with volumes (SeedIncidents)
 	charts          bool                  // serve the chart repository at ChartsPath (SeedGitOps)
 	token           string                // RequireToken: the bearer token every request must carry
+	faults          faults                // injected through FaultsPath
 }
 
 // New starts the server on a random loopback port.
@@ -182,6 +183,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.serveRecorded(w, r)
 		return
 	}
+	if r.URL.Path == FaultsPath {
+		s.serveFaults(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, ChartsPath) && r.Method == http.MethodGet {
 		s.mu.Lock()
 		charts := s.charts
@@ -207,6 +212,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if !isControlPath(path) {
+		plural := ""
+		if m := pathRE.FindStringSubmatch(path); m != nil {
+			plural = m[3]
+		}
+		if s.injectedStatus(w, plural, r.URL.Query().Get("watch") == "1") {
+			return
+		}
+	}
 	verbs := []any{"get", "list", "watch", "create", "delete"}
 	if m := evictRE.FindStringSubmatch(path); m != nil && r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)
@@ -420,7 +434,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		meta["remainingItemCount"] = len(matching) - end
 	}
 	apiVersion := strings.TrimPrefix(strings.TrimPrefix(info.prefix, "/apis/"), "/api/")
-	send(w, 200, Object{"kind": info.kind + "List", "apiVersion": apiVersion, "metadata": meta, "items": items})
+	s.sendList(w, Object{"kind": info.kind + "List", "apiVersion": apiVersion, "metadata": meta, "items": items})
 }
 
 func rawSuffix(r *http.Request) string {
@@ -440,7 +454,7 @@ func (s *Server) serveWatch(w http.ResponseWriter, r *http.Request, kind, namesp
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
 	s.mu.Lock()
-	if s.goneOnNextWatch {
+	if s.goneOnNextWatch || time.Now().Before(s.faults.goneUntil) {
 		s.goneOnNextWatch = false
 		s.mu.Unlock()
 		line, _ := json.Marshal(event{"ERROR", Object{"kind": "Status", "code": 410, "reason": "Expired", "message": "too old resource version"}})
