@@ -210,10 +210,14 @@ function nodeProblems(node, ctx) {
 function argoProblems(app, ctx) {
   const out = [];
   const sync = app.status?.sync?.status; const health = app.status?.health?.status;
-  if (health === 'Degraded' || health === 'Missing') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', `Argo CD: ${health}`, app.status?.health?.message || ''));
-  else if (health === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'info', 'Argo CD: health unknown', app.status?.health?.message || ''));
-  if (sync === 'OutOfSync') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'warning', 'Argo CD: out of sync', ''));
-  else if (sync === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'info', 'Argo CD: sync unknown', ''));
+  // A plain title, Argo CD's own word leading the second line, like the other Problems rows.
+  const detail = (word, message = '') => [`Argo CD: ${word}`, message].filter(Boolean).join(' · ');
+  const message = app.status?.health?.message || '';
+  if (health === 'Degraded') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', 'Application is degraded', detail('Degraded', message)));
+  else if (health === 'Missing') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', 'Resources are missing from the cluster', detail('Missing', message)));
+  else if (health === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'info', 'Health is unknown', detail('health Unknown', message)));
+  if (sync === 'OutOfSync') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'warning', 'Out of sync with its source', detail('OutOfSync')));
+  else if (sync === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'info', 'Sync state is unknown', detail('sync Unknown')));
   return out;
 }
 

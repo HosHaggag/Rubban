@@ -107,10 +107,10 @@ test('nodes: not ready, pressure and cordoned', () => {
 
 test('Argo CD applications', () => {
   const app = (sync, health) => ({ metadata: { name: 'shop', namespace: 'argocd' }, status: { sync: { status: sync }, health: { status: health } } });
-  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('OutOfSync', 'Healthy')], ctx())), ['warning:Argo CD: out of sync']);
-  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Synced', 'Degraded')], ctx())), ['critical:Argo CD: Degraded']);
-  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Synced', 'Missing')], ctx())), ['critical:Argo CD: Missing']);
-  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Unknown', 'Unknown')], ctx())), ['info:Argo CD: health unknown', 'info:Argo CD: sync unknown']);
+  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('OutOfSync', 'Healthy')], ctx())), ['warning:Out of sync with its source']);
+  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Synced', 'Degraded')], ctx())), ['critical:Application is degraded']);
+  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Synced', 'Missing')], ctx())), ['critical:Resources are missing from the cluster']);
+  assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Unknown', 'Unknown')], ctx())), ['info:Health is unknown', 'info:Sync state is unknown']);
   assert.deepEqual(evaluate('applications.argoproj.io', [app('Synced', 'Healthy')], ctx()), []);
 });
 
