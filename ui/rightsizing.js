@@ -155,9 +155,10 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
         const scheduled = pods.filter(isScheduled);
         const replicas = kind === 'DaemonSet' ? workload.status?.desiredNumberScheduled ?? scheduled.length : workload.spec?.replicas ?? 1;
         const analysis = core.analyzeWorkload({ kind, name: workload.metadata.name, namespace: workload.metadata.namespace, containers: workload.spec?.template?.spec?.containers || [], pods: scheduled.length, replicas, usage: usageFor(kind, workload), prices, largestNode: largest });
-        let cpu = 0; let memory = 0; let measured = 0;
-        for (const pod of scheduled) { const sample = usage.pod(pod); if (sample) { cpu += sample.cpu; memory += sample.memory; measured++; } }
-        analysis.live = { cpu, memory, measured, pending: pods.length - scheduled.length };
+        let cpu = 0; let memory = 0; let measured = 0; const injected = new Set();
+        const names = new Set((workload.spec?.template?.spec?.containers || []).map(c => c.name));
+        for (const pod of scheduled) { const sample = core.templateUsage(usage.pod(pod), names); if (sample) { cpu += sample.cpu; memory += sample.memory; measured++; for (const name of sample.injected) injected.add(name); } }
+        analysis.live = { cpu, memory, measured, pending: pods.length - scheduled.length, injected: [...injected].sort() };
         analysis.key = `${kind}/${analysis.namespace}/${analysis.name}`;
         analysis.item = workload;
         analysis.text = core.recommendationText(analysis, largest);
@@ -315,7 +316,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
         el('span', { class: 'rs-name-line' }, el('span', { class: 'kind-tag', text: a.kind }), ' ', el('span', { class: 'rs-ns', text: `${a.namespace}/` }), el('span', { class: 'rs-workload', text: a.name })),
         el('span', { class: 'rs-name-line' }, a.flags.includes('exceeds-node') ? badge('Over-requested', 'bad') : badge(meta.label, meta.level), el('span', { class: 'rs-pods-inline', text: ` · ${a.pods} pod${a.pods === 1 ? '' : 's'}` }), pending))),
       el('td', { class: 'num rs-col-pods' }, String(a.pods)),
-      el('td', { class: 'rs-bar-col' }, el('div', { class: 'rs-bars' },
+      el('td', { class: 'rs-bar-col', title: a.live.injected?.length ? `Containers added to the pods outside the template (${a.live.injected.join(', ')}) are left out: their usage is not compared with the template's requests.` : '' }, el('div', { class: 'rs-bars' },
         requestBar(a.live.cpu, shown.cpu, formatCPU, { measured: a.live.measured > 0, name: 'CPU' }),
         requestBar(a.live.memory, shown.memory, formatBytes, { measured: a.live.measured > 0, name: 'Mem' }))),
       el('td', { class: 'wrap rs-rec-col', title: a.text }, a.text),

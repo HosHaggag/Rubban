@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  roundCPU, roundMemory, cpuQuantity, memoryQuantity, percentile, normalizePrices, monthlyCost, formatMoney, formatPrice, podMatchesWorkload,
+  templateUsage, roundCPU, roundMemory, cpuQuantity, memoryQuantity, percentile, normalizePrices, monthlyCost, formatMoney, formatPrice, podMatchesWorkload,
   createSampleStore, historyForWorkload, containerResources, recommendContainer, analyzeWorkload, recommendationText,
   strategicPatch, manifestFor, kubectlCommand, totals, byNamespace, largestNode, DEFAULT_PRICES, LAST_APPLIED, CPU_FLOOR, MEMORY_FLOOR,
 } from './rightsizing-core.js';
@@ -277,4 +277,12 @@ test('the page signature changes only with what the page shows', async () => {
   assert.notEqual(analysesSignature([make('200m')]), analysesSignature([make()]));
   assert.notEqual(analysesSignature([make('120m', 0.2)]), analysesSignature([make()]));
   assert.equal(formatMoney(1234.5, 'USD'), '$1,235'); assert.equal(formatMoney(12.345, 'EUR'), '€12.35'); assert.equal(formatMoney(5, 'SAR'), formatMoney(5, 'SAR'));
+});
+
+test('live usage counts only the template containers; injected sidecars are named, not added (T-031)', () => {
+  const sample = { cpu: 0.35, memory: 300, containers: new Map([['app-15', { cpu: 0.2, memory: 130 }], ['istio-proxy', { cpu: 0.15, memory: 170 }]]) };
+  assert.deepEqual(templateUsage(sample, new Set(['app-15'])), { cpu: 0.2, memory: 130, injected: ['istio-proxy'] });
+  assert.deepEqual(templateUsage(sample, new Set(['app-15', 'istio-proxy'])), { cpu: 0.35, memory: 300, injected: [] }, 'a declared sidecar is part of the template');
+  assert.deepEqual(templateUsage({ cpu: 1, memory: 2 }, new Set(['x'])), { cpu: 1, memory: 2, injected: [] }, 'no per-container data: the pod total');
+  assert.equal(templateUsage(null, new Set()), null);
 });

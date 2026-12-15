@@ -461,10 +461,24 @@ export function largestNode(nodes) {
 
 // Everything the Rightsizing page shows of the analyses, as one string: the page repaints only when it
 // changes, so a pod change that alters no number on screen costs nothing.
+// A pod's live usage counted over its template's containers only. Containers injected at admission (a
+// service mesh sidecar such as istio-proxy, a Vault agent) are in the pod and in its usage but not in
+// the template whose requests and cost the row shows, so counting them would compare two different
+// sets of containers. Their names are returned so the row can say what was left out.
+export function templateUsage(sample, templateNames) {
+  if (!sample) return null;
+  if (!(sample.containers instanceof Map) || !sample.containers.size) return { cpu: sample.cpu, memory: sample.memory, injected: [] };
+  let cpu = 0; let memory = 0; const injected = [];
+  for (const [name, value] of sample.containers) {
+    if (templateNames.has(name)) { cpu += value.cpu || 0; memory += value.memory || 0; } else injected.push(name);
+  }
+  return { cpu, memory, injected };
+}
+
 export function analysesSignature(analyses) {
   const r = n => (finite(n) ? Math.round(n * 1000) / 1000 : '');
   return analyses.map(a => [a.key, a.status, a.text, a.pods, a.replicas, a.flags.join(','), r(a.cost), r(a.savings), r(a.desiredCost), r(a.requested?.cpu), r(a.requested?.memory),
-    r(a.live?.cpu), r(a.live?.memory), a.live?.measured, a.live?.pending, a.applicable ? 1 : 0,
+    r(a.live?.cpu), r(a.live?.memory), a.live?.measured, a.live?.pending, (a.live?.injected || []).join(','), a.applicable ? 1 : 0,
     a.containers.map(c => JSON.stringify([c.name, c.next, c.usage?.cpu, c.usage?.memory, c.usage?.source])).join(',')].join('|')).join('\n');
 }
 
