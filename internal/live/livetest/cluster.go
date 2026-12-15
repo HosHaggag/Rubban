@@ -111,6 +111,7 @@ var builtinKinds = []struct{ plural, kind, group, version, scope string }{
 	{"replicasets", "ReplicaSet", "apps", "v1", "Namespaced"},
 	{"statefulsets", "StatefulSet", "apps", "v1", "Namespaced"},
 	{"daemonsets", "DaemonSet", "apps", "v1", "Namespaced"},
+	{"controllerrevisions", "ControllerRevision", "apps", "v1", "Namespaced"}, // the Timeline reads StatefulSet and DaemonSet rollouts from them
 	{"jobs", "Job", "batch", "v1", "Namespaced"},
 	{"cronjobs", "CronJob", "batch", "v1", "Namespaced"},
 	{"horizontalpodautoscalers", "HorizontalPodAutoscaler", "autoscaling", "v2", "Namespaced"},
