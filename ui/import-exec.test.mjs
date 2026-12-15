@@ -10,7 +10,7 @@ const entry = { exec: [
 test('an import that runs programs says which, for which contexts, and marks unknown ones', () => {
   const notice = execNotice(entry);
   assert.equal(notice.unknown, true);
-  assert.equal(notice.text, 'This kubeconfig runs “aws eks get-token --cluster-name demo”, when you open demo-eks and an unknown program, “/tmp/run-me.sh -c curl x | sh”, when you open odd-one and odd-two, to get credentials. Remove it now if you do not expect that.');
+  assert.equal(notice.text, 'Opening “demo-eks” runs “aws eks get-token --cluster-name demo” to get credentials. Opening “odd-one” or “odd-two” runs an unknown program, “/tmp/run-me.sh -c curl x | sh”, to get credentials. Remove this import if you do not expect that.');
   assert.equal(execNotice({ exec: [] }), null);
   assert.equal(execNotice({}), null);
   assert.equal(execNotice({ exec: [entry.exec[0]] }).unknown, false);

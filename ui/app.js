@@ -756,9 +756,7 @@ async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
   state.context = name; state.namespace = namespace; state.discovery = cache.discovery; state.crds = cache.crds; state.selected = null;
   $('#drawer').classList.add('hidden'); state.drawerHistory = [];
   usage.setContext(name);
-  const kubeContext = state.contexts.find(context => context.name === name);
-  $('#context-caption').textContent = name ? (kubeContext?.cluster && kubeContext.cluster !== name ? kubeContext.cluster : 'kubeconfig context') : 'Choose a kubeconfig context';
-  $('#context-caption').title = name ? `Context ${name}${kubeContext?.cluster ? ` · cluster ${kubeContext.cluster}` : ''}${kubeContext?.user ? ` · user ${kubeContext.user}` : ''}` : '';
+  renderContextCaption();
   $('#connection-status').textContent = name ? (cache.namespaces ? 'Cluster connected' : 'Context selected') : 'No cluster selected';
   // The dot turns green only once the cluster has answered (see the namespaces feed below).
   for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.remove('connected', 'error'); dot.classList.toggle('pending', Boolean(name)); }
@@ -1829,12 +1827,20 @@ function commandResults(input) {
   $('#command-results').append(searchHolder);
   scheduleResourceSearch(query);
 }
+// Under the cluster's name in the sidebar: the kubeconfig cluster it points at (redrawn when the contexts are read again,
+// as an import or a kubeconfig edit can point the same name at another cluster).
+function renderContextCaption() {
+  const name = state.context;
+  const kubeContext = state.contexts.find(context => context.name === name);
+  $('#context-caption').textContent = name ? (kubeContext?.cluster && kubeContext.cluster !== name ? kubeContext.cluster : 'kubeconfig context') : 'Choose a kubeconfig context';
+  $('#context-caption').title = name ? `Context ${name}${kubeContext?.cluster ? ` · cluster ${kubeContext.cluster}` : ''}${kubeContext?.user ? ` · user ${kubeContext.user}` : ''}` : '';
+}
 async function reloadContexts() {
   let response;
   try { response = await get('/api/contexts'); state.contextsError = ''; } catch (error) { state.contextsError = error.message; if (!state.context) render(); throw error; }
   state.contexts = response.contexts || [];
   credentials.load(state.contexts);
-  renderFavorites(); renderAuthBanner();
+  renderFavorites(); renderAuthBanner(); renderContextCaption();
   if (!state.context) render();
 }
 // ---- Onboarding tour --------------------------------------------------------------------------
