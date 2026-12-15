@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { chunkAt, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
+import { chunkAt, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 
 const sessions = [];
@@ -282,19 +282,21 @@ export function openLogs(target) {
   const moreButton = el('button', { type: 'button', class: 'quiet compact dock-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More log options' }, 'More ▾');
   moreButton.addEventListener('click', event => {
     event.stopPropagation();
-    // Copies and Download keep the text without escape codes: the shown lines, or the whole buffer.
+    // Copies and Download keep the text without escape codes. "Copy shown lines" copies what is on
+    // screen (readable JSON when that view is on); "Copy all lines" and Download keep the raw lines.
     const shownLines = lines.filter(line => passes(line, filterOptions()));
     const shown = shownLines.join(''); const all = lines.join('');
+    const onScreen = options.json ? shownText(lines, filterOptions(), lineView()) : shown;
     const menu = popupMenu(moreButton, [
       { checkbox: true, label: 'Wrap long lines', checked: options.wrap, onChange: setWrap },
       { checkbox: true, label: 'Readable JSON lines', checked: options.json, onChange: on => { options.json = on; savePrefs(); renderAll(); } },
       { label: 'Go to time…', disabled: !options.timestamps, title: options.timestamps ? '' : 'Turn on Timestamps first', action: goToTime },
       '-',
-      { label: `Copy shown lines (${number(shownLines.length)})`, disabled: !shown, action: () => copy(shown, `${countText(shownLines.length)} copied.`) },
-      { label: `Copy all lines (${number(lines.length)})`, disabled: !lines.length, action: () => copy(all, `${countText(lines.length)} copied.`) },
+      { label: `Copy shown lines (${number(shownLines.length)})`, disabled: !shown, title: options.json ? 'As shown: JSON lines in their readable form' : 'The lines the filters let through', action: () => copy(onScreen, `${countText(shownLines.length)} copied.`) },
+      { label: `Copy all lines (${number(lines.length)}, raw)`, disabled: !lines.length, title: 'Every line as received, JSON lines unchanged', action: () => copy(all, `${countText(lines.length)} copied.`) },
       { label: 'Copy as kubectl command', action: () => copy(kubectlCommand, 'kubectl command copied.') },
       '-',
-      { label: 'Download shown lines', disabled: !shown, action: () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, shown) },
+      { label: 'Download shown lines (raw)', disabled: !shown, title: 'The shown lines as received, JSON lines unchanged', action: () => download(`${(target.pod || target.title || 'logs').replace(/[^\w.-]+/g, '_')}${options.container && options.container !== '*' ? `-${options.container}` : ''}.log`, shown) },
       { label: 'Clear', action: clearBuffer },
     ]);
     moreButton.setAttribute('aria-expanded', 'true');

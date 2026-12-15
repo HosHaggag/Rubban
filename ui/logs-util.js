@@ -113,6 +113,10 @@ export function splitLines(rest, chunk) {
 // and of every coloured range (`styles[i]` holds line i's spans from parseAnsi, or null).
 // `view`, when given, may show a line differently ({ text, spans } or null for the line as it is):
 // the readable form of JSON lines. Filters always test the line itself.
+// The text "Copy shown lines" puts on the clipboard: exactly what the dock shows, so JSON lines are in
+// their readable form while that view is on (selecting them with the mouse copies the same).
+export function shownText(lines, options, view = null) { return renderLines(lines, options, [], view).text; }
+
 export function renderLines(lines, options, styles = [], view = null) {
   let text = ''; const marks = []; const colours = [];
   for (let i = 0; i < lines.length; i++) {

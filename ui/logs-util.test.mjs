@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { podOf, parseFilter, passes, createPodColors, splitLines, renderLines, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, passes, createPodColors, splitLines, renderLines, shownText, readableJson, podsStatus, containersOfPods } from './logs-util.js';
 
 test('the pod prefix is parsed, other lines have none', () => {
   assert.deepEqual(podOf('[web-1/app] GET /healthz 200\n'), { pod: 'web-1', container: 'app', prefix: 11 });
@@ -242,4 +242,14 @@ test('the dock text in chunks: the node holding an offset', async () => {
   const starts = [0, 10, 25, 25, 40];
   assert.deepEqual([0, 9, 10, 24, 25, 39, 40, 99].map(offset => chunkAt(starts, offset)), [0, 0, 1, 1, 3, 3, 4, 4]);
   assert.equal(chunkAt([0], 0), 0);
+});
+
+test('Copy shown lines copies what is shown: readable JSON when that view is on, raw otherwise (S2)', () => {
+  const lines = ['{"ts":"2026-12-15T03:00:00Z","level":"error","msg":"payment failed","order":42}\n', 'plain text line\n'];
+  const view = line => readableJson(line, '2026-12-15');
+  const options = { include: [], exclude: [] };
+  const readable = shownText(lines, options, view);
+  assert.ok(readable.includes('payment failed') && !readable.includes('"msg"'), readable);
+  assert.ok(readable.includes('plain text line'));
+  assert.equal(shownText(lines, options, null), lines.join(''));
 });
