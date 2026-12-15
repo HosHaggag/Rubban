@@ -652,6 +652,7 @@ a.link:hover{text-decoration:underline}
 .argo-cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .argo-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;text-align:left;font-weight:400;color:inherit;background:var(--panel);border-color:var(--line)}
 .argo-card:hover{background:var(--panel-2);border-color:var(--line-strong)}
+.card-value small{margin-left:5px;font-size:12px;font-weight:500;letter-spacing:0;color:var(--muted)}
 .argo-card .card-value{margin-bottom:0}
 .argo-card.alert:after{background:var(--warn)}
 .argo-card.alert .card-value{color:var(--warn-text)}

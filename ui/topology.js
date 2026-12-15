@@ -358,7 +358,7 @@ export function topologyPage({ liveList, liveBadge, consumeResync, refreshView }
     filter();
     const { workloads, standalone, pods, services, failing, degraded } = graphCounts(graph);
     stats.replaceChildren(...[
-      el('span', { class: 'muted', text: [`${workloads} workload${workloads === 1 ? '' : 's'}`, standalone ? `${standalone} standalone pod${standalone === 1 ? '' : 's'}` : '', `${pods} pod${pods === 1 ? '' : 's'}`, `${services} service${services === 1 ? '' : 's'}`].filter(Boolean).join(' · ') }),
+      el('span', { class: 'muted', text: [`${workloads} workload${workloads === 1 ? '' : 's'}`, podWords(pods, standalone), `${services} service${services === 1 ? '' : 's'}`].join(' · ') }),
       failing ? badge(`${failing} failing`, 'bad') : null, degraded ? badge(`${degraded} degraded`, 'warn') : null, !failing && !degraded && workloads + standalone ? badge('all healthy', 'good') : null].filter(Boolean));
     const list = graph.issues;
     const shown = expanded ? list : list.slice(0, 4);
@@ -377,6 +377,8 @@ export function topologyPage({ liveList, liveBadge, consumeResync, refreshView }
 }
 
 // With All namespaces: a card per namespace with its workloads and their health.
+// "26 pods (24 standalone)": the pods no listed workload owns are part of the pod count, not a third count.
+const podWords = (pods, standalone) => `${pods} pod${pods === 1 ? '' : 's'}${standalone ? ` (${standalone} standalone)` : ''}`;
 function chooserPage({ liveList, liveBadge, consumeResync, refreshView }) {
   const signal = state.pageAbort.signal;
   const status = liveBadge();
@@ -391,9 +393,9 @@ function chooserPage({ liveList, liveBadge, consumeResync, refreshView }) {
     const words = row.worst === 'bad' ? `${row.health.bad} failing` : row.worst === 'warn' ? `${row.health.warn} degraded` : row.workloads ? 'all healthy' : '';
     const node = button([
       el('span', { class: 'card-label' }, el('span', { class: 'topo-ns-name' }, el('i', { class: `topo-ns-dot ${row.worst}` }), el('span', { text: row.namespace })), el('span', { class: 'card-icon', text: '→' })),
-      el('span', { class: 'card-value', text: String(row.workloads) }),
+      el('span', { class: 'card-value' }, String(row.workloads), el('small', { text: row.workloads === 1 ? 'workload' : 'workloads' })),
       el('span', { class: 'health-bar' }, total ? ['good', 'warn', 'bad'].filter(key => row.health[key]).map(key => el('span', { class: `segment ${key}`, style: `flex:${row.health[key]}` })) : null),
-      el('span', { class: 'card-detail', text: [row.workloads === 1 ? 'workload' : 'workloads', row.standalone ? `${row.standalone} standalone pod${row.standalone === 1 ? '' : 's'}` : '', `${row.pods} pod${row.pods === 1 ? '' : 's'}`, words].filter(Boolean).join(' · ') }),
+      el('span', { class: 'card-detail', text: [podWords(row.pods, row.standalone), words].filter(Boolean).join(' · ') }),
     ], () => chooseNamespace(row.namespace), `card workload-card topo-ns-card health-${row.worst}`);
     node.title = `Map namespace ${row.namespace}`;
     return node;
