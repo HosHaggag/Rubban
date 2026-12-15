@@ -81,14 +81,16 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 }
 
 func (b *Backend) routeContexts(q *Request) (any, int, error) {
-	b.checkIdentities(q.Ctx, true)
-	res, err := b.Kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{})
-	if err != nil {
-		return nil, 0, err
-	}
-	doc, err := parseObject(res, "kubectl")
-	if err != nil {
-		return nil, 0, err
+	// The reading that checks the contexts' identities is the list too: one kubectl run, not two.
+	_, doc := b.readIdentities(q.Ctx, true)
+	if doc == nil {
+		res, err := b.Kube(q.Ctx, []string{"config", "view", "--output=json"}, RunOptions{})
+		if err != nil {
+			return nil, 0, err
+		}
+		if doc, err = parseObject(res, "kubectl"); err != nil {
+			return nil, 0, err
+		}
 	}
 	current := kobj.StrOf(doc["current-context"])
 	remedies := remediesOf(doc)

@@ -163,9 +163,9 @@ func TestHealthAndContexts(t *testing.T) {
 	if strings.Contains(string(contexts.Raw), "must-never-be-returned") {
 		t.Fatal("leaked credential")
 	}
-	// The first call reads what each context resolves to (kubeidentity.go); the list comes from the
-	// second, which kubectl prints without credentials.
-	if len(f.calls) != 2 || !reflect.DeepEqual(f.calls[0].Args, []string{"config", "view", "--raw", "--output=json"}) || !reflect.DeepEqual(f.calls[1].Args, []string{"config", "view", "--output=json"}) {
+	// One call: the reading of what each context resolves to (kubeidentity.go) is the list too. It is
+	// raw, so the list takes only names, namespaces and remedies from it (no credential above).
+	if len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0].Args, []string{"config", "view", "--raw", "--output=json"}) {
 		t.Fatalf("calls %v", f.calls)
 	}
 }

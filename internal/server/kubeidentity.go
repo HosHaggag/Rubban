@@ -141,6 +141,13 @@ func changedContexts(old, now map[string]contextIdentity) (moved, refreshed []st
 // or locked by its writer on Windows) is not a reading: nothing is forgotten, and the next change to
 // the files is read again.
 func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
+	moved, _ := b.readIdentities(ctx, force)
+	return moved
+}
+
+// readIdentities is checkIdentities that also returns the merged kubeconfig it read (raw: it stays
+// in the backend), or nil when it read none.
+func (b *Backend) readIdentities(ctx context.Context, force bool) ([]string, kobj.Obj) {
 	book := &b.identities
 	book.mu.Lock()
 	defer book.mu.Unlock()
@@ -150,18 +157,18 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 		// nothing to compare with, so the poll waits for one.
 		if book.prints == nil || stamp == book.stamp {
 			book.pending = ""
-			return nil
+			return nil, nil
 		}
 		if stamp != book.pending {
 			book.pending = stamp
-			return nil
+			return nil, nil
 		}
 	}
 	book.pending = ""
 	res, err := b.Kube(ctx, []string{"config", "view", "--raw", "--output=json"}, RunOptions{Timeout: 20 * time.Second})
 	var runErr *RunError
 	if err != nil && (ctx.Err() != nil || !errors.As(err, &runErr)) {
-		return nil // cancelled, timed out or kubectl missing: nothing is known, try again on the next call
+		return nil, nil // cancelled, timed out or kubectl missing: nothing is known, try again on the next call
 	}
 	var doc kobj.Obj
 	if err == nil {
@@ -172,7 +179,7 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 		if book.prints == nil {
 			book.prints = map[string]contextIdentity{}
 		}
-		return nil
+		return nil, nil
 	}
 	now := contextPrints(doc)
 	moved, refreshed := changedContexts(book.prints, now)
@@ -196,7 +203,7 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	for _, name := range refreshed {
 		b.reconnectContext(name)
 	}
-	return moved
+	return moved, doc
 }
 
 // ServerAt returns what the server behind a context name is now, as a digest that means something

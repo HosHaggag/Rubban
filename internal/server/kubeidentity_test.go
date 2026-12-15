@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -344,4 +345,33 @@ func TestFollowServerReportsMovesAndReturns(t *testing.T) {
 	expect(true, "moved away a second time")
 	cancel()
 	<-followed
+}
+
+// GET /api/contexts reads the kubeconfig once: the reading that checks identities is the list.
+func TestContextsListRunsKubectlOnce(t *testing.T) {
+	var runs atomic.Int32
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", Runner: func(_ context.Context, _ string, args []string, _ RunOptions) (Result, error) {
+		if len(args) >= 2 && args[0] == "config" && args[1] == "view" {
+			runs.Add(1)
+		}
+		return Result{Stdout: `{"current-context":"a","contexts":[{"name":"a","context":{"cluster":"c","user":"u","namespace":"apps"}}],"clusters":[{"name":"c","cluster":{"server":"https://a"}}],"users":[{"name":"u","user":{"token":"secret-token"}}]}`}, nil
+	}})
+	defer b.Close()
+	for i := range 3 {
+		before := runs.Load()
+		v, code, err := b.dispatch(&Request{Ctx: context.Background(), Method: "GET", Route: "/api/contexts"})
+		if err != nil || code != 200 {
+			t.Fatalf("contexts: %d %v", code, err)
+		}
+		if n := runs.Load() - before; n != 1 {
+			t.Fatalf("call %d ran kubectl config view %d times", i, n)
+		}
+		raw, _ := json.Marshal(v)
+		if !strings.Contains(string(raw), `"name":"a"`) || !strings.Contains(string(raw), `"namespace":"apps"`) || !strings.Contains(string(raw), `"current":"a"`) {
+			t.Fatalf("contexts: %s", raw)
+		}
+		if strings.Contains(string(raw), "secret-token") || strings.Contains(string(raw), "https://a") {
+			t.Fatalf("the raw kubeconfig leaked into the list: %s", raw)
+		}
+	}
 }
