@@ -531,7 +531,7 @@ function comparePage(tab) {
   const body = el('div', { class: 'compare-body' });
   let rows = []; let shown = [];
   const hideBox = el('input', { type: 'checkbox', checked: view.hide }); const statusBox = el('input', { type: 'checkbox', checked: view.includeStatus });
-  const root = page(`Compare · ${compare.left.name}`, 'The YAML of one resource on two sides, without what always differs (uid, resourceVersion, managedFields, status).', actions(
+  const root = page(`Compare · ${compare.left.name}`, 'The YAML of one resource on two sides, without what always differs (uid, resourceVersion, managedFields, status).', el('div', { class: 'actions compare-actions' },
     el('label', { class: 'inline-label' }, hideBox, ' Hide unchanged'), el('label', { class: 'inline-label' }, statusBox, ' Include status'),
     button('⇄ Swap sides', () => { [compare.left, compare.right] = [compare.right, compare.left]; saveTabs(); load(); }, 'compact'),
     button('Copy diff', task(async () => { await navigator.clipboard.writeText(toUnified(shown, `${compare.left.context}/${compare.left.namespace}/${compare.left.name}`, `${compare.right.context}/${compare.right.namespace}/${compare.right.name}`)); toast('Copied to clipboard.'); }), 'compact')));
