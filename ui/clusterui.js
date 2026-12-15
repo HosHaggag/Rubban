@@ -1,6 +1,6 @@
 // Cluster switcher, hotbar, Clusters page and kubeconfig import.
 import { $, state, hooks, el, button, badge, info, toast, task, api, get, post, page, panel, popup, closeMenus } from './kit.js';
-import { clusterInfo, CLUSTER_COLORS, CLUSTER_ENVS } from './clusters.js';
+import { clusterInfo, importedLabel, CLUSTER_COLORS, CLUSTER_ENVS } from './clusters.js';
 import { clusterIcon, CLUSTER_ICON_IDS } from './cluster-icons.js';
 import { isExpired, authOf, tooltip } from './credentials.js';
 import { execNotice, execMark } from './import-exec.js';
@@ -191,7 +191,7 @@ export async function clustersPage() {
       const remove = imported ? removeButton(imported) : null;
       const access = button('Access', () => hooks.showAccess(context.name), 'compact quiet');
       access.title = 'What can I do in this cluster?';
-      return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(`imported · ${imported.name}`) : badge('kubeconfig'), runsMark(imported, context.name)), el('td', {}, access, remove));
+      return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(importedLabel(imported)) : badge('kubeconfig'), runsMark(imported, context.name)), el('td', {}, access, remove));
     });
     // Imports made before a rule existed that the rule now refuses: left out of what kubectl reads,
     // shown here with the reason so nothing disappears silently.

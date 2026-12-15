@@ -34,3 +34,10 @@ export function clusterInfo(name, clusters = {}) {
   };
 }
 export const isProduction = (name, clusters) => clusterInfo(name, clusters).env === 'production';
+// The Source badge on the Clusters page. An import saved without a name carries the server's
+// default name, which would read "imported · Imported kubeconfig".
+export const importedLabel = entry => {
+  const name = String(entry?.name || '').trim();
+  if (name && name !== 'Imported kubeconfig') return `imported · ${name}`;
+  return entry?.source === 'paste' ? 'imported · pasted' : 'imported';
+};

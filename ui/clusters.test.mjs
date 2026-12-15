@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { guessIcon, guessEnv, hashColor, clusterInfo, isProduction, CLUSTER_COLORS } from './clusters.js';
+import { guessIcon, guessEnv, hashColor, clusterInfo, isProduction, importedLabel, CLUSTER_COLORS } from './clusters.js';
 import { CLUSTER_ICON_IDS } from './cluster-icons.js';
 
 test('icons are guessed from the provider in the context name', () => {
@@ -28,4 +28,10 @@ test('colours are stable and come from the palette; every guessed icon exists', 
   assert.equal(hashColor('a'), hashColor('a'));
   assert.ok(CLUSTER_COLORS.includes(hashColor('anything')));
   for (const name of ['gke_a', 'eks', 'aks', 'kind-x', 'x']) assert.ok(CLUSTER_ICON_IDS.includes(guessIcon(name)));
+});
+
+test('an import without a name is labelled by how it came in, not the default name', () => {
+  assert.equal(importedLabel({ name: 'lab', source: 'file' }), 'imported · lab');
+  assert.equal(importedLabel({ name: 'Imported kubeconfig', source: 'paste' }), 'imported · pasted');
+  assert.equal(importedLabel({ name: '', source: 'file' }), 'imported');
 });
