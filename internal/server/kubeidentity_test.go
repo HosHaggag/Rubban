@@ -176,3 +176,35 @@ func TestKubeconfigEditedOnDiskMovesReadsToTheNewCluster(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A kubeconfig kubectl refuses to load forgets every context; a kubectl that only failed to answer
+// (timeout, missing) forgets nothing, so a slow moment does not restart every connection.
+func TestCheckIdentitiesForgetsAllOnlyWhenKubectlRefusesTheKubeconfig(t *testing.T) {
+	var mode atomic.Value
+	mode.Store("ok")
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", Runner: func(ctx context.Context, _ string, _ []string, _ RunOptions) (Result, error) {
+		switch mode.Load() {
+		case "broken":
+			return Result{Code: 1, Stderr: `error: error loading config file "x": duplicate name "dup-a" in list`}, nil
+		case "slow":
+			<-ctx.Done()
+			return Result{}, ctx.Err()
+		}
+		return Result{Stdout: `{"contexts":[{"name":"a","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":"https://a"}}],"users":[]}`}, nil
+	}})
+	defer b.Close()
+	ctx := context.Background()
+	if got := b.checkIdentities(ctx, true); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("first reading forgets what it finds, got %v", got)
+	}
+	mode.Store("slow")
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if got := b.checkIdentities(short, true); len(got) != 0 {
+		t.Fatalf("a kubectl that did not answer forgot %v", got)
+	}
+	mode.Store("broken")
+	if got := b.checkIdentities(ctx, true); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("an unloadable kubeconfig must forget every context, got %v", got)
+	}
+}

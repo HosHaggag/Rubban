@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -126,8 +127,9 @@ func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 		return nil
 	}
 	res, err := b.Kube(ctx, []string{"config", "view", "--raw", "--output=json"}, RunOptions{Timeout: 20 * time.Second})
-	if err != nil && ctx.Err() != nil {
-		return nil // try again on the next call; nothing is known
+	var runErr *RunError
+	if err != nil && (ctx.Err() != nil || !errors.As(err, &runErr)) {
+		return nil // cancelled, timed out or kubectl missing: nothing is known, try again on the next call
 	}
 	var now map[string]string
 	if err == nil {
