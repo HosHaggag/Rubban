@@ -33,21 +33,10 @@ type identityBook struct {
 
 // kubeconfigPaths lists the files kubectl reads, in order.
 func (b *Backend) kubeconfigPaths() []string {
-	v := b.kubecfgs.variable()
-	if v == "" {
-		v = os.Getenv("KUBECONFIG")
+	if v := b.kubecfgs.variable(); v != "" {
+		return filepath.SplitList(v)
 	}
-	if v == "" {
-		home, _ := os.UserHomeDir()
-		return []string{filepath.Join(home, ".kube", "config")}
-	}
-	var out []string
-	for _, p := range filepath.SplitList(v) {
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
+	return basePaths()
 }
 
 // fileStamp describes the files' paths, sizes and modification times; it changes when any of them

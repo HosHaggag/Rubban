@@ -36,6 +36,9 @@ type KubeconfigEntry struct {
 	FileName string   `json:"fileName"`
 	AddedAt  string   `json:"addedAt"`
 	Contexts []string `json:"contexts"`
+	// Problem, when set, says why the import is left out of the kubeconfig list kubectl reads (it
+	// breaks a rule added after it was imported). Computed on every listing, never stored.
+	Problem string `json:"problem,omitempty"`
 }
 
 // kubeconfigNames are the names a kubeconfig defines. Unresolved, when set, says which context uses a
@@ -91,6 +94,13 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 			return names, apierr.Bad("The kubeconfig needs at least one context, and every context needs a name")
 		}
 	}
+	// kubectl refuses to load a file that defines a name twice, and with it every other file in
+	// KUBECONFIG, so one such import would hide all of the user's clusters.
+	for _, key := range []string{"clusters", "users", "contexts"} {
+		if dup := firstDuplicate(collect(lists[key])); dup != "" {
+			return names, apierr.Bad(fmt.Sprintf("The kubeconfig defines the %s %q twice, which kubectl refuses. Remove or rename one of them before importing.", strings.TrimSuffix(key, "s"), dup))
+		}
+	}
 	names.Contexts = dedupe(ctxs)
 	names.Clusters = dedupe(collect(lists["clusters"]))
 	names.Users = dedupe(collect(lists["users"]))
@@ -116,6 +126,17 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 	return names, nil
 }
 
+func firstDuplicate(in []string) string {
+	seen := map[string]bool{}
+	for _, s := range in {
+		if s != "" && seen[s] {
+			return s
+		}
+		seen[s] = true
+	}
+	return ""
+}
+
 func dedupe(in []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -135,6 +156,11 @@ type kubeconfigStore struct {
 	mu    sync.Mutex
 	cache []KubeconfigEntry
 	valid bool
+
+	// refused caches checkImports for the files' stamp (paths, sizes and times).
+	refusedMu    sync.Mutex
+	refusedStamp string
+	refused      map[string]string
 }
 
 func newKubeconfigStore(dataDir string) *kubeconfigStore {
@@ -196,16 +222,116 @@ func (s *kubeconfigStore) writeIndexLocked(entries []KubeconfigEntry) error {
 }
 
 func (s *kubeconfigStore) list() []KubeconfigEntry {
-	entries := s.readIndex()
-	return append([]KubeconfigEntry{}, entries...)
+	entries := append([]KubeconfigEntry{}, s.readIndex()...)
+	refused := s.refusals()
+	for i := range entries {
+		entries[i].Problem = refused[entries[i].ID]
+	}
+	return entries
 }
 
+// files lists the imported files kubectl reads: every import that today's import rules accept.
 func (s *kubeconfigStore) files() []string {
+	refused := s.refusals()
 	var out []string
 	for _, e := range s.readIndex() {
-		out = append(out, s.fileFor(e.ID))
+		if refused[e.ID] == "" {
+			out = append(out, s.fileFor(e.ID))
+		}
 	}
 	return out
+}
+
+// basePaths are the user's own kubeconfig files, which kubectl reads before the imports.
+func basePaths() []string {
+	base := os.Getenv("KUBECONFIG")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		return []string{filepath.Join(home, ".kube", "config")}
+	}
+	var out []string
+	for _, p := range filepath.SplitList(base) {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// refusals checks every import against today's import rules (cached until a file changes): id ->
+// the reason it is left out. Imports made before a rule existed are still on disk, and merging one
+// could hide every cluster (a name defined twice) or point a context at the user's own cluster and
+// credentials (a borrowed cluster or user, or a name another file defines first).
+func (s *kubeconfigStore) refusals() map[string]string {
+	entries := s.readIndex()
+	if len(entries) == 0 {
+		return nil
+	}
+	base := basePaths()
+	paths := append([]string{}, base...)
+	for _, e := range entries {
+		paths = append(paths, s.fileFor(e.ID))
+	}
+	stamp := fileStamp(paths)
+	s.refusedMu.Lock()
+	defer s.refusedMu.Unlock()
+	if s.refused != nil && s.refusedStamp == stamp {
+		return s.refused
+	}
+	s.refused, s.refusedStamp = s.checkImports(base, entries), stamp
+	return s.refused
+}
+
+func (s *kubeconfigStore) checkImports(base []string, entries []KubeconfigEntry) map[string]string {
+	var existing kubeconfigNames
+	for _, p := range base {
+		if data, err := os.ReadFile(p); err == nil {
+			n := looseNames(data)
+			existing.Contexts = append(existing.Contexts, n.Contexts...)
+			existing.Clusters = append(existing.Clusters, n.Clusters...)
+			existing.Users = append(existing.Users, n.Users...)
+		}
+	}
+	refused := map[string]string{}
+	for _, e := range entries {
+		data, err := os.ReadFile(s.fileFor(e.ID))
+		if err != nil {
+			refused[e.ID] = "The file of this import cannot be read. Remove it and import the kubeconfig again."
+			continue
+		}
+		names, err := checkImport(string(data), existing)
+		if err != nil {
+			refused[e.ID] = err.Error()
+			continue
+		}
+		existing.Contexts = append(existing.Contexts, names.Contexts...)
+		existing.Clusters = append(existing.Clusters, names.Clusters...)
+		existing.Users = append(existing.Users, names.Users...)
+	}
+	return refused
+}
+
+// looseNames reads the names a kubeconfig defines without judging it (the user's own files).
+func looseNames(data []byte) kubeconfigNames {
+	var doc struct {
+		Clusters, Users, Contexts []struct {
+			Name string `yaml:"name"`
+		}
+	}
+	var n kubeconfigNames
+	if yaml.Unmarshal(data, &doc) != nil {
+		return n
+	}
+	for _, c := range doc.Clusters {
+		n.Clusters = append(n.Clusters, c.Name)
+	}
+	for _, u := range doc.Users {
+		n.Users = append(n.Users, u.Name)
+	}
+	for _, c := range doc.Contexts {
+		n.Contexts = append(n.Contexts, c.Name)
+	}
+	return n
 }
 
 // variable returns the KUBECONFIG value for child processes, or "" while nothing is imported.
@@ -214,12 +340,7 @@ func (s *kubeconfigStore) variable() string {
 	if len(imported) == 0 {
 		return ""
 	}
-	base := os.Getenv("KUBECONFIG")
-	if base == "" {
-		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, ".kube", "config")
-	}
-	return strings.Join(append([]string{base}, imported...), string(os.PathListSeparator))
+	return strings.Join(append(basePaths(), imported...), string(os.PathListSeparator))
 }
 
 func (s *kubeconfigStore) sourceOf(name string) string {
@@ -236,7 +357,11 @@ func (s *kubeconfigStore) sourceOf(name string) string {
 // importedNames lists the names defined by the imported files (used when kubectl is unavailable).
 func (s *kubeconfigStore) importedNames() kubeconfigNames {
 	var all kubeconfigNames
+	refused := s.refusals()
 	for _, e := range s.readIndex() {
+		if refused[e.ID] != "" {
+			continue
+		}
 		data, err := os.ReadFile(s.fileFor(e.ID))
 		if err != nil {
 			continue
@@ -264,24 +389,33 @@ func intersect(a, b []string) []string {
 	return out
 }
 
-func (s *kubeconfigStore) add(name, content, source, fileName string, existing kubeconfigNames) (KubeconfigEntry, error) {
+// checkImport applies the import rules to a kubeconfig, given the names already defined elsewhere.
+func checkImport(content string, existing kubeconfigNames) (kubeconfigNames, error) {
 	names, err := parseKubeconfig(content)
 	if err != nil {
-		return KubeconfigEntry{}, err
+		return names, err
 	}
 	if names.Unresolved != "" {
-		return KubeconfigEntry{}, apierr.Bad(names.Unresolved)
+		return names, apierr.Bad(names.Unresolved)
 	}
 	if clashes := intersect(names.Contexts, existing.Contexts); len(clashes) > 0 {
-		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These contexts already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+		return names, apierr.New(fmt.Sprintf("These contexts already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
 	}
 	// kubectl merges KUBECONFIG files first-file-wins for clusters and users too, so a shared name
 	// would silently point the imported context at another file's server or credentials.
 	if clashes := intersect(names.Clusters, existing.Clusters); len(clashes) > 0 {
-		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These clusters already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+		return names, apierr.New(fmt.Sprintf("These clusters already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
 	}
 	if clashes := intersect(names.Users, existing.Users); len(clashes) > 0 {
-		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These users already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+		return names, apierr.New(fmt.Sprintf("These users already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
+	}
+	return names, nil
+}
+
+func (s *kubeconfigStore) add(name, content, source, fileName string, existing kubeconfigNames) (KubeconfigEntry, error) {
+	names, err := checkImport(content, existing)
+	if err != nil {
+		return KubeconfigEntry{}, err
 	}
 	label := clip(strings.TrimSpace(name), 80)
 	if label == "" {

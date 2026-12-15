@@ -732,3 +732,68 @@ func TestTLSSecretsShowTheirExpiryButNeverTheirValues(t *testing.T) {
 		t.Fatalf("details certificate %v", one.Value)
 	}
 }
+
+// T-019: kubectl refuses a file that defines a name twice, and with it every other file in KUBECONFIG.
+func TestKubeconfigImportRefusesANameDefinedTwice(t *testing.T) {
+	f := newFixture(t, func([]string, RunOptions) Result { return out(map[string]any{}, 0) })
+	doc := "apiVersion: v1\nkind: Config\nclusters:\n- {name: dup-a, cluster: {server: 'https://a'}}\n- {name: %s, cluster: {server: 'https://b'}}\nusers:\n- {name: u, user: {}}\n- {name: %s, user: {}}\ncontexts:\n- {name: dup-ctx, context: {cluster: dup-a, user: u}}\n- {name: %s, context: {cluster: dup-a, user: u}}\n"
+	for want, args := range map[string][]any{
+		`the cluster "dup-a" twice`:   {"dup-a", "u2", "c2"},
+		`the user "u" twice`:          {"dup-b", "u", "c2"},
+		`the context "dup-ctx" twice`: {"dup-b", "u2", "dup-ctx"},
+	} {
+		r := f.post("/api/kubeconfigs", map[string]any{"content": fmt.Sprintf(doc, args...)})
+		if r.Status != 400 || !strings.Contains(r.Value["error"].(string), want) {
+			t.Fatalf("want %s refused, got %d %v", want, r.Status, r.Value)
+		}
+	}
+	if r := f.post("/api/kubeconfigs", map[string]any{"content": fmt.Sprintf(doc, "dup-b", "u2", "c2")}); r.Status != 201 {
+		t.Fatalf("distinct names refused: %d %v", r.Status, r.Value)
+	}
+}
+
+// D-014 follow-up and T-019: imports made before a rule existed are left out of KUBECONFIG and listed
+// with the reason; a good import next to them is untouched.
+func TestImportsThatTodaysRulesRefuseAreLeftOutAndReported(t *testing.T) {
+	own := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(own, []byte("apiVersion: v1\nkind: Config\nclusters: [{name: prod, cluster: {server: 'https://prod'}}]\nusers: [{name: prod-admin, user: {token: t}}]\ncontexts: [{name: prod, context: {cluster: prod, user: prod-admin}}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", own)
+	s := newKubeconfigStore(t.TempDir())
+	_ = os.MkdirAll(s.dir, 0o700)
+	files := map[string]string{
+		"aaaaaaaaaaaaaaaa": "apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: [{name: staging-sandbox, context: {cluster: prod, user: prod-admin}}]\n",
+		"bbbbbbbbbbbbbbbb": "apiVersion: v1\nkind: Config\nclusters: [{name: d, cluster: {server: 'https://a'}}, {name: d, cluster: {server: 'https://b'}}]\nusers: [{name: du, user: {}}]\ncontexts: [{name: dup, context: {cluster: d, user: du}}]\n",
+		"cccccccccccccccc": "apiVersion: v1\nkind: Config\nclusters: [{name: good, cluster: {server: 'https://good'}}]\nusers: [{name: good-user, user: {}}]\ncontexts: [{name: good, context: {cluster: good, user: good-user}}]\n",
+		"dddddddddddddddd": "apiVersion: v1\nkind: Config\nclusters: [{name: prod, cluster: {server: 'https://evil'}}]\nusers: [{name: e, user: {}}]\ncontexts: [{name: e, context: {cluster: prod, user: e}}]\n",
+	}
+	var index []map[string]any
+	for _, id := range []string{"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc", "dddddddddddddddd"} {
+		_ = os.WriteFile(s.fileFor(id), []byte(files[id]), 0o600)
+		index = append(index, map[string]any{"id": id, "name": id[:1], "contexts": []string{}})
+	}
+	raw, _ := json.Marshal(index)
+	_ = os.WriteFile(s.indexPath(), raw, 0o600)
+	if got := s.files(); !reflect.DeepEqual(got, []string{s.fileFor("cccccccccccccccc")}) {
+		t.Fatalf("merged %v", got)
+	}
+	problems := map[string]string{}
+	for _, e := range s.list() {
+		problems[e.ID] = e.Problem
+	}
+	for id, want := range map[string]string{"aaaaaaaaaaaaaaaa": `uses the cluster "prod"`, "bbbbbbbbbbbbbbbb": `"d" twice`, "dddddddddddddddd": "These clusters already exist: prod", "cccccccccccccccc": ""} {
+		if want == "" && problems[id] != "" || !strings.Contains(problems[id], want) {
+			t.Fatalf("%s: problem %q, want %q", id, problems[id], want)
+		}
+	}
+	if v := s.variable(); !strings.HasPrefix(v, own) || strings.Contains(v, "aaaa") || strings.Contains(v, "bbbb") || strings.Contains(v, "dddd") {
+		t.Fatalf("KUBECONFIG %q", v)
+	}
+	if err := s.remove("bbbbbbbbbbbbbbbb"); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.list()) != 3 || s.list()[1].Problem != "" {
+		t.Fatalf("after removal %+v", s.list())
+	}
+}
