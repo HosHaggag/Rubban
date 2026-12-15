@@ -7,8 +7,10 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -70,10 +72,21 @@ func FromPEM(raw []byte) map[string]any {
 	return nil
 }
 
+// clip cuts a name to maxText characters and writes a control, line-break or invisible formatting
+// character as \uXXXX. Whoever made the certificate chose its names: a right-to-left override in a
+// subject would otherwise turn the rest of a Problems line around ("…: expires in 3 days").
 func clip(s string) string {
-	s = strings.ToValidUTF8(s, "�")
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	if r := []rune(s); len(r) > maxText {
-		return string(r[:maxText])
+		s = string(r[:maxText])
 	}
-	return s
+	var out strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			fmt.Fprintf(&out, `\u%04x`, r)
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }

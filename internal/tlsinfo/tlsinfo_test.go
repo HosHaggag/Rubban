@@ -66,3 +66,19 @@ func TestNoCertificateNoInfo(t *testing.T) {
 		t.Fatalf("%v", info)
 	}
 }
+
+// A certificate's names are chosen by whoever made it: a right-to-left override, a line break or a NUL
+// shows as \uXXXX instead of rearranging or breaking the line it is shown on.
+func TestInvisibleCharactersInNamesAreShown(t *testing.T) {
+	crt, _, _, _ := issue(t, "evil\u202egro.elpmaxe\n\x00x", []string{"a\nb.example", "c\x00d"}, time.Now().Add(time.Hour), nil, nil)
+	info := FromPEM(crt)
+	if info["subject"] != `CN=evil\u202egro.elpmaxe\u000a\u0000x,O=Example` {
+		t.Fatalf("subject %q", info["subject"])
+	}
+	if names := info["dnsNames"].([]any); names[0] != `a\u000ab.example` || names[1] != `c\u0000d` {
+		t.Fatalf("names %q", names)
+	}
+	if name := clip("ok.example ü 日本"); name != "ok.example ü 日本" {
+		t.Fatalf("plain name changed: %q", name)
+	}
+}
