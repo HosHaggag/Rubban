@@ -1392,3 +1392,43 @@ func TestRepeatedGoneBacksOffInsteadOfRelistingInATightLoop(t *testing.T) {
 		return false
 	})
 }
+
+// R4: a first list that fails half way starts again from the first page: page listeners get a new
+// begin (the client drops the partial rows), nobody is told the list is complete until it is, and a
+// subscriber that joined meanwhile gets one full reset.
+func TestFirstListFailingHalfWayStartsOverForEveryone(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.MaxBackoff = 50 * time.Millisecond })
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		h.api.Put("ADDED", configMap(name))
+	}
+	h.api.SetPageSize(2)
+	release := h.api.HoldPages(true)
+	paged := &pageRecorder{}
+	unsub, err := h.live.Watch(context.Background(), "fake", "configmaps", "default", paged, WatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+	_, pos := paged.next(t, 0, isKind("page"))
+	late, unsubLate := h.watch("configmaps", "default", WatchOptions{})
+	defer unsubLate()
+	h.api.SetFail("configmaps", 500, 1)
+	release <- struct{}{}
+	_, pos = paged.next(t, pos, isState("reconnecting"))
+	h.api.HoldPages(false)
+	_, pos = paged.next(t, pos, isKind("begin"))
+	synced, _ := paged.next(t, pos, isKind("synced"))
+	if len(synced.items) != 5 {
+		t.Fatalf("synced after the retry with %d items", len(synced.items))
+	}
+	if n := paged.count("begin"); n != 2 {
+		t.Fatalf("%d begins, want one per attempt", n)
+	}
+	if n := paged.count("synced"); n != 1 {
+		t.Fatalf("%d synced messages", n)
+	}
+	reset, _ := late.next(t, 0, isKind("reset"))
+	if len(reset.items) != 5 || late.count("reset") != 1 {
+		t.Fatalf("late subscriber: %d resets, %d items", late.count("reset"), len(reset.items))
+	}
+}
