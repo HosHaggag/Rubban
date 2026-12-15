@@ -17,7 +17,7 @@ const KNOWN = {
 const POD = 'leaky-app-5d8f7c9b6-k2x7q';
 // The fake's log also echoes a request body with ```, ~~~~, an image and </details>: it must stay in the log's code block.
 const MARKUP = 'tracker.example';
-const MARKUP_BUG = 'T-034';
+const MARKUP_BUG = '';
 
 // Lines of Markdown outside any fenced code block (CommonMark: a fence closes only with the same
 // character, at least as long).
