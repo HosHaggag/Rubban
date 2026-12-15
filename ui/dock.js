@@ -406,11 +406,12 @@ export async function openTerminal(target = {}) {
       if (data.type === 'data') { terminal.write(data.data); if (session.status === 'good' && target.node && session.statusText !== 'Connected') setStatus(session, 'Connected', 'good'); }
       else if (data.type === 'error' || data.type === 'status') { const text = data.message || data.error || data.data || data.status || 'Terminal status changed'; setStatus(session, text, data.type === 'error' ? 'bad' : 'good'); terminal.writeln(`\r\n${text}`); }
       else if (data.type === 'moved') markMoved(session, 'Open a new terminal to reach the new one.');
-      else if (data.type === 'exit') { setStatus(session, `Exited${data.code !== undefined ? ` (${data.code})` : ''}`, 'done'); target.onExit?.(data.code); }
+      else if (data.type === 'exit') { session.exited = true; setStatus(session, `Exited${data.code !== undefined ? ` (${data.code})` : ''}`, 'done'); target.onExit?.(data.code); }
     });
     terminal.onData(data => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'input', data })); });
     terminal.onResize(size => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', ...size })); });
-    ws.addEventListener('close', () => { if (socket === ws) setStatus(session, 'Session closed', 'done'); });
+    // The server closes right after it reports the exit: keep "Exited (7)" rather than "Session closed".
+    ws.addEventListener('close', () => { if (socket === ws && !session.exited) setStatus(session, 'Session closed', 'done'); });
     ws.addEventListener('error', () => { if (socket === ws) setStatus(session, 'Terminal connection failed', 'bad'); });
   } catch (error) {
     setStatus(session, 'Terminal unavailable', 'bad');
