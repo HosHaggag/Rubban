@@ -140,6 +140,7 @@ func secretsLog() []string {
 		"VTLw7onLRnrq0/IzW7yWR7QkrmBL7jTKEn5u+qKhbwKfBstIs+bMY2Zkp18gnTxK",
 		"LEAK29xVHHdBsmcV2TknRduvZhGMlT8ibbDpcjUtRAbl8WALZhAkG7lwkrcaGHgsT",
 		"3Iv1Bc6gtYJGTQERRh7Y4xgjZ6K7cLaNQWd7mDxbpeKoQhKWtL8ULzC2S6TUsv5G",
+		"Xw8kQ==", // the last line of a key body is often short
 		"-----END RSA PRIVATE KEY-----",
 	}
 	add("DEBUG dumping TLS material")
