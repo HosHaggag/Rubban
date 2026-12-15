@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
-	"errors"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,9 +27,16 @@ import (
 // modification time of the kubeconfig files, so a change made outside Rubban is noticed within
 // a few seconds without running kubectl while nothing changed.
 type identityBook struct {
-	mu     sync.Mutex
-	stamp  string
-	prints map[string]string // nil until the first reading; empty after kubectl could not load the kubeconfig
+	mu      sync.Mutex
+	stamp   string                     // the files as of the last reading
+	pending string                     // a newer stamp seen once, read when it holds for another poll
+	prints  map[string]contextIdentity // nil until the first reading
+}
+
+// contextIdentity is what a context name resolves to, as two digests: the server (the context entry
+// and its cluster) and the credentials (its user entry).
+type contextIdentity struct {
+	Server, User string
 }
 
 // kubeconfigPaths lists the files kubectl reads, in order.
@@ -55,11 +62,11 @@ func fileStamp(paths []string) string {
 	return sb.String()
 }
 
-// contextPrints maps every context of a merged, raw `kubectl config view` to a digest of what it
-// resolves to: the context entry, its cluster and its user. An auth-provider's config is left out,
-// because the provider rewrites its cached token there on its own and the proxy follows it anyway.
-// The digests stay in memory and are compared only with each other.
-func contextPrints(doc kobj.Obj) map[string]string {
+// contextPrints maps every context of a merged, raw `kubectl config view` to digests of what it
+// resolves to: the context entry and its cluster, and its user. An auth-provider's config is left
+// out, because the provider rewrites its cached token there on its own and the proxy follows it
+// anyway. The digests stay in memory and are compared only with each other.
+func contextPrints(doc kobj.Obj) map[string]contextIdentity {
 	byName := func(key string) map[string]any {
 		m := map[string]any{}
 		for _, it := range kobj.ListOf(doc[key]) {
@@ -73,7 +80,12 @@ func contextPrints(doc kobj.Obj) map[string]string {
 		return m
 	}
 	clusters, users := byName("clusters"), byName("users")
-	out := map[string]string{}
+	digest := func(v any) string {
+		raw, _ := json.Marshal(v)
+		sum := sha256.Sum256(raw)
+		return hex.EncodeToString(sum[:])
+	}
+	out := map[string]contextIdentity{}
 	for _, it := range kobj.ListOf(doc["contexts"]) {
 		item := kobj.ObjOf(it)
 		name := kobj.StrOf(item["name"])
@@ -88,63 +100,87 @@ func contextPrints(doc kobj.Obj) map[string]string {
 		if ap := kobj.ObjOf(user["auth-provider"]); len(ap) > 0 {
 			user["auth-provider"] = kobj.Obj{"name": ap["name"]}
 		}
-		raw, _ := json.Marshal([]any{c, clusters[kobj.StrOf(c["cluster"])], user})
-		sum := sha256.Sum256(raw)
-		out[name] = hex.EncodeToString(sum[:])
+		out[name] = contextIdentity{Server: digest([]any{c, clusters[kobj.StrOf(c["cluster"])]}), User: digest(user)}
 	}
 	return out
 }
 
-// changedContexts lists the names whose digest differs between two readings, including names that
-// appeared or disappeared. With no earlier reading every name counts as changed.
-func changedContexts(old, now map[string]string) []string {
-	var out []string
+// changedContexts compares two readings. moved lists the names whose server differs, including
+// names that appeared or disappeared (with no earlier reading every name counts); refreshed lists
+// the names that kept their server and got new credentials (a token or certificate rewritten in
+// place).
+func changedContexts(old, now map[string]contextIdentity) (moved, refreshed []string) {
 	for name, p := range now {
-		if q, ok := old[name]; !ok || q != p {
-			out = append(out, name)
+		q, ok := old[name]
+		switch {
+		case !ok || q.Server != p.Server:
+			moved = append(moved, name)
+		case q.User != p.User:
+			refreshed = append(refreshed, name)
 		}
 	}
 	for name := range old {
 		if _, ok := now[name]; !ok {
-			out = append(out, name)
+			moved = append(moved, name)
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(moved)
+	sort.Strings(refreshed)
+	return moved, refreshed
 }
 
 // checkIdentities reads the merged kubeconfig again when force is set or the files changed since
-// the last reading, and forgets every context whose cluster or user is no longer what it was. It
-// returns the names it forgot.
+// the last reading, forgets every context whose server is no longer what it was, and restarts the
+// proxy of every context whose credentials alone changed. It returns the names it forgot.
+//
+// Without force a change is read only once the files have held still for one poll, so a file caught
+// between an editor's truncate and write is not read. A kubeconfig kubectl cannot load (half written,
+// or locked by its writer on Windows) is not a reading: nothing is forgotten, and the next change to
+// the files is read again.
 func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	book := &b.identities
 	book.mu.Lock()
 	defer book.mu.Unlock()
 	stamp := fileStamp(b.kubeconfigPaths())
-	// Without a first reading (made by the contexts list, an import or a removal) there is nothing to
-	// compare with, so the poll waits for one.
-	if !force && (book.prints == nil || stamp == book.stamp) {
-		return nil
+	if !force {
+		// Without a first reading (made by the contexts list, an import or a removal) there is
+		// nothing to compare with, so the poll waits for one.
+		if book.prints == nil || stamp == book.stamp {
+			book.pending = ""
+			return nil
+		}
+		if stamp != book.pending {
+			book.pending = stamp
+			return nil
+		}
 	}
+	book.pending = ""
 	res, err := b.Kube(ctx, []string{"config", "view", "--raw", "--output=json"}, RunOptions{Timeout: 20 * time.Second})
 	var runErr *RunError
 	if err != nil && (ctx.Err() != nil || !errors.As(err, &runErr)) {
 		return nil // cancelled, timed out or kubectl missing: nothing is known, try again on the next call
 	}
-	now := map[string]string{} // empty, not nil: a broken kubeconfig is a reading, so the poll goes on
+	var doc kobj.Obj
 	if err == nil {
-		if doc, perr := parseObject(res, "kubectl"); perr == nil {
-			now = contextPrints(doc)
-		}
+		doc, err = parseObject(res, "kubectl")
 	}
-	// A kubeconfig kubectl cannot load leaves no context it can vouch for: forget them all, so
-	// nothing keeps talking to a cluster through a name that may no longer mean it.
-	forgotten := changedContexts(book.prints, now)
+	if err != nil {
+		book.stamp = stamp
+		if book.prints == nil {
+			book.prints = map[string]contextIdentity{}
+		}
+		return nil
+	}
+	now := contextPrints(doc)
+	moved, refreshed := changedContexts(book.prints, now)
 	book.stamp, book.prints = stamp, now
-	for _, name := range forgotten {
+	for _, name := range moved {
 		b.forgetContext(name)
 	}
-	return forgotten
+	for _, name := range refreshed {
+		b.reconnectContext(name)
+	}
+	return moved
 }
 
 // watchIdentities checks the kubeconfig files every interval (default 3 seconds) until the backend
@@ -171,6 +207,19 @@ func (b *Backend) watchIdentities(done <-chan struct{}, interval time.Duration) 
 // live layer, the credential state, and the features' caches (their Forget hooks).
 func (b *Backend) forgetContext(name string) {
 	b.live.Forget(name)
+	b.forgetAuth(name)
+	for _, h := range hooks {
+		if h.Forget != nil {
+			h.Forget(b, name)
+		}
+	}
+}
+
+// reconnectContext follows credentials rewritten in place: the proxy restarts with them and the
+// credential state and the features' caches go, while watches resume on the new proxy without
+// listing again, so the lists do not reload.
+func (b *Backend) reconnectContext(name string) {
+	b.live.Invalidate(name)
 	b.forgetAuth(name)
 	for _, h := range hooks {
 		if h.Forget != nil {

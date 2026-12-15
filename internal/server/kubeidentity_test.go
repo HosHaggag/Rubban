@@ -28,28 +28,28 @@ func TestContextPrintsFollowTheClusterAndUserNotTheName(t *testing.T) {
 		return v
 	}
 	a := contextPrints(doc("https://a", "t1"))
-	if len(a) != 2 || a["swap"] == "" {
+	if len(a) != 2 || a["swap"].Server == "" || a["swap"].User == "" {
 		t.Fatalf("prints %v", a)
 	}
-	if got := changedContexts(a, contextPrints(doc("https://a", "t1"))); len(got) != 0 {
-		t.Fatalf("an unchanged kubeconfig changed %v", got)
+	if moved, refreshed := changedContexts(a, contextPrints(doc("https://a", "t1"))); len(moved)+len(refreshed) != 0 {
+		t.Fatalf("an unchanged kubeconfig changed %v %v", moved, refreshed)
 	}
-	if got := changedContexts(a, contextPrints(doc("https://b", "t1"))); !reflect.DeepEqual(got, []string{"swap"}) {
-		t.Fatalf("a new server must change only swap, got %v", got)
+	if moved, refreshed := changedContexts(a, contextPrints(doc("https://b", "t1"))); !reflect.DeepEqual(moved, []string{"swap"}) || len(refreshed) != 0 {
+		t.Fatalf("a new server must move only swap, got %v %v", moved, refreshed)
 	}
-	if got := changedContexts(a, contextPrints(doc("https://a", "t2"))); !reflect.DeepEqual(got, []string{"other", "swap"}) {
-		t.Fatalf("new credentials change every context using them, got %v", got)
+	if moved, refreshed := changedContexts(a, contextPrints(doc("https://a", "t2"))); len(moved) != 0 || !reflect.DeepEqual(refreshed, []string{"other", "swap"}) {
+		t.Fatalf("a token rewritten in place refreshes every context using it and moves none, got %v %v", moved, refreshed)
 	}
 	rotated := doc("https://a", "t1")
 	kobj.ObjOf(kobj.ObjOf(kobj.ObjOf(kobj.ListOf(rotated["users"])[0])["user"])["auth-provider"])["config"] = kobj.Obj{"id-token": "new"}
-	if got := changedContexts(a, contextPrints(rotated)); len(got) != 0 {
-		t.Fatalf("an auth provider refreshing its token is not a new identity, got %v", got)
+	if moved, refreshed := changedContexts(a, contextPrints(rotated)); len(moved)+len(refreshed) != 0 {
+		t.Fatalf("an auth provider refreshing its token is not a new identity, got %v %v", moved, refreshed)
 	}
-	if got := changedContexts(a, nil); !reflect.DeepEqual(got, []string{"other", "swap"}) {
-		t.Fatalf("an unreadable kubeconfig forgets every context, got %v", got)
+	if moved, _ := changedContexts(a, map[string]contextIdentity{}); !reflect.DeepEqual(moved, []string{"other", "swap"}) {
+		t.Fatalf("contexts removed from the kubeconfig are forgotten, got %v", moved)
 	}
-	if got := changedContexts(nil, a); !reflect.DeepEqual(got, []string{"other", "swap"}) {
-		t.Fatalf("no earlier reading forgets every context, got %v", got)
+	if moved, _ := changedContexts(nil, a); !reflect.DeepEqual(moved, []string{"other", "swap"}) {
+		t.Fatalf("no earlier reading forgets every context, got %v", moved)
 	}
 }
 
@@ -65,6 +65,7 @@ func TestForgetKeysDropsOnlyThatContext(t *testing.T) {
 type swapCluster struct {
 	a, b  *livetest.Server
 	which atomic.Value // "a" or "b"
+	token atomic.Value // the user's token in the kubeconfig
 	h     *lvHarness
 	mu    sync.Mutex
 	made  []*lvProxy
@@ -74,6 +75,7 @@ func newSwapCluster(t *testing.T, poll time.Duration) *swapCluster {
 	s := &swapCluster{a: livetest.New(), b: livetest.New()}
 	t.Cleanup(func() { s.a.Close(); s.b.Close() })
 	s.which.Store("a")
+	s.token.Store("t1")
 	s.a.Put("ADDED", lvConfigMap("app", "cluster", "a"))
 	s.b.Put("ADDED", lvConfigMap("app", "cluster", "b"))
 	url := func() string {
@@ -87,7 +89,7 @@ func newSwapCluster(t *testing.T, poll time.Duration) *swapCluster {
 		o.runner = func(args []string) Result {
 			if len(args) >= 2 && args[0] == "config" && args[1] == "view" {
 				return Result{Stdout: fmt.Sprintf(`{"current-context":"swap","contexts":[{"name":"swap","context":{"cluster":"swap-cluster","user":"swap-user"}}],
-					"clusters":[{"name":"swap-cluster","cluster":{"server":%q}}],"users":[{"name":"swap-user","user":{}}]}`, url())}
+					"clusters":[{"name":"swap-cluster","cluster":{"server":%q}}],"users":[{"name":"swap-user","user":{"token":%q}}]}`, url(), s.token.Load())}
 			}
 			return Result{Stdout: "{}"}
 		}
@@ -151,6 +153,29 @@ func TestImportThatChangesAContextMovesItsReadsToTheNewCluster(t *testing.T) {
 	}
 }
 
+// A token rewritten in place (a CLI refreshing it in the kubeconfig) restarts the proxy with the new
+// credentials and forgets nothing: the context still means the same cluster, so nothing reloads.
+func TestTokenRewrittenInPlaceRestartsTheProxyOnly(t *testing.T) {
+	s := newSwapCluster(t, 0)
+	s.h.get("/api/contexts")
+	if got := s.listed(t); got != "a" {
+		t.Fatalf("first read from %s", got)
+	}
+	s.token.Store("t2")
+	if got := s.h.b.checkIdentities(context.Background(), true); len(got) != 0 {
+		t.Fatalf("a new token forgot %v", got)
+	}
+	s.mu.Lock()
+	stopped := s.made[0].stopped.Load() > 0
+	s.mu.Unlock()
+	if !stopped {
+		t.Fatal("the proxy holding the old token must stop")
+	}
+	if got := s.listed(t); got != "a" {
+		t.Fatalf("read from %s", got)
+	}
+}
+
 // The user's own kubeconfig rewritten on disk while Rubban runs (a cloud CLI pointing the context
 // at another cluster) is noticed by the poll.
 func TestKubeconfigEditedOnDiskMovesReadsToTheNewCluster(t *testing.T) {
@@ -177,15 +202,20 @@ func TestKubeconfigEditedOnDiskMovesReadsToTheNewCluster(t *testing.T) {
 	}
 }
 
-// A kubeconfig kubectl refuses to load forgets every context; a kubectl that only failed to answer
-// (timeout, missing) forgets nothing, so a slow moment does not restart every connection.
-func TestCheckIdentitiesForgetsAllOnlyWhenKubectlRefusesTheKubeconfig(t *testing.T) {
+// A kubeconfig kubectl refuses to load (an editor caught between truncate and write, a file locked by
+// its writer on Windows) forgets nothing: one bad read must not drop every cluster, and the good
+// reading after it must not either. A kubectl that did not answer forgets nothing too.
+func TestCheckIdentitiesKeepsEveryContextThroughAnUnloadableKubeconfig(t *testing.T) {
 	var mode atomic.Value
 	mode.Store("ok")
+	var reads atomic.Int32
 	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", Runner: func(ctx context.Context, _ string, _ []string, _ RunOptions) (Result, error) {
+		reads.Add(1)
 		switch mode.Load() {
 		case "broken":
-			return Result{Code: 1, Stderr: `error: error loading config file "x": duplicate name "dup-a" in list`}, nil
+			return Result{Code: 1, Stderr: `error: error loading config file "x": yaml: line 3: could not find expected ':'`}, nil
+		case "garbled":
+			return Result{Stdout: `{"contexts":[`}, nil
 		case "slow":
 			<-ctx.Done()
 			return Result{}, ctx.Err()
@@ -203,11 +233,53 @@ func TestCheckIdentitiesForgetsAllOnlyWhenKubectlRefusesTheKubeconfig(t *testing
 	if got := b.checkIdentities(short, true); len(got) != 0 {
 		t.Fatalf("a kubectl that did not answer forgot %v", got)
 	}
-	mode.Store("broken")
-	if got := b.checkIdentities(ctx, true); !reflect.DeepEqual(got, []string{"a"}) {
-		t.Fatalf("an unloadable kubeconfig must forget every context, got %v", got)
+	for _, m := range []string{"broken", "garbled"} {
+		mode.Store(m)
+		if got := b.checkIdentities(ctx, true); len(got) != 0 {
+			t.Fatalf("%s: an unloadable kubeconfig forgot %v", m, got)
+		}
+		mode.Store("ok")
+		if got := b.checkIdentities(ctx, true); len(got) != 0 {
+			t.Fatalf("%s: the good reading after a bad one forgot %v", m, got)
+		}
 	}
-	if b.identities.prints == nil {
-		t.Fatal("a broken kubeconfig is still a reading, so the poll keeps watching the files")
+}
+
+// The poll reads a change only once the files held still for one poll, and never runs kubectl
+// while nothing changed.
+func TestIdentityPollReadsAChangeOnceTheFilesHoldStill(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(file, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", file)
+	var reads atomic.Int32
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", IdentityPoll: time.Hour, Runner: func(context.Context, string, []string, RunOptions) (Result, error) {
+		reads.Add(1)
+		return Result{Stdout: `{"contexts":[]}`}, nil
+	}})
+	defer b.Close()
+	ctx := context.Background()
+	b.checkIdentities(ctx, true)
+	for range 3 {
+		b.checkIdentities(ctx, false)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("polls with no change ran kubectl %d times", n-1)
+	}
+	if err := os.WriteFile(file, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.checkIdentities(ctx, false)
+	if err := os.WriteFile(file, []byte("half and the rest"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.checkIdentities(ctx, false)
+	if n := reads.Load(); n != 1 {
+		t.Fatal("a file still being written was read")
+	}
+	b.checkIdentities(ctx, false)
+	if n := reads.Load(); n != 2 {
+		t.Fatalf("a file that held still for one poll was not read (%d reads)", n)
 	}
 }
