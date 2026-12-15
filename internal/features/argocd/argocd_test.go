@@ -205,3 +205,62 @@ func TestArgoCDActions(t *testing.T) {
 		t.Fatalf("GET %d", r.Status)
 	}
 }
+
+// Every kubectl call an Argo CD action makes names the request's cluster first and exactly once, and
+// a name or namespace that starts like a flag is refused before kubectl runs.
+func TestArgoCDContextIsAlwaysExplicit(t *testing.T) {
+	app := map[string]any{
+		"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+		"metadata":  map[string]any{"name": "web", "namespace": "argocd", "resourceVersion": "42"},
+		"spec":      map[string]any{"project": "default", "source": map[string]any{"repoURL": "https://git.example/apps.git", "path": "web"}},
+		"status":    map[string]any{"history": []any{map[string]any{"id": 3, "revision": "abc123"}}, "operationState": map[string]any{"phase": "Running"}},
+		"operation": map[string]any{"sync": map[string]any{}},
+	}
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		if slices.Contains(c.Args, "get") {
+			return servertest.Out(app, 0)
+		}
+		return server.Result{Stdout: "ok"}
+	})
+	const ctx = "prod eu --kubeconfig=/tmp/other"
+	for _, body := range []map[string]any{
+		{"action": "refresh"}, {"action": "hard-refresh"}, {"action": "sync"}, {"action": "rollback", "id": 3},
+		{"action": "terminate"}, {"action": "auto-sync", "enabled": true, "prune": true}, {"action": "delete", "cascade": "foreground"},
+	} {
+		body["context"], body["namespace"], body["name"] = ctx, "argocd", "web"
+		before := len(x.Commands())
+		x.Post("/api/argocd", body)
+		calls := x.Commands()[before:]
+		if len(calls) == 0 {
+			t.Errorf("%v ran nothing", body["action"])
+		}
+		for _, c := range calls {
+			contexts := 0
+			for _, a := range c.Args {
+				if strings.HasPrefix(a, "--context") {
+					contexts++
+				}
+				if strings.HasPrefix(a, "--kubeconfig") || strings.HasPrefix(a, "--server") || strings.HasPrefix(a, "--token") {
+					t.Errorf("%v: %q", body["action"], a)
+				}
+			}
+			if contexts != 1 || c.Args[0] != "--context="+ctx {
+				t.Errorf("%v: cluster not named first and once: %v", body["action"], c.Args)
+			}
+		}
+	}
+	before := len(x.Commands())
+	for name, body := range map[string]map[string]any{
+		"flag as name":      {"action": "refresh", "context": "dev", "namespace": "argocd", "name": "--all"},
+		"flag as namespace": {"action": "refresh", "context": "dev", "namespace": "--all-namespaces", "name": "web"},
+		"no context":        {"action": "refresh", "namespace": "argocd", "name": "web"},
+		"unknown action":    {"action": "exec", "context": "dev", "namespace": "argocd", "name": "web"},
+	} {
+		if r := x.Post("/api/argocd", body); r.Status != 400 {
+			t.Errorf("%s: status %d %s", name, r.Status, r.Raw)
+		}
+	}
+	if got := x.Commands()[before:]; len(got) != 0 {
+		t.Fatalf("kubectl ran for a refused request: %v", got)
+	}
+}
