@@ -72,6 +72,21 @@ rollback) is finished a moment later as the Argo CD controller would. With `-var
 ingress-nginx is one revision ahead on chart 4.12.0, cert-manager is missing, storefront targets
 v1.9.0-rc.1 and there is an extra Application, preview-env.
 
+### Prometheus (`-prometheus`)
+
+`-prometheus` adds a `monitoring` namespace with a Prometheus pod and the Service
+`prometheus-operated` (port `web` 9090) that Rubban detects, and answers `/api/v1/query` and
+`/api/v1/query_range` through the API server's service proxy. It is not a PromQL engine: it takes
+the first series name it knows (cAdvisor CPU, memory, network, file system and throttling,
+kube-state-metrics requests, limits, allocatable, pod info and restarts) and that name's label
+matchers, builds the series from the stored objects (usage is what metrics.k8s.io reports, with a
+daily wave of a fifth up and down), and aggregates as `sum(…)`, `count(…)` or `<op> by (labels)`
+ask. Rightsizing's `max by (namespace, pod, container)` over a window answers a fifth above the
+current usage, and the history query answers 9 days, or what `-prometheus-history` says (`72h`
+shows Rightsizing with less history than its 7-day window). Other series names answer an empty
+result, as a Prometheus without them does. The Metrics & monitoring page, every Metrics tab and
+Rightsizing's 7-day history can be seen with it.
+
 ### Credentials (`-tls`, `-token`)
 
 `-tls` serves HTTPS with a self-signed certificate (the kubeconfig it writes sets

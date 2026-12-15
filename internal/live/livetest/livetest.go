@@ -91,6 +91,7 @@ type Server struct {
 	metrics         bool                  // serve metrics.k8s.io and the self reviews (SeedCluster)
 	summaries       map[string]Object     // node -> kubelet summary with volumes (SeedIncidents)
 	charts          bool                  // serve the chart repository at ChartsPath (SeedGitOps)
+	prometheus      time.Duration         // serve the fake Prometheus with this much history (SeedPrometheus)
 	token           string                // RequireToken: the bearer token every request must carry
 	faults          faults                // injected through FaultsPath
 }
@@ -243,6 +244,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if m := metricsRE.FindStringSubmatch(path); m != nil && metrics {
 		s.serveMetrics(w, m[2], m[1])
+		return
+	}
+	s.mu.Lock()
+	history := s.prometheus
+	s.mu.Unlock()
+	if m := promPathRE.FindStringSubmatch(path); m != nil && history > 0 && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		s.servePrometheus(w, r, m[1], history)
 		return
 	}
 	if m := summaryRE.FindStringSubmatch(path); m != nil && metrics && r.Method == http.MethodGet {

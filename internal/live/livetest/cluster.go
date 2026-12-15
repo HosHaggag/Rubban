@@ -368,43 +368,79 @@ func (s *Server) serveSelfReview(w http.ResponseWriter, r *http.Request, path st
 	send(w, 201, Object{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview", "spec": spec, "status": status})
 }
 
+// podUse is one running pod's usage as metrics.k8s.io reports it (and the fake Prometheus serves).
+type podUse struct {
+	pod        Object
+	containers []containerUse
+}
+
+type containerUse struct {
+	name     string
+	cpuMilli int // millicores
+	memMi    int // MiB
+}
+
+// podUsage lists the running pods (of one namespace, or all) with their containers' usage, in key
+// order. A deterministic spread: some pods sit far above their 100m/128Mi requests. A pod's usage
+// is the same whether one namespace or all are asked for. Needs s.mu.
+func (s *Server) podUsage(namespace string) []podUse {
+	var keys []string
+	for k, o := range s.store {
+		if o["kind"] == "Pod" && podPhase(o) == "Running" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	out := make([]podUse, 0, len(keys))
+	for i, k := range keys {
+		o := s.store[k]
+		if m, _ := o["metadata"].(Object); namespace != "" && m["namespace"] != namespace {
+			continue
+		}
+		use := podUse{pod: o}
+		for j, c := range o["spec"].(Object)["containers"].([]any) {
+			name, _ := c.(Object)["name"].(string)
+			use.containers = append(use.containers, containerUse{name: name, cpuMilli: 5 + (i*37+j*11)%240, memMi: 40 + (i*53+j*7)%420})
+		}
+		out = append(out, use)
+	}
+	return out
+}
+
+// nodeUsage is each node's usage (name order) as metrics.k8s.io reports it. Needs s.mu.
+func (s *Server) nodeUsage() (names []string, cpuMilli, memMi []int) {
+	for _, o := range s.store {
+		if o["kind"] == "Node" {
+			names = append(names, o["metadata"].(Object)["name"].(string))
+		}
+	}
+	sort.Strings(names)
+	for i := range names {
+		cpuMilli = append(cpuMilli, 900+i*310%2600)
+		memMi = append(memMi, 5200+i*730%7000)
+	}
+	return names, cpuMilli, memMi
+}
+
 // serveMetrics answers metrics.k8s.io lists with usage derived from the stored pods and nodes.
 func (s *Server) serveMetrics(w http.ResponseWriter, kind, namespace string) {
 	s.mu.Lock()
 	var items []any
 	if kind == "pods" {
-		var keys []string
-		for k, o := range s.store {
-			m, _ := o["metadata"].(Object)
-			if o["kind"] == "Pod" && (namespace == "" || m["namespace"] == namespace) && podPhase(o) == "Running" {
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		for i, k := range keys {
-			o := s.store[k]
-			m := o["metadata"].(Object)
+		for _, use := range s.podUsage(namespace) {
+			m := use.pod["metadata"].(Object)
 			var containers []any
-			for j, c := range o["spec"].(Object)["containers"].([]any) {
-				// Deterministic spread: some pods sit far above their 100m/128Mi requests.
-				cpu := 5 + (i*37+j*11)%240
-				mem := 40 + (i*53+j*7)%420
-				containers = append(containers, Object{"name": c.(Object)["name"], "usage": Object{"cpu": fmt.Sprintf("%dm", cpu), "memory": fmt.Sprintf("%dMi", mem)}})
+			for _, c := range use.containers {
+				containers = append(containers, Object{"name": c.name, "usage": Object{"cpu": fmt.Sprintf("%dm", c.cpuMilli), "memory": fmt.Sprintf("%dMi", c.memMi)}})
 			}
 			items = append(items, Object{"metadata": Object{"name": m["name"], "namespace": m["namespace"], "creationTimestamp": time.Now().UTC().Format(time.RFC3339)},
 				"timestamp": time.Now().UTC().Format(time.RFC3339), "window": "20s", "containers": containers})
 		}
 	} else {
-		var names []string
-		for _, o := range s.store {
-			if o["kind"] == "Node" {
-				names = append(names, o["metadata"].(Object)["name"].(string))
-			}
-		}
-		sort.Strings(names)
+		names, cpu, mem := s.nodeUsage()
 		for i, name := range names {
 			items = append(items, Object{"metadata": Object{"name": name}, "timestamp": time.Now().UTC().Format(time.RFC3339), "window": "20s",
-				"usage": Object{"cpu": fmt.Sprintf("%dm", 900+i*310%2600), "memory": fmt.Sprintf("%dMi", 5200+i*730%7000)}})
+				"usage": Object{"cpu": fmt.Sprintf("%dm", cpu[i]), "memory": fmt.Sprintf("%dMi", mem[i])}})
 		}
 	}
 	s.mu.Unlock()

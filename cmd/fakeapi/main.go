@@ -33,6 +33,8 @@ func main() {
 	useTLS := flag.Bool("tls", false, "serve HTTPS with a self-signed certificate (the kubeconfig skips verification), so client-go runs exec credential plugins as against a real cluster")
 	token := flag.String("token", "", "answer 401 Unauthorized to every request without this bearer token (the kubeconfig carries it), to try expired or wrong credentials")
 	podsOnly := flag.Bool("pods-only", false, "serve only the pods (and empty ConfigMaps, Secrets, events, namespaces, Deployments)")
+	prometheus := flag.Bool("prometheus", false, "also serve a Prometheus (Service monitoring/prometheus-operated) through the service proxy: query and query_range answers for the Metrics tabs and Rightsizing's history")
+	promHistory := flag.Duration("prometheus-history", 0, "how far back the fake Prometheus's data reaches (default 9 days; e.g. 72h to see Rightsizing with less history than its window)")
 	pageDelay := flag.Duration("page-delay", 0, "extra time every list page after the first takes, like a loaded API server (e.g. 150ms)")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
 	printSecrets := flag.Bool("print-secret-shapes", false, "print the canaries of the incidents scenario's leaky-app (LEAKnn: where the credential sits) as JSON and exit")
@@ -88,6 +90,10 @@ func main() {
 		if *gitops {
 			livetest.SeedGitOps(server, time.Now(), *variant == "staging")
 			what += fmt.Sprintf(", Helm releases in %s, Argo CD Applications in %s and a chart repository at %s", livetest.PlatformNamespace, livetest.ArgoNamespace, server.BaseURL()+livetest.ChartsPath)
+		}
+		if *prometheus {
+			livetest.SeedPrometheus(server, time.Now(), *promHistory)
+			what += fmt.Sprintf(", a Prometheus at %s/%s", livetest.MonitoringNamespace, livetest.PrometheusService)
 		}
 		if *incidents {
 			livetest.SeedIncidents(server, time.Now())
