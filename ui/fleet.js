@@ -121,9 +121,9 @@ export function fleetPage() {
   sortSelect.value = view.sort;
   const helmBox = el('input', { type: 'checkbox', checked: view.helm });
   const argoBox = el('input', { type: 'checkbox', checked: view.argo });
-  filtersNode.append(search, namespaceSelect, kindSelect, sortSelect,
-    el('label', { class: 'inline-label', title: 'Hide rows that are the same in every cluster' }, onlyDiff, ' Only drift'),
-    el('span', { class: 'fleet-filter-sep' }),
+  const onlyDiffLabel = el('label', { class: 'inline-label', title: 'Hide rows that are the same in every cluster' }, onlyDiff, ' Only drift');
+  const filterSep = el('span', { class: 'fleet-filter-sep' });
+  filtersNode.append(search, namespaceSelect, kindSelect, sortSelect, onlyDiffLabel, filterSep,
     // Which extra matrices to show: one group, so a narrow window wraps both rather than leaving
     // "Argo CD" alone on a second line.
     el('span', { class: 'fleet-filter-group', role: 'group', 'aria-label': 'Also show' },
@@ -312,11 +312,18 @@ export function fleetPage() {
     if (view.namespace && !namespaces.includes(view.namespace)) namespaces.push(view.namespace);
     namespaceSelect.replaceChildren(el('option', { value: '', text: 'All namespaces' }), ...namespaces.map(name => el('option', { value: name, text: name })));
     namespaceSelect.value = view.namespace;
-    const pick = rows => sortRows(filterRows(rows, view), view.sort);
+    // With one cluster nothing can differ: the counts ("297 in sync") and Only drift say nothing,
+    // so the line saying how to add a second cluster takes their place and is read first.
+    const single = columns.length === 1;
+    onlyDiffLabel.classList.toggle('hidden', single);
+    filterSep.classList.toggle('hidden', single);
+    const filters = single ? { ...view, status: '', onlyDiff: false } : view;
+    const pick = rows => sortRows(filterRows(rows, filters), view.sort);
     const shownWorkloads = pick(workloads);
-    summaryNode.replaceChildren(...summaryBar(filterRows(workloads, { ...view, status: '', onlyDiff: false }), columns));
+    summaryNode.replaceChildren(...(single
+      ? [info(`Only ${labelFor(columns[0])} is in the matrix. Open another cluster in a tab, or add one with the Clusters… button, to see what differs.`)]
+      : summaryBar(filterRows(workloads, { ...view, status: '', onlyDiff: false }), columns)));
     const parts = [];
-    if (columns.length === 1) parts.push(info(`Only ${labelFor(columns[0])} is in the matrix. Open another cluster in a tab, or add one with the Clusters… button, to see what differs.`));
     const unreadable = columns.filter(context => snapshots.get(context)?.error);
     if (unreadable.length) parts.push(info(`${unreadable.map(labelFor).join(', ')} could not be read; ${unreadable.length === 1 ? 'its cells show' : 'their cells show'} ? and ${unreadable.length === 1 ? 'is' : 'are'} left out of the comparison.`, 'error'));
     const wantsWorkloads = !view.kind || WORKLOAD_KINDS.some(entry => entry.kind === view.kind);
