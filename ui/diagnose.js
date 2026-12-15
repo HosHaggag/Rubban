@@ -12,6 +12,34 @@ export function elapsedText(ms) {
 }
 const ago = (time, now) => { const text = elapsedText(now - new Date(time).getTime()); return text ? `${text} ago` : ''; };
 
+// When the pods of a node that is down are evicted. The node controller taints the node NoExecute
+// (unreachable when its kubelet stopped reporting, not-ready when it reports not ready), and each pod
+// is evicted once it has tolerated that taint for its own tolerationSeconds (300 s unless the pod says
+// otherwise; no limit when its toleration has none). `left` is in ms, negative once it ran out, null
+// when the start is unknown or there is no limit.
+export function evictionTiming(pod, node, now = Date.now()) {
+  const ready = (node?.status?.conditions || []).find(c => c.type === 'Ready');
+  const unreachable = !node || !ready || ready.status === 'Unknown';
+  const key = unreachable ? 'node.kubernetes.io/unreachable' : 'node.kubernetes.io/not-ready';
+  const taint = (node?.spec?.taints || []).find(t => t.key === key && t.effect === 'NoExecute');
+  const toleration = (pod?.spec?.tolerations || []).find(t => (t.key === key || (!t.key && t.operator === 'Exists')) && (!t.effect || t.effect === 'NoExecute'));
+  const seconds = toleration ? (toleration.tolerationSeconds ?? null) : 300;
+  const podSince = (pod?.status?.conditions || []).find(c => c.type === 'Ready' && c.reason === 'NodeNotReady')?.lastTransitionTime;
+  const start = Date.parse(taint?.timeAdded || ready?.lastTransitionTime || podSince || '');
+  return { unreachable, seconds, left: seconds === null || !Number.isFinite(start) ? null : start + seconds * 1000 - now };
+}
+// The sentence, in words that read right for one pod or a folded row of many (U-003): `subject` is
+// "Pods" on a pod's card, "Its pods" on a node's.
+export function evictionText({ unreachable, seconds, left }, { subject = 'Pods', controllers = 'their controller creates' } = {}) {
+  const what = unreachable ? 'an unreachable node' : 'a node that is not ready';
+  const replace = `${controllers} replacements on other nodes`;
+  if (seconds === null) return `${subject} tolerate ${what} with no time limit, so they are not evicted: they stay until the node returns.`;
+  if (left === null) return `${subject} are evicted ${seconds} s after the node became ${unreachable ? 'unreachable' : 'not ready'}, and ${replace}.`;
+  if (left > 0) return `${subject} tolerate ${what} for ${seconds} s: they are evicted in about ${elapsedText(left)}, and ${replace}.`;
+  const due = `${subject} tolerate ${what} for ${seconds} s, which ran out ${elapsedText(-left)} ago, so they should have been evicted by now.`;
+  return unreachable ? `${due} A node that cannot report cannot confirm the deletion: evicted pods stay listed as Terminating until the node returns or they are force-deleted.` : due;
+}
+
 // What an exit code usually means, as a hint.
 export function exitHint(code, reason, limits = {}) {
   if (reason === 'OOMKilled') return `The container used more memory than its limit${limits.memory ? ` (${limits.memory})` : ''} and was killed. Raise the memory limit or find the leak.`;
@@ -122,11 +150,9 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
     const node = nodes.find(n => n.metadata?.name === pod.spec?.nodeName);
     const nodeReady = (node?.status?.conditions || []).find(c => c.type === 'Ready');
     const gone = !node || !nodeReady || nodeReady.status === 'Unknown';
-    const toleration = (pod.spec?.tolerations || []).find(t => ['node.kubernetes.io/unreachable', 'node.kubernetes.io/not-ready'].includes(t.key) && t.tolerationSeconds !== undefined);
-    const seconds = toleration?.tolerationSeconds ?? 300;
     return [{ tone: 'bad', code: 'pod-node-down', title: `Its node ${nodeName} ${node && !gone ? 'is not ready' : node ? 'stopped reporting' : 'is not ready'}`,
       text: nodeReady ? `${nodeReady.message || nodeReady.reason}${nodeReady.lastTransitionTime ? ` (${ago(nodeReady.lastTransitionTime, now)})` : ''}` : `The node controller marked this pod not ready because ${nodeName} is not ready.`,
-      hints: [`The app may still be running there, but nothing reaches it. Pods are evicted ${seconds} s after their node became unreachable, and their controller creates replacements on other nodes.`],
+      hints: [`The app may still be running there, but nothing reaches it. ${evictionText(evictionTiming(pod, node, now))}`],
       actions: ['events'], ...(node ? { open: { resource: 'nodes', item: node, label: `Open node ${nodeName}` } } : {}) }];
   }
   if (status.reason === 'Evicted') findings.push({ tone: 'bad', code: 'evicted', title: 'Evicted from its node', text: status.message || 'The kubelet evicted this pod.', hints: ['Evictions usually mean the node ran short of memory or disk. The pod is not restarted; its controller creates a replacement elsewhere.'], actions: ['events'] });

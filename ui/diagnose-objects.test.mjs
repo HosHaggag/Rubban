@@ -10,6 +10,8 @@ const pod = (name, nodeName, owner, ready = true, hash = '5d8f7c9b8') => ({ meta
 test('nodes: unreachable, not ready with a CNI message, pressure, cordoned', () => {
   const [gone] = diagnoseNode(node([{ type: 'Ready', status: 'Unknown', reason: 'NodeStatusUnknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: ago(12) }]), { now: NOW });
   assert.equal(gone.code, 'node-unreachable'); assert.equal(gone.text, 'Kubelet stopped posting node status. (12 min ago)');
+  // No pods on it: the default 300 s, which ran out 7 minutes ago.
+  assert.match(gone.hints[0], /Its pods tolerate an unreachable node for 300 s, which ran out 7 min ago, so they should have been evicted by now\. A node that cannot report cannot confirm the deletion/);
   const [cni] = diagnoseNode(node([{ type: 'Ready', status: 'False', reason: 'KubeletNotReady', message: 'container runtime network not ready: NetworkReady=false reason:NetworkPluginNotReady message:Network plugin returns error: cni plugin not initialized' }]), { now: NOW });
   assert.match(cni.hints[0], /container network \(CNI\)/);
   const disk = diagnoseNode(node([{ type: 'Ready', status: 'True' }, { type: 'DiskPressure', status: 'True', reason: 'KubeletHasDiskPressure', message: 'kubelet has disk pressure' }], { unschedulable: true }), { now: NOW });
@@ -132,4 +134,12 @@ test('claimsInUse indexes the same claims claimInUse finds', async () => {
   for (const [ns, name] of [['a', 'one'], ['b', 'two'], ['a', 'two'], ['a', 'done'], ['a', 'gone']]) {
     assert.equal(set.has(`${ns}/${name}`), claimInUse({ metadata: { namespace: ns, name } }, pods), `${ns}/${name}`);
   }
+});
+
+test('nodes: an unreachable node says when its pods are evicted, from their own tolerations', () => {
+  const down = node([{ type: 'Ready', status: 'Unknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: ago(2) }]);
+  const on = (name, seconds) => ({ metadata: { name, namespace: 'shop' }, spec: { nodeName: 'node-3', tolerations: [{ key: 'node.kubernetes.io/unreachable', operator: 'Exists', effect: 'NoExecute', tolerationSeconds: seconds }] }, status: { phase: 'Running' } });
+  const elsewhere = { ...on('far', 30), spec: { ...on('far', 30).spec, nodeName: 'node-9' } };
+  assert.match(diagnoseNode(down, { pods: [on('a', 300), on('b', 300), elsewhere], now: NOW })[0].hints[0], /Its pods tolerate an unreachable node for 300 s: they are evicted in about 3 min, and their controllers create replacements on other nodes\.$/);
+  assert.match(diagnoseNode(down, { pods: [on('a', 60), on('b', 600)], now: NOW })[0].hints[0], /the first were due to be evicted 60 s ago, the last are due in about 8 min\.$/);
 });

@@ -1,7 +1,7 @@
 // The Diagnosis of things that are not pods: nodes, Services, Ingresses, volume claims that stay
 // Pending and HorizontalPodAutoscalers. Pure: every finding rests on fields and messages Kubernetes
 // reports, and says what is known rather than guessing.
-import { elapsedText } from './diagnose.js';
+import { elapsedText, evictionTiming, evictionText } from './diagnose.js';
 const time = value => { const t = Date.parse(value); return Number.isFinite(t) ? t : NaN; };
 const since = (value, now) => elapsedText(now - time(value));
 const condition = (item, type) => (item?.status?.conditions || []).find(c => c.type === type);
@@ -35,12 +35,28 @@ export function blastRadius(nodeName, pods) {
   return [...byWorkload.values()].filter(w => w.here > 0 && w.here === w.ready).sort((a, b) => `${a.namespace}/${a.name}`.localeCompare(`${b.namespace}/${b.name}`));
 }
 
+// When the pods of a node that is down go, from their own tolerations: one sentence when they share a
+// timing (the usual case), else when the first and the last are due.
+const NODE_WORDS = { subject: 'Its pods', controllers: 'their controllers create' };
+function evictionOf(node, pods, now) {
+  const here = pods.filter(pod => pod.spec?.nodeName === node?.metadata?.name && !['Succeeded', 'Failed'].includes(pod.status?.phase));
+  if (!here.length) return evictionText(evictionTiming({}, node, now), NODE_WORDS);
+  const timings = here.map(pod => evictionTiming(pod, node, now));
+  if (timings.every(t => t.seconds === timings[0].seconds)) return evictionText(timings[0], NODE_WORDS);
+  const limited = timings.filter(t => t.left !== null).sort((a, b) => a.left - b.left);
+  if (!limited.length) return evictionText(timings[0], NODE_WORDS);
+  const [first, last] = [limited[0], limited[limited.length - 1]];
+  const when = t => (t.left > 0 ? `in about ${elapsedText(t.left)}` : `${elapsedText(-t.left)} ago`);
+  const unlimited = timings.length - limited.length;
+  return `Its pods tolerate it for different times: the first ${first.left > 0 ? 'are' : 'were'} due to be evicted ${when(first)}, the last ${last.left > 0 ? 'are' : 'were'} due ${when(last)}${unlimited ? `; ${unlimited} tolerate${unlimited === 1 ? 's' : ''} it with no time limit and stay${unlimited === 1 ? 's' : ''}` : ''}.${last.left <= 0 && first.unreachable ? ' A node that cannot report cannot confirm the deletion: evicted pods stay listed as Terminating until the node returns or they are force-deleted.' : ''}`;
+}
+
 export function diagnoseNode(node, { pods = [], now = Date.now() } = {}) {
   const findings = [];
   const name = node?.metadata?.name;
   const ready = condition(node, 'Ready');
   if (!ready || ready.status === 'Unknown') {
-    findings.push({ tone: 'bad', code: 'node-unreachable', title: 'The kubelet stopped reporting', text: `${ready?.message || 'The node reports no Ready condition.'}${ready?.lastTransitionTime ? ` (${since(ready.lastTransitionTime, now)} ago)` : ''}`, hints: ['The node is down, cut off from the control plane, or its kubelet stopped. Its pods are not replaced until it has been unreachable for 5 minutes (the default tolerationSeconds), then they are evicted and recreated elsewhere.'], actions: ['events'] });
+    findings.push({ tone: 'bad', code: 'node-unreachable', title: 'The kubelet stopped reporting', text: `${ready?.message || 'The node reports no Ready condition.'}${ready?.lastTransitionTime ? ` (${since(ready.lastTransitionTime, now)} ago)` : ''}`, hints: [`The node is down, cut off from the control plane, or its kubelet stopped. ${evictionOf(node, pods, now)}`], actions: ['events'] });
   } else if (ready.status === 'False') {
     const message = ready.message || ready.reason || '';
     const hint = /NetworkPluginNotReady|cni|network plugin/i.test(message) ? 'The container network (CNI) is not ready on this node, so no new pod can start here. Look at the CNI pods (DaemonSet) on this node.'

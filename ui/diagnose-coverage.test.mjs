@@ -159,10 +159,26 @@ test('a pod on a node that stopped reporting leads with the node, not with readi
   const [f] = findings;
   assert.equal(f.title, 'Its node node-down stopped reporting');
   assert.match(f.text, /Kubelet stopped posting node status\. \(24 min ago\)/);
-  assert.match(f.hints[0], /evicted 300 s after their node became unreachable/);
+  // 24 minutes down with a toleration of 300 s: due 19 minutes ago, and why it may still be listed.
+  assert.equal(f.hints[0], 'The app may still be running there, but nothing reaches it. Pods tolerate an unreachable node for 300 s, which ran out 19 min ago, so they should have been evicted by now. A node that cannot report cannot confirm the deletion: evicted pods stay listed as Terminating until the node returns or they are force-deleted.');
   assert.equal(f.open.resource, 'nodes'); assert.equal(f.open.item, node);
   // Without the node object the pod's own condition still says it.
   assert.equal(diagnosePod(stranded, { now: NOW })[0].code, 'pod-node-down');
+});
+
+test('a pod on a node that is down: when it is evicted follows its own tolerationSeconds and the node\'s taint', () => {
+  const pod = seconds => ({ metadata: { name: 'web-1', namespace: 'shop' }, spec: { nodeName: 'node-down', containers: [{ name: 'app' }], tolerations: [{ key: 'node.kubernetes.io/unreachable', operator: 'Exists', effect: 'NoExecute', ...(seconds === undefined ? {} : { tolerationSeconds: seconds }) }] },
+    status: { phase: 'Running', conditions: [{ type: 'Ready', status: 'False', reason: 'NodeNotReady', lastTransitionTime: at(120) }] } });
+  // The NoExecute taint was added 2 minutes ago; the Ready condition's own time is older and loses.
+  const node = { metadata: { name: 'node-down' }, spec: { taints: [{ key: 'node.kubernetes.io/unreachable', effect: 'NoExecute', timeAdded: at(120) }] }, status: { conditions: [{ type: 'Ready', status: 'Unknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: at(600) }] } };
+  const hint = seconds => diagnosePod(pod(seconds), { nodes: [node], now: NOW })[0].hints[0];
+  assert.match(hint(300), /Pods tolerate an unreachable node for 300 s: they are evicted in about 3 min, and their controller creates replacements on other nodes\.$/);
+  assert.match(hint(60), /for 60 s, which ran out 60 s ago, so they should have been evicted by now\. A node that cannot report/);
+  assert.match(hint(undefined), /tolerate an unreachable node with no time limit, so they are not evicted: they stay until the node returns\.$/);
+  // A node that reports not ready can confirm the deletion: no Terminating explanation.
+  const notReady = { metadata: { name: 'node-down' }, status: { conditions: [{ type: 'Ready', status: 'False', reason: 'KubeletNotReady', message: 'PLEG is not healthy', lastTransitionTime: at(900) }] } };
+  const plain = { ...pod(60), spec: { ...pod(60).spec, tolerations: [{ key: 'node.kubernetes.io/not-ready', operator: 'Exists', effect: 'NoExecute', tolerationSeconds: 300 }] } };
+  assert.match(diagnosePod(plain, { nodes: [notReady], now: NOW })[0].hints[0], /tolerate a node that is not ready for 300 s, which ran out 10 min ago, so they should have been evicted by now\.$/);
 });
 
 test('workloads: a refusal of a same-named ReplicaSet in another namespace is not this one\'s (D-008)', () => {
