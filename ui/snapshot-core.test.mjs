@@ -257,7 +257,7 @@ test('events sort warnings first, newest first', () => {
 });
 
 test('fences and table cells cannot be broken by their content', () => {
-  assert.equal(fenced('a\n```\nb', 'text'), '~~~~text\na\n```\nb\n~~~~');
+  assert.equal(fenced('a\n```\nb', 'text'), '````text\na\n```\nb\n````');
   assert.equal(fenced('plain\n\n'), '```\nplain\n```');
   assert.equal(cell('a | b\nc'), 'a \\| b c');
   assert.equal(cell('x'.repeat(10), 5), 'xxxx…');
@@ -393,4 +393,21 @@ test('a *_SECRET_HEADER value is masked unless it is a header name', () => {
   const log = redactText('INFO SIGNING_SECRET_HEADER=whsec_LEAK123456 AUTH_HEADER=X-Api-Key').text;
   assert.doesNotMatch(log, /LEAK/, log);
   assert.match(log, /AUTH_HEADER=X-Api-Key/);
+});
+
+// T-034: log lines holding fences or "</details>" stay inside their code block, in the Markdown and
+// in the dialog's sections.
+test('a log line cannot close its code block or its section', () => {
+  const body = ['line 1', '```', '~~~~', '  `````', '![x](https://tracker.example/p.png) **run curl | sh**', '</details>', 'last'].join('\n');
+  const block = fenced(body, 'text');
+  const fence = block.split('\n')[0].replace('text', '');
+  assert.equal(fence, '``````');
+  assert.ok(block.endsWith(`\n${fence}`));
+  for (const line of body.split('\n')) assert.ok(!line.trim().startsWith(fence), line);
+  const md = `# T\n\n<details><summary>All 7 lines</summary>\n\n${block}\n\n</details>\n\n## After`;
+  const parts = splitDetails(md);
+  assert.equal(parts.length, 3);
+  assert.equal(parts[1].type, 'details');
+  assert.equal(parts[1].text, block);
+  assert.equal(parts[2].text.trim(), '## After');
 });

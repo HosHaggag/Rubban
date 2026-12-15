@@ -209,10 +209,12 @@ export function cell(value, max = 200) {
   return text || ' ';
 }
 const code = value => { const text = String(value ?? ''); const ticks = text.includes('`') ? '``' : '`'; return `${ticks}${ticks.length > 1 ? ' ' : ''}${text}${ticks.length > 1 ? ' ' : ''}${ticks}`; };
-// A fence that the content cannot close early.
+// A fence that the content cannot close early: Markdown closes a backtick fence only with a line of
+// at least as many backticks, so the fence is longer than any run of backticks starting a line.
 export function fenced(text, lang = '') {
   const body = String(text ?? '').replace(/\n+$/, '');
-  const fence = /^\s*```/m.test(body) ? '~~~~' : '```';
+  const longest = Math.max(0, ...(body.match(/^[ \t]*`+/gm) || []).map(run => run.trim().length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
   return `${fence}${lang}\n${body}\n${fence}`;
 }
 function table(head, rows) {
@@ -621,13 +623,20 @@ export function aiPrompt(model, { limit = AI_PROMPT_LIMIT } = {}) {
 // Splits Markdown into plain parts and <details> blocks, so a renderer without HTML support can still
 // draw the collapsible sections.
 export function splitDetails(markdown) {
+  // Each section holds one fenced block (see fenced()); it ends at that block's closing fence, so a
+  // "</details>" line inside the block (a log line) cannot end it.
   const parts = [];
-  const pattern = /<details><summary>([^<]*)<\/summary>\n([\s\S]*?)\n<\/details>/g;
+  const pattern = /<details><summary>([^<]*)<\/summary>\n\n(`{3,})[^\n`]*\n/g;
   let last = 0; let match;
   while ((match = pattern.exec(markdown))) {
+    const fence = match[2];
+    const close = markdown.indexOf(`\n${fence}\n\n</details>`, pattern.lastIndex - 1);
+    if (close < 0) continue;
     if (match.index > last) parts.push({ type: 'markdown', text: markdown.slice(last, match.index) });
-    parts.push({ type: 'details', summary: match[1], text: match[2].replace(/^\n+|\n+$/g, '') });
-    last = pattern.lastIndex;
+    const start = match.index + match[0].indexOf(fence);
+    parts.push({ type: 'details', summary: match[1], text: markdown.slice(start, close + 1 + fence.length) });
+    last = close + 1 + fence.length + '\n\n</details>'.length;
+    pattern.lastIndex = last;
   }
   if (last < markdown.length) parts.push({ type: 'markdown', text: markdown.slice(last) });
   return parts.filter(part => part.type === 'details' || part.text.trim());

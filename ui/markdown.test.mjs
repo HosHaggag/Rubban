@@ -87,3 +87,11 @@ test('any input renders quickly and without throwing (chart READMEs are untruste
     assert.ok(performance.now() - start < 1500, `slow on ${JSON.stringify(big.slice(0, 12))}…: ${Math.round(performance.now() - start)} ms`);
   }
 });
+
+// T-034: a longer fence holds shorter fences and other Markdown as text.
+test('a code block ends only at a fence as long as its own', () => {
+  const root = renderMarkdown('`````text\nline\n```\n~~~~\n**bold**\n`````\n\nafter');
+  assert.deepEqual(tags(root), ['PRE', 'P']);
+  const code = root.childNodes[0].childNodes[0];
+  assert.equal(code.childNodes[0].text, 'line\n```\n~~~~\n**bold**');
+});

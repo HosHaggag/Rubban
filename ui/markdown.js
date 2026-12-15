@@ -44,10 +44,12 @@ export function renderMarkdown(source) {
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
-    const fence = /^\s*(```|~~~)\s*([\w-]*)/.exec(line);
+    const fence = /^\s*(`{3,}|~{3,})\s*([\w-]*)/.exec(line);
     if (fence) {
+      // As in CommonMark, only a line of the same character, at least as long, closes the fence.
+      const closes = text => { const t = text.trim(); return t.length >= fence[1].length && t === fence[1][0].repeat(t.length); };
       const body = []; i++;
-      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
+      while (i < lines.length && !closes(lines[i])) body.push(lines[i++]);
       i++;
       root.append(node('pre', 'output code', node('code', '', body.join('\n'))));
       continue;
