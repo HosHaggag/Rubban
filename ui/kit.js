@@ -515,8 +515,10 @@ export function table(items, columns, onRow, options = {}) {
     tableNode.classList.toggle('virtual', virtual);
     paint();
     if (selectable) syncSelection();
-    // Detached on first paint (the page is attached right after it is built): fix the window then.
-    if (virtual && !body.isConnected) scheduleWindows();
+    // Detached on first paint (the page is attached right after it is built): fix the window and fit
+    // the columns then. A short list painted only while detached (Events from a kept feed, Helm
+    // releases) was never fitted and scrolled sideways, hiding Count and Last seen at 1000 px.
+    if (!body.isConnected) scheduleWindows();
     count.title = partial ? 'Still loading: health counts and select-all wait for the whole list.' : '';
     count.textContent = partial ? loadingText(partial) : pending ? '' : `${filtered.length.toLocaleString()}${needle || facetTest ? ` of ${current.length.toLocaleString()}` : ''} ${(needle || facetTest ? current.length : filtered.length) === 1 ? 'item' : 'items'}`;
   }
