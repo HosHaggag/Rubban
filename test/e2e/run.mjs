@@ -36,6 +36,16 @@ const shots = flag('--shots', '');
 let browser;
 if (!args.includes('--refusal')) { try { browser = findBrowser(); } catch (error) { console.error(error.message); process.exit(2); } }
 
+// A fresh data folder opens on the cluster choices, which appear once /api/contexts has answered (it
+// runs kubectl): wait for them, or for a cluster already chosen, instead of looking once at a fixed
+// moment, which on a busy machine skipped the click and then waited for a cluster nobody chose.
+async function chooseFakeapi(page) {
+  const chosen = `/fakeapi/.test(document.querySelector('#context-switcher')?.innerText || '')`;
+  try { await page.waitForFunction(`!!document.querySelector('.context-choice') || ${chosen}`, { timeout: 30000 }); } catch { throw new Error('neither the cluster choices nor a chosen cluster appeared within 30 s of the start'); }
+  if (await page.count('.context-choice')) await page.click('.context-choice');
+  try { await page.waitForFunction(chosen, { timeout: 30000 }); } catch { throw new Error('fakeapi was chosen but the header did not show it within 30 s'); }
+}
+
 async function runTheme(stack, theme) {
   const b = await launch({ theme, browser });
   try {
@@ -50,8 +60,7 @@ async function runTheme(stack, theme) {
       await sleep(500);
       if (await page.count('.tour-card')) throw new Error('the onboarding tour did not close on Skip tour');
     }
-    if (await page.count('.context-choice')) await page.click('.context-choice');
-    await page.waitForFunction(`/fakeapi/.test(document.querySelector('#context-switcher').innerText)`, { timeout: 15000 });
+    await chooseFakeapi(page);
     await sleep(1500);
     const failures = [];
     for (const problem of page.problems().exceptions) failures.push(`[${theme}] start: exception ${problem.text.split('\n')[0]}`);
@@ -92,7 +101,7 @@ try {
       const page = await b.newPage();
       await page.goto(stack.url); await page.waitFor('#context-switcher', { visible: false }); await sleep(1500);
       if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
-      if (await page.count('.context-choice')) await page.click('.context-choice');
+      await chooseFakeapi(page);
       await sleep(1500);
       if (!sessionsOnly) {
         const timeline = await smokeTimeline(page);
@@ -134,7 +143,7 @@ try {
       const page = await b.newPage();
       await page.goto(stack.url); await page.waitFor('#context-switcher', { visible: false }); await sleep(1500);
       if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
-      if (await page.count('.context-choice')) await page.click('.context-choice');
+      await chooseFakeapi(page);
       await sleep(500);
       const first = await smokeFirstLoad(page);
       console.log(`first load at 10,000 pods: first row ${first.timings?.firstRow} ms, complete ${first.timings?.synced} ms, ${first.failures.length} failure(s)`);
