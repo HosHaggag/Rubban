@@ -394,7 +394,7 @@ export function podEntries(pods = [], index = buildIndex()) {
     const ref = { kind: 'Pod', namespace, name };
     const statuses = [...(pod.status?.initContainerStatuses || []).map(s => ({ ...s, init: true })), ...(pod.status?.containerStatuses || [])];
     for (const cs of statuses) {
-      const label = `${cs.init ? 'init container' : 'container'} ${cs.name}`;
+      const label = `${cs.init ? 'Init container' : 'Container'} ${cs.name}`;
       const last = cs.lastState?.terminated;
       if (last && Number.isFinite(ms(last.finishedAt))) {
         const failed = last.exitCode !== 0 || (last.reason && last.reason !== 'Completed');

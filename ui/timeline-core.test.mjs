@@ -178,7 +178,7 @@ test('pods give restarts with exit codes, OOM kills as critical, and containers 
   const entries = podEntries([pod], index);
   assert.equal(entries.length, 4);
   const restart = entries.find(entry => entry.id.startsWith('term|') && entry.title.includes('worker'));
-  assert.equal(restart.title, 'container worker restarted (Error, exit 1)');
+  assert.equal(restart.title, 'Container worker restarted (Error, exit 1)');
   assert.equal(restart.severity, 'warning');
   assert.equal(restart.time, T0 + 21 * MINUTE);
   assert.equal(restart.first, T0 + 20 * MINUTE);
