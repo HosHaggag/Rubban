@@ -411,3 +411,28 @@ test('a log line cannot close its code block or its section', () => {
   assert.equal(parts[1].text, block);
   assert.equal(parts[2].text.trim(), '## After');
 });
+
+// D-018: a hostile or very long line (a base64url blob, "-key-key-…", dotted words, "a://:…", a
+// 512 KiB tail of short base64 lines) is redacted in one pass, not in seconds.
+test('redaction takes no longer on a hostile or very long line than on a short one', () => {
+  const blob = Array.from({ length: 60000 }, (_, i) => 'Ab9_-xYpwKeY'[(i * 7919) % 12]).join('');
+  const inputs = { blob, keys: '-key'.repeat(4000), dotted: 'a.'.repeat(80000), schemes: 'a://:'.repeat(80000), mysql: 'mysql '.repeat(80000), base64: Array.from({ length: 30000 }, () => 'AAAAAAAAAAAAAAAA').join('\n') };
+  for (const [name, text] of Object.entries(inputs)) {
+    const started = performance.now();
+    redactText(text);
+    const took = performance.now() - started;
+    assert.ok(took < 300, `${name}: ${Math.round(took)} ms`);
+  }
+});
+
+test('a cut key masks at most the 300 lines above its END line, and each of several cut keys is masked', () => {
+  const body = n => Array.from({ length: n }, (_, i) => `MIIEowIBAAKCAQEA${String(i).padStart(6, '0')}LEAKbodyline`);
+  const long = [...body(305), 'LEAK==', '-----END RSA PRIVATE KEY-----', 'INFO next'].join('\n');
+  const out = redactText(long);
+  assert.deepEqual(out.text.split('\n').slice(-4), ['MIIEowIBAAKCAQEA000005LEAKbodyline', MASK, '-----END RSA PRIVATE KEY-----', 'INFO next']);
+  assert.equal(out.text.split('\n').length, 6 + 3);
+  const two = ['INFO a', ...body(2), 'x==', '-----END PRIVATE KEY-----', ...body(1), '-----END EC PRIVATE KEY-----', 'INFO b'].join('\n');
+  const both = redactText(two);
+  assert.equal(both.text, ['INFO a', MASK, '-----END PRIVATE KEY-----', MASK, '-----END EC PRIVATE KEY-----', 'INFO b'].join('\n'));
+  assert.equal(both.count, 2);
+});

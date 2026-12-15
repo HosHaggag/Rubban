@@ -37,14 +37,37 @@ export const headerSecret = (name, value) => {
 // Values that are clearly not secrets: empty, placeholders and references.
 const HARMLESS = /^(?:|null|nil|none|<none>|true|false|yes|no|on|off|\*+|x+|‹redacted›|\[redacted\]|<redacted>|redacted|\$\(.*\)|\$\{.*\}|changeme)$/i;
 
+// The key's lines just above an END line whose BEGIN is above the tail: at most 300, walked up from
+// each END line, so a long base64 dump costs one pass. The last line of a body is the remainder of the
+// base64 ("Xw==", a PGP checksum "=AbCd"), so it may be of any length; each line may carry a prefix
+// such as a log timestamp. The lines become one masked line.
+const KEY_END = /(?:^|[ \t])-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
+const KEY_BODY = /^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]{16,}[ \t]*\r?$/;
+const KEY_LAST = /^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]+[ \t]*\r?$/;
+function maskCutKeys(text, masked) {
+  if (!text.includes('PRIVATE KEY')) return text;
+  const lines = text.split('\n');
+  const out = [];
+  let from = 0;
+  for (let end = 1; end < lines.length; end++) {
+    if (!lines[end].includes('-----END ') || !KEY_END.test(lines[end]) || !KEY_LAST.test(lines[end - 1])) continue;
+    let top = end - 1;
+    while (top > from && end - top < 300 && KEY_BODY.test(lines[top - 1])) top--;
+    for (let i = from; i < top; i++) out.push(lines[i]);
+    out.push(MASK);
+    from = end;
+    masked();
+  }
+  if (!from) return text;
+  for (let i = from; i < lines.length; i++) out.push(lines[i]);
+  return out.join('\n');
+}
+
 const PATTERNS = [
   // PEM and PGP private keys, also when the tail cut the block's end off.
   [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY( BLOCK)?-----[\s\S]*?(?:-----END \1PRIVATE KEY\2-----|$)/g, () => MASK],
-  // ...or its beginning: the key's lines just above an END line whose BEGIN is above the tail (at
-  // most 300 lines, so a long base64 dump without an END costs little). The last line of a body is
-  // the remainder of the base64 ("Xw==", a PGP checksum "=AbCd"), so it may be of any length; each
-  // line may carry a prefix such as a log timestamp.
-  [/(?:^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]{16,}[ \t]*\r?\n){0,299}^(?:[^\n]*[ \t])?[A-Za-z0-9+/=]+[ \t]*\r?\n(?=(?:[^\n]*[ \t])?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)/gm, () => `${MASK}\n`],
+  // ...or its beginning (maskCutKeys).
+  [null, (text, masked) => maskCutKeys(text, masked)],
   // JSON Web Tokens.
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g, () => MASK],
   // Authorization headers and bearer tokens.
@@ -53,7 +76,9 @@ const PATTERNS = [
   // user:password@ in URLs.
   // The user name may be empty (redis://:password@host) and the password may hold "/" or "@": it ends
   // at the "@" that a host name (and port) follows.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)([^\s'"]+?)@(?=[A-Za-z0-9.-]+(?::\d+)?(?:[/?#\s'",;):]|$))/gi, (all, head, value) => (HARMLESS.test(value) ? all : `${head}${MASK}@`)],
+  // A scheme starts where a run of scheme characters starts, and a password is at most 512 characters,
+  // so a long line of dotted words or of "a://:" costs no more than a short one.
+  [/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)([^\s'"]{1,512}?)@(?=[A-Za-z0-9.-]+(?::\d+)?(?:[/?#\s'",;):]|$))/gi, (all, head, value) => (HARMLESS.test(value) ? all : `${head}${MASK}@`)],
   // Signed URLs (Azure SAS sig=, S3 X-Amz-Signature=) and Slack webhooks.
   [/([?&](?:sig|x-amz-signature|x-goog-signature)=)[^&\s'"#]+/gi, (all, head) => `${head}${MASK}`],
   [/(hooks\.slack\.com\/services\/)[^\s'"]+/gi, (all, head) => `${head}${MASK}`],
@@ -62,12 +87,14 @@ const PATTERNS = [
   [/<((?:[A-Za-z]+:)?(?:password|passwd|secret|token|apikey|api_key|accesskey|access_key|privatekey|private_key|clientsecret|client_secret))>([^<]+)<\/\1>/gi, (all, tag, value) => (HARMLESS.test(value) ? all : `<${tag}>${MASK}</${tag}>`)],
   [/\b(aws_secret_access_key|aws_session_token)([ \t]+)([^\s"']{8,})/gi, (all, key, space) => `${key}${space}${MASK}`],
   // mysql -p<password> (no space: the value is joined to the flag).
-  [/\b((?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?[ \t]-p)([^\s'"]+)/gi, (all, head) => `${head}${MASK}`],
+  [/\b((?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,1024}?[ \t]-p)([^\s'"]+)/gi, (all, head) => `${head}${MASK}`],
   // AWS access key ids and well-known token formats.
   [/\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[A-Z0-9]{16}\b/g, () => MASK],
   [/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35})\b/g, () => MASK],
   // password=…, "token": "…", api_key: …, --secret=…
-  [/(^|[^A-Za-z0-9])([A-Za-z0-9_.-]*(?:passw(?:or)?d|passphrase|pwd|pass|pw|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|accountkey|sharedaccesskey|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|key)[A-Za-z0-9_.-]*)(["']?[ \t]*[:=][ \t]*)(?:"([^"\n]*)"|'([^'\n]*)'|(\$\([^)\s]*\)|\$\{[^}\s]*\}|[^\s"'&,;}\])]+))/gi,
+  // The name is read whole, from where it starts, and once: (?=(…))\2 cannot give characters back, so
+  // a long run such as "-key-key-key…" or a base64url blob costs one pass instead of seconds.
+  [/(^|[^A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*?(?:passw(?:or)?d|passphrase|pwd|pass|pw|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|accountkey|sharedaccesskey|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|key))(?=([A-Za-z0-9_.-]+))\2(["']?[ \t]*[:=][ \t]*)(?:"([^"\n]*)"|'([^'\n]*)'|(\$\([^)\s]*\)|\$\{[^}\s]*\}|[^\s"'&,;}\])]+))/gi,
     (all, lead, key, sep, dq, sq, bare) => {
       const value = dq ?? sq ?? bare ?? '';
       if ((!secretName(key.replace(/^[-.]+/, '')) && !headerSecret(key.replace(/^[-.]+/, ''), value)) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
@@ -84,6 +111,7 @@ export function createRedactor() {
       if (typeof value !== 'string' || !value) return value;
       let out = value;
       for (const [pattern, replace] of PATTERNS) {
+        if (!pattern) { out = replace(out, () => redactor.count++); continue; }
         out = out.replace(pattern, (...args) => {
           const next = replace(...args);
           if (next !== args[0]) redactor.count++;
