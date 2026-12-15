@@ -1948,5 +1948,5 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   else if (tabAction === 'next' || tabAction === 'previous') cycleTab(tabAction === 'previous' ? -1 : 1);
 });
 setupRollouts({ liveList });
-Object.assign(hooks, { signIn: context => signIn(context).catch(error => toast(error.message, true)), openSwitcher: () => openSwitcher(), takeTour, selectContext, newClusterTab, activateTab, reloadContexts, contextsMoved, labelFor, clusterEnv: context => envFor(context || state.context), showResource, openView, render, afterMutation, openLogs, openTerminal, argoMenu, openExternal: openExternalLink });
+Object.assign(hooks, { signIn: context => signIn(context).catch(error => toast(error.message, true)), openSwitcher: () => openSwitcher(), takeTour, selectContext, newClusterTab, activateTab, reloadContexts, contextsMoved, labelFor, clusterEnv: context => envFor(context || state.context), showResource, openView, render, afterMutation, openLogs, openTerminal, argoMenu, openExternal: openExternalLink, closeDrawer });
 init();

@@ -10,7 +10,7 @@ const LIST_VIEW = { pods: 'Pods', deployments: 'Deployments', jobs: 'Jobs', cron
 
 export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
   const incidents = JSON.parse(execFileSync(fakeBin, ['-print-incidents'], { encoding: 'utf8' }));
-  const failures = []; const checked = []; const uncovered = [];
+  const failures = []; const checked = []; const uncovered = []; let logStepChecked = false;
   await page.click('.rail-button[data-section="problems"]'); await sleep(2500);
   // The smallest element holding the name and an Open button is the row.
   // With a title, prefer the row that also carries it (a Deployment and its pods can both have rows).
@@ -49,8 +49,19 @@ export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
     }
     for (const e of page.problems().exceptions) fail('exception: ' + e.text.split('\n')[0]);
     if (shot) await shot('incident ' + inc.name).catch(() => {});
+    // Once: the Diagnosis' log step opens the dock and closes the details, which would cover half of it.
+    if (card && !logStepChecked && await page.eval(`Boolean([...document.querySelectorAll('#drawer .diagnosis-actions button')].find(b => b.innerText.trim() === 'Logs of the crashed run')?.setAttribute('data-e2e', 'logs') ?? false)`)) {
+      logStepChecked = true;
+      await page.click('[data-e2e=logs]'); await sleep(300);
+      const after = await page.eval(`({ drawer: !document.querySelector('#drawer').classList.contains('hidden'), dock: !document.querySelector('#dock').classList.contains('hidden'), focus: Boolean(document.activeElement?.closest('#dock')) })`);
+      if (after.drawer) fail('Logs of the crashed run left the details open over the log dock');
+      if (!after.dock) fail('Logs of the crashed run did not open the log dock');
+      if (!after.focus) fail('Logs of the crashed run did not move focus to the log dock');
+      await page.click('#dock-close'); await sleep(200);
+    }
     await page.press('Escape'); await sleep(250);
     if (!inc.problem) { await page.click('.rail-button[data-section="problems"]'); await sleep(1500); }
   }
+  if (!logStepChecked) failures.push(`[${theme}] no incident's Diagnosis offered Logs of the crashed run`);
   return { checked, uncovered, failures };
 }

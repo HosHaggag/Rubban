@@ -135,7 +135,7 @@ export function logsFor(selected, options = {}) {
   }
   const selector = workloadSelector(item);
   if (!selector) { toast('This workload has no label selector to collect pod logs with.', true); return; }
-  hooks.openLogs({ context: selected.context, namespace: selected.namespace, selector, title: `${item.kind || selected.resource} ${selected.name}`, containers: containersOf(item), ...options });
+  return hooks.openLogs({ context: selected.context, namespace: selected.namespace, selector, title: `${item.kind || selected.resource} ${selected.name}`, containers: containersOf(item), ...options });
 }
 export const shell = (selected, container) => hooks.openTerminal({ context: selected.context, namespace: selected.namespace, pod: selected.name, container, title: `${selected.name}${container ? ` · ${container}` : ''}` });
 export const attach = (selected, container) => hooks.openTerminal({ context: selected.context, namespace: selected.namespace, pod: selected.name, container, attach: true, title: `Attach ${selected.name}${container ? ` · ${container}` : ''}` });

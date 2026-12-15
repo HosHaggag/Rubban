@@ -25,12 +25,20 @@ async function nodesFor(selected, pods) {
   try { return (await get('/api/resources', { context: selected.context, resource: 'nodes' })).items || []; } catch { return []; }
 }
 
+// A log step of the Diagnosis opens the dock and closes the details, which would cover the right half
+// of the dock (Previous, Follow, search); focus goes to the log, and Enter on the row reopens the details.
+function logsInDock(target, options) {
+  const session = logsFor(target, options);
+  hooks.closeDrawer?.({ restoreFocus: true });
+  session?.root?.querySelector('.log-output')?.focus({ preventScroll: true });
+}
+
 function actionButtons(finding, selected, pod) {
   const target = pod ? { context: selected.context, namespace: selected.namespace, resource: 'pods', name: pod.metadata.name, item: pod } : selected;
   const buttons = [];
   for (const action of finding.actions || []) {
-    if (action === 'previous-logs' && target.resource === 'pods') buttons.push(button('Logs of the crashed run', () => logsFor(target, { previous: true, container: finding.container }), 'compact primary'));
-    if (action === 'logs') buttons.push(button(target.resource === 'pods' ? 'Logs' : 'Logs (all pods)', () => logsFor(target, finding.container ? { container: finding.container } : {}), 'compact'));
+    if (action === 'previous-logs' && target.resource === 'pods') buttons.push(button('Logs of the crashed run', () => logsInDock(target, { previous: true, container: finding.container }), 'compact primary'));
+    if (action === 'logs') buttons.push(button(target.resource === 'pods' ? 'Logs' : 'Logs (all pods)', () => logsInDock(target, finding.container ? { container: finding.container } : {}), 'compact'));
     if (action === 'events') buttons.push(button('Events', () => document.getElementById('resource-tab-events')?.click(), 'compact'));
     if (action === 'suspend' && selected.resource === 'cronjobs') buttons.push(button('Suspend', () => cronJobAction(selected, 'suspend').catch(error => toast(error.message, true)), 'compact'));
     if (action === 'resume' && selected.resource === 'cronjobs') buttons.push(button('Resume', () => cronJobAction(selected, 'resume').catch(error => toast(error.message, true)), 'compact primary'));
