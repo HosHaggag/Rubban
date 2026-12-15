@@ -50,7 +50,7 @@ export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
     for (const e of page.problems().exceptions) fail('exception: ' + e.text.split('\n')[0]);
     if (shot) await shot('incident ' + inc.name).catch(() => {});
     // Once: the Diagnosis' log step opens the dock and closes the details, which would cover half of it.
-    if (card && !logStepChecked && await page.eval(`Boolean([...document.querySelectorAll('#drawer .diagnosis-actions button')].find(b => b.innerText.trim() === 'Logs of the crashed run')?.setAttribute('data-e2e', 'logs') ?? false)`)) {
+    if (card && !logStepChecked && await page.eval(`(() => { const b = [...document.querySelectorAll('#drawer .diagnosis-actions button')].find(b => b.innerText.trim() === 'Logs of the crashed run'); b?.setAttribute('data-e2e', 'logs'); return Boolean(b); })()`)) {
       logStepChecked = true;
       await page.click('[data-e2e=logs]'); await sleep(300);
       const after = await page.eval(`({ drawer: !document.querySelector('#drawer').classList.contains('hidden'), dock: !document.querySelector('#dock').classList.contains('hidden'), focus: Boolean(document.activeElement?.closest('#dock')) })`);
@@ -58,6 +58,7 @@ export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
       if (!after.dock) fail('Logs of the crashed run did not open the log dock');
       if (!after.focus) fail('Logs of the crashed run did not move focus to the log dock');
       await page.click('#dock-close'); await sleep(200);
+      await page.eval(`document.querySelector('[data-e2e=logs]')?.removeAttribute('data-e2e')`);
     }
     await page.press('Escape'); await sleep(250);
     if (!inc.problem) { await page.click('.rail-button[data-section="problems"]'); await sleep(1500); }
