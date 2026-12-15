@@ -104,6 +104,13 @@
   .rs-table td.rs-rec-col{min-width:130px}
   .rs-detail-body{padding-left:14px}
 }
+/* A panel too narrow for every column (1000 px with the sidebar open): the row's Apply… gives way, as it is
+   also first in the row's ⋮ menu and in the expanded row; the name gets part of the room back. */
+.table-scroll:has(> .rs-table){container-type:inline-size}
+@container (max-width:759px){
+  .rs-table .rs-apply{display:none}
+  .rs-table td.rs-name-col{max-width:210px}
+}
 .rs-alert-head{margin:0 0 4px;font-weight:600}
 .rs-alert-list{margin:0;padding-left:18px}
 .rs-alert-list li+li{margin-top:2px}
