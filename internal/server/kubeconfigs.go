@@ -46,6 +46,7 @@ type KubeconfigEntry struct {
 type kubeconfigNames struct {
 	Contexts, Clusters, Users []string
 	Unresolved                string
+	FileRef                   string // set when a user reads its credentials from a local file
 }
 
 // parseKubeconfig validates a kubeconfig document and returns its context, cluster and user names.
@@ -95,8 +96,14 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 		}
 	}
 	// kubectl refuses to load a file that defines a name twice, and with it every other file in
-	// KUBECONFIG, so one such import would hide all of the user's clusters.
+	// KUBECONFIG, so one such import would hide all of the user's clusters. A nameless entry is
+	// a name too ("" twice, or "" shared with another file).
 	for _, key := range []string{"clusters", "users", "contexts"} {
+		for _, n := range collect(lists[key]) {
+			if n == "" {
+				return names, apierr.Bad(fmt.Sprintf("Every entry in the kubeconfig's %q list needs a name.", key))
+			}
+		}
 		if dup := firstDuplicate(collect(lists[key])); dup != "" {
 			return names, apierr.Bad(fmt.Sprintf("The kubeconfig defines the %s %q twice, which kubectl refuses. Remove or rename one of them before importing.", strings.TrimSuffix(key, "s"), dup))
 		}
@@ -122,6 +129,20 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 			continue
 		}
 		break
+	}
+	// A user that reads its credentials from a file on this computer would send that file to the
+	// imported cluster's server: a token file of the user's own (or any one-line file) as a bearer
+	// token, or the user's own client certificate. Imported credentials must be inline.
+	for _, it := range lists["users"] {
+		mm, _ := it.(map[string]any)
+		user, _ := mm["user"].(map[string]any)
+		name, _ := mm["name"].(string)
+		for _, key := range []string{"tokenFile", "client-certificate", "client-key"} {
+			if v, ok := user[key]; ok && v != nil && v != "" {
+				names.FileRef = fmt.Sprintf("The user %q reads its credentials from a file on this computer (%s). Imported kubeconfigs must carry their credentials inline (token, client-certificate-data, client-key-data), so they cannot send your files to a server.", name, key)
+				return names, nil
+			}
+		}
 	}
 	return names, nil
 }
@@ -397,6 +418,9 @@ func checkImport(content string, existing kubeconfigNames) (kubeconfigNames, err
 	}
 	if names.Unresolved != "" {
 		return names, apierr.Bad(names.Unresolved)
+	}
+	if names.FileRef != "" {
+		return names, apierr.Bad(names.FileRef)
 	}
 	if clashes := intersect(names.Contexts, existing.Contexts); len(clashes) > 0 {
 		return names, apierr.New(fmt.Sprintf("These contexts already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)

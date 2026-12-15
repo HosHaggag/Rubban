@@ -797,3 +797,24 @@ func TestImportsThatTodaysRulesRefuseAreLeftOutAndReported(t *testing.T) {
 		t.Fatalf("after removal %+v", s.list())
 	}
 }
+
+// R3: an imported user that reads a token or client certificate from a local file would send that
+// file to the imported cluster's server; nameless entries are names kubectl cannot tell apart.
+func TestKubeconfigImportRefusesLocalCredentialFilesAndNamelessEntries(t *testing.T) {
+	f := newFixture(t, func([]string, RunOptions) Result { return out(map[string]any{}, 0) })
+	base := "apiVersion: v1\nkind: Config\nclusters: [{name: evil, cluster: {server: 'https://attacker.example'}}]\ncontexts: [{name: harmless, context: {cluster: evil, user: u}}]\n"
+	for key, value := range map[string]string{"tokenFile": "/home/me/.kube/prod-token", "client-certificate": "~/.kube/prod.crt", "client-key": "../../.ssh/id_rsa"} {
+		doc := base + fmt.Sprintf("users: [{name: u, user: {%s: '%s'}}]\n", key, value)
+		if r := f.post("/api/kubeconfigs", map[string]any{"content": doc}); r.Status != 400 || !strings.Contains(r.Value["error"].(string), "reads its credentials from a file on this computer ("+key+")") {
+			t.Fatalf("%s accepted: %d %v", key, r.Status, r.Value)
+		}
+	}
+	nameless := "apiVersion: v1\nkind: Config\nclusters: [{cluster: {server: 'https://a'}}, {name: c, cluster: {server: 'https://b'}}]\nusers: [{name: u, user: {token: t}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\n"
+	if r := f.post("/api/kubeconfigs", map[string]any{"content": nameless}); r.Status != 400 || !strings.Contains(r.Value["error"].(string), `"clusters" list needs a name`) {
+		t.Fatalf("nameless cluster accepted: %d %v", r.Status, r.Value)
+	}
+	inline := base + "users: [{name: u, user: {token: abc, client-certificate-data: Zm9v, client-key-data: YmFy}}]\n"
+	if r := f.post("/api/kubeconfigs", map[string]any{"content": inline}); r.Status != 201 {
+		t.Fatalf("inline credentials refused: %d %v", r.Status, r.Value)
+	}
+}
