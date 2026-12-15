@@ -776,7 +776,9 @@ input.narrow{width:70px;padding:4px 8px}
 
 .nav-badge{margin-left:auto;min-width:16px;padding:0 5px;border-radius:8px;background:var(--accent-soft);color:var(--accent-text);font-size:10.5px;line-height:16px;text-align:center}
 .cluster-cell{display:inline-flex;align-items:center;gap:6px}
-.forward-status{display:inline-flex;align-items:center;gap:8px}
+.forward-status,.forward-state{display:inline-flex;align-items:center;gap:8px}
+/* A forward left on the previous cluster: its mark goes under the state and Restart, so the cell stays as narrow as the mark. */
+.forward-status:has(.forward-moved){flex-direction:column;align-items:flex-start;gap:4px}
 .access-table{width:100%;border-collapse:collapse}
 .access-table th,.access-table td{padding:5px 10px;text-align:left;border-bottom:1px solid var(--line);font-size:12px}
 .access-table code{font-family:var(--mono);font-variant-ligatures:none}

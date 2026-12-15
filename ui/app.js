@@ -1622,17 +1622,18 @@ async function forwardsPage() {
   const restart = forward => task(async () => { await post(`/api/forwards/${encodeURIComponent(forward.id)}/restart`, {}); toast('Port forward restarted.'); load(); });
   const openForward = (forward, scheme = 'http') => openExternalLink(`${scheme}://localhost:${forward.localPort}`);
   const clusterCell = context => { const meta = infoFor(context); const mark = el('span', { class: 'tab-cluster', style: `color:${meta.color}` }, clusterIcon(meta.icon)); return el('span', { class: 'cluster-cell', title: context }, mark, meta.label); };
-  const statusCell = r => el('span', { class: 'forward-status' }, badge(statusText(r), statusLevel(r)), r.status === 'error' ? button('Restart', restart(r), 'compact quiet') : null,
-    r.serverChanged ? el('span', { class: 'forward-moved', role: 'note', title: serverChangedText(r.context, 'Restart it to reach the new one.') }, badge(serverChangedTitle, 'warn'), button('Restart', restart(r), 'compact quiet')) : null);
+  // One Restart beside the state; a forward left on the previous cluster gets its mark on a second line.
+  const statusCell = r => el('span', { class: 'forward-status' }, el('span', { class: 'forward-state' }, badge(statusText(r), statusLevel(r)), r.status === 'error' || r.serverChanged ? button('Restart', restart(r), 'compact quiet') : null),
+    r.serverChanged ? el('span', { class: 'forward-moved', role: 'note', title: serverChangedText(r.context, 'Restart it to reach the new one.') }, badge(serverChangedTitle, 'warn')) : null);
   const view = table([], [
     { id: 'status', title: 'Status', locked: true, render: statusCell, sort: r => r.status },
     { id: 'name', title: 'Name', class: 'name', locked: true, render: r => r.name, sort: r => r.name },
-    { id: 'kind', title: 'Kind', render: r => (r.resource === 'services' ? 'Service' : r.resource === 'pods' ? 'Pod' : r.resource), sort: r => r.resource },
-    { id: 'namespace', title: 'Namespace', render: r => r.namespace, sort: r => r.namespace },
+    { id: 'kind', title: 'Kind', give: 2, render: r => (r.resource === 'services' ? 'Service' : r.resource === 'pods' ? 'Pod' : r.resource), sort: r => r.resource },
+    { id: 'namespace', title: 'Namespace', give: 3, render: r => r.namespace, sort: r => r.namespace },
     { id: 'context', title: 'Cluster', render: r => clusterCell(r.context), sort: r => labelFor(r.context) },
     { id: 'ports', title: 'Local → Remote', class: 'num', render: r => `${r.localPort ? r.localPort : 'choosing…'} → ${r.remotePort}`, sort: r => r.localPort },
     { id: 'link', title: 'Open', render: r => (r.status === 'ready' && r.localPort ? link(`http://localhost:${r.localPort}`, () => openForward(r)) : '—') },
-    { id: 'age', title: 'Started', render: r => (r.createdAt ? `${age(r.createdAt)} ago` : '—'), sort: r => -(new Date(r.createdAt).getTime() || 0) },
+    { id: 'age', title: 'Started', give: 1, render: r => (r.createdAt ? `${age(r.createdAt)} ago` : '—'), sort: r => -(new Date(r.createdAt).getTime() || 0) },
     { id: 'error', title: 'Details', class: 'wrap', hidden: true, render: r => r.error || '—' },
   ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}|${r.serverChanged ? 1 : 0}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, placeholder: 'Filter forwards…', empty: 'No port forwards. Open a pod or service and choose Port forward.',
     menu: r => [{ icon: '↗', label: 'Open in browser', action: () => openForward(r), disabled: r.status !== 'ready' }, { icon: '↗', label: 'Open with HTTPS', action: () => openForward(r, 'https'), disabled: r.status !== 'ready' }, { icon: '⧉', label: 'Copy address', action: task(async () => { await navigator.clipboard.writeText(`http://localhost:${r.localPort}`); toast('Copied to clipboard.'); }) }, { icon: '↻', label: 'Restart', action: restart(r) }, '-', { icon: '■', label: 'Stop', danger: true, action: stop(r) }],
