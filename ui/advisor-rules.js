@@ -160,8 +160,8 @@ export function memoryLimitPlan(containers, usage) {
     const window = u.until > u.since ? ` over ${formatDuration(u.until - u.since)}` : '';
     known.push(`${c.name}: highest use ${formatBytes(peak)}${window}${request > peak * LIMIT_HEADROOM ? `, request ${c.resources.requests.memory}` : ''} → ${value}`);
   }
-  const parts = ['Set a memory limit above what the container uses at its busiest: a limit below that gets it OOM-killed.'];
-  if (known.length) parts.push(`The suggested patch uses the larger of the memory request and ${LIMIT_HEADROOM} × the highest use metrics-server reported while Rubban had this cluster open (${known.join('; ')}). Check it against a busy period before applying.`);
+  const parts = ['Set a memory limit above what the container uses at its busiest: below that, it is killed for running out of memory.'];
+  if (known.length) parts.push(`The suggested limit is ${LIMIT_HEADROOM} × the highest use metrics-server reported while Rubban had this cluster open, or the memory request when that is larger (${known.join('; ')}). Check it against a busy period before you apply it.`);
   if (unknown.length) parts.push(`No memory usage is known for ${names(unknown)}, so ${known.length ? 'the patch leaves it out' : 'no value is suggested'}: set the limit yourself, above its use at the busiest time (Metrics or Rightsizing shows it when metrics-server or Prometheus is available).`);
   return { limits, fix: parts.join(' ') };
 }
@@ -522,7 +522,7 @@ export const RULES = [
     } },
   { id: 'memory-limit-missing', category: 'Efficiency', severity: 'warning', title: 'No memory limit', scope: 'workload',
     why: 'A container without a memory limit can use all of the node\'s memory; the kernel then kills processes in other pods.',
-    fix: `Set a memory limit above what the container uses at its busiest: a limit below that gets it OOM-killed. The suggested patch uses the larger of the memory request and ${LIMIT_HEADROOM} × the highest use seen while Rubban has had the cluster open; with no usage known, it suggests no value.`,
+    fix: `Set a memory limit above what the container uses at its busiest: below that, it is killed for running out of memory. The suggested limit is ${LIMIT_HEADROOM} × the highest use seen while Rubban has had the cluster open, or the memory request when that is larger; with no usage known, no value is suggested.`,
     applies: () => true,
     check: (s, ctx) => {
       const bad = containersOf(s.pod).filter(c => c.resources?.limits?.memory === undefined);

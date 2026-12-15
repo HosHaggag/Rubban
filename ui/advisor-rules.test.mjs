@@ -512,7 +512,7 @@ test('the memory-limit fix never proposes a limit below the use seen', () => {
   assert.match(limits.fix, /cache: highest use 100 MiB over 20m, request 1Gi → 1Gi/);
   assert.match(limits.fix, /No memory usage is known for worker, so the patch leaves it out/);
   // The rule's own text (Advisor's "How to fix") states the method, not numbers.
-  assert.match(RULES.find(r => r.id === 'memory-limit-missing').fix, /larger of the memory request and 1.5 × the highest use/);
+  assert.match(RULES.find(r => r.id === 'memory-limit-missing').fix, /1\.5 × the highest use seen .*, or the memory request when that is larger/);
   // A bare pod cannot be patched: no plan, no usage lookup needed.
   asked.length = 0;
   const bare = analyze(baseObjects({ pods: [{ metadata: { name: 'solo', namespace: 'shop' }, spec: pod, status: { phase: 'Running' } }] }), { memoryUsage });
