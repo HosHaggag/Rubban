@@ -716,10 +716,14 @@ export function bursts(entries, { gap = BURST_GAP } = {}) {
   const out = [];
   for (const [target, list] of byTarget) {
     list.sort((a, b) => startOf(a) - startOf(b));
-    let current = null;
+    let current = null; let lastStart = -Infinity;
     for (const entry of list) {
       const start = startOf(entry);
-      if (!current || start - current.end > gap) { current = { id: `${target}@${start}`, target, start, end: entry.time, entries: [], count: 0 }; out.push(current); }
+      // A new burst also when this entry began long after the previous one began: a long-running series
+      // (a probe that has failed now and then for days) keeps the burst's end recent, and would
+      // otherwise swallow every new incident on the workload into a burst that started days ago.
+      if (!current || start - current.end > gap || start - lastStart > gap) { current = { id: `${target}@${start}`, target, start, end: entry.time, entries: [], count: 0 }; out.push(current); }
+      lastStart = start;
       current.entries.push(entry); current.count += entry.count || 1; current.end = Math.max(current.end, entry.time);
     }
   }

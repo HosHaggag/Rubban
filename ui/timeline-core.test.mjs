@@ -489,3 +489,16 @@ test('changes before the last fully available revision are not related to a late
   const noBaseline = entries.map(entry => (entry.id === 'created' ? { ...entry, healthy: false } : entry));
   assert.deepEqual(correlate(noBaseline).filter(entry => entry.related).map(entry => entry.id).sort(), ['config-created', 'config-edit', 'created', 'rev2'], 'a workload that never ran healthy keeps its creation as a suspect');
 });
+
+test('a long-running warning series does not swallow a new incident and hide its cause (T-032)', () => {
+  const M = 60000; const now = Date.parse('2026-12-15T01:00:00Z'); const T = 'Deployment/shop/api';
+  const chronic = { id: 'w-old', time: now - 12 * M, first: now - 3 * 24 * 60 * M, severity: 'warning', category: 'warnings', target: T, count: 40 };
+  const deploy = { id: 'rollout-new', time: now - 10 * M, category: 'rollouts', change: true, affects: [T] };
+  const crash = { id: 'r-new', time: now - 1 * M, first: now - 8 * M, severity: 'critical', category: 'restarts', target: T, count: 6 };
+  for (const entries of [[deploy, crash], [chronic, deploy, crash]]) {
+    const out = correlate(entries);
+    assert.deepEqual(out.find(e => e.id === 'rollout-new').related?.map(r => r.text), ['2 min before 6 restarts on api']);
+    assert.deepEqual(out.find(e => e.id === 'r-new').causes, ['rollout-new']);
+  }
+  assert.equal(correlate([chronic, deploy, crash]).find(e => e.id === 'w-old').causes, undefined, 'the old series is not blamed on the new rollout');
+});
