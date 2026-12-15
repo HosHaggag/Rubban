@@ -678,3 +678,64 @@ func TestForwardDoesNotHealOntoAnotherServer(t *testing.T) {
 		t.Fatalf("after Restart: %v", v)
 	}
 }
+
+// A held forward starts again by itself when its context name points back at the server it was
+// started on (the same server, so nothing heals onto another cluster), and one whose name left the
+// kubeconfig says so instead of "another cluster". A restored forward held at start does the same.
+func TestHeldForwardResumesWhenItsContextPointsBack(t *testing.T) {
+	var serverURL atomic.Value
+	serverURL.Store("https://a")
+	handler := func(args []string, _ server.RunOptions) server.Result {
+		if len(args) >= 2 && args[0] == "config" && args[1] == "view" {
+			if serverURL.Load() == "" {
+				return servertest.Out(`{"contexts":[],"clusters":[],"users":[]}`, 0)
+			}
+			return servertest.Out(fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[]}`, serverURL.Load()), 0)
+		}
+		return servertest.Out("", 0)
+	}
+	f, spawner := fwdFixture(t, handler)
+	fwdFast(f)
+	f.Get("/api/contexts")
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18083, "remotePort": 80}).Value["id"].(string)
+	spawner.child(0).say("Forwarding from 127.0.0.1:18083 -> 80\n")
+
+	serverURL.Store("https://b")
+	f.Get("/api/contexts")
+	spawner.child(0).exit(1)
+	time.Sleep(50 * time.Millisecond)
+	if v := fwdItem(t, f, id); v["status"] != "error" || spawner.count() != 1 {
+		t.Fatalf("held on b: %v, %d runs", v, spawner.count())
+	}
+	// The name leaves the kubeconfig: still held, and the message says why.
+	serverURL.Store("")
+	f.Get("/api/contexts")
+	fwdWaitFor(t, "the gone message", func() bool {
+		return strings.Contains(fmt.Sprint(fwdItem(t, f, id)["error"]), "is no longer in the kubeconfig")
+	})
+	if spawner.count() != 1 {
+		t.Fatalf("started while its name is gone: %d runs", spawner.count())
+	}
+	// Back on a: it starts again by itself, unmarked.
+	serverURL.Store("https://a")
+	f.Get("/api/contexts")
+	fwdWaitFor(t, "the restart on its own server", func() bool { return spawner.count() == 2 })
+	if v := fwdItem(t, f, id); v["status"] != "starting" || v["serverChanged"] != nil || v["error"] != nil {
+		t.Fatalf("resumed forward: %v", v)
+	}
+
+	// Restored at start while the name means b, then pointed back at a: started without a Restart.
+	data, _ := os.ReadFile(filepath.Join(f.B.DataDir(), "forwards.json"))
+	serverURL.Store("https://b")
+	g, spawner2 := fwdFixture(t, handler)
+	fwdFast(g)
+	_ = os.MkdirAll(g.B.DataDir(), 0o700)
+	_ = os.WriteFile(filepath.Join(g.B.DataDir(), "forwards.json"), data, 0o600)
+	stateOf(g.B).restore()
+	if spawner2.count() != 0 {
+		t.Fatalf("restored onto b: %d runs", spawner2.count())
+	}
+	serverURL.Store("https://a")
+	g.Get("/api/contexts")
+	fwdWaitFor(t, "the restored forward on its own server", func() bool { return spawner2.count() == 1 })
+}

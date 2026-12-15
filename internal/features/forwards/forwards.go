@@ -117,6 +117,7 @@ type fwdState struct {
 	list    []*portForward
 	console map[string]*fwdConsole
 	closed  bool
+	quit    chan struct{} // closed by shutdown: ends the waits of held forwards
 	// spawn replaces process spawning (tests); nil uses the real kubectl.
 	spawn server.ChildSpawner
 	// backoff and portFree replace the restart delay and the local-port probe (tests).
@@ -137,7 +138,7 @@ func stateOf(b Backend) *fwdState {
 	if v, ok := fwdStates.Load(b); ok {
 		return v.(*fwdState)
 	}
-	s := &fwdState{b: b, console: map[string]*fwdConsole{}}
+	s := &fwdState{b: b, console: map[string]*fwdConsole{}, quit: make(chan struct{})}
 	if actual, loaded := fwdStates.LoadOrStore(b, s); loaded {
 		return actual.(*fwdState)
 	}
@@ -149,6 +150,9 @@ func stateOf(b Backend) *fwdState {
 // shutdown marks every forward stopped, kills its kubectl and closes every console.
 func (s *fwdState) shutdown() {
 	s.mu.Lock()
+	if !s.closed {
+		close(s.quit)
+	}
 	s.closed = true
 	forwards := s.list
 	consoles := s.console
@@ -454,10 +458,11 @@ func (s *fwdState) autoRestart(f *portForward, gen int) {
 	s.launchLocked(f)
 }
 
-// holdIfMovedLocked puts f in an error state that says its context now points at another cluster,
-// when it does, and reports whether it did (requires s.mu). The local port stays closed.
+// holdIfMovedLocked puts f in an error state that says its context now points at another cluster
+// (or is no longer in the kubeconfig), when it does, and reports whether it did (requires s.mu). The
+// local port stays closed until the user restarts it or the name points at its own server again.
 func (s *fwdState) holdIfMovedLocked(f *portForward) bool {
-	now, _ := s.b.ServerAt(f.spec.Context)
+	now, changed := s.b.ServerAt(f.spec.Context)
 	if f.server == "" {
 		f.server = now // started before the first reading of the kubeconfig
 	}
@@ -465,9 +470,35 @@ func (s *fwdState) holdIfMovedLocked(f *portForward) bool {
 		return false
 	}
 	f.held, f.retrying, f.status = true, false, "error"
-	f.err = fmt.Sprintf("“%s” now points at another cluster than the one this forward was started on, so it was not restarted by itself. Restart to connect to that cluster.", f.spec.Context)
+	if now == "gone" {
+		f.err = fmt.Sprintf("“%s” is no longer in the kubeconfig, so this forward was not restarted. It starts again by itself if the name comes back for the same cluster.", f.spec.Context)
+	} else {
+		f.err = fmt.Sprintf("“%s” now points at another cluster than the one this forward was started on, so it was not restarted by itself. Restart to connect to that cluster.", f.spec.Context)
+	}
 	f.lastError = lastLine(f.err)
+	go s.resumeWhenBack(f, changed)
 	return true
+}
+
+// resumeWhenBack waits for the next change of the server behind a held forward's context name and
+// starts the forward again when the name points at the server it was started on.
+func (s *fwdState) resumeWhenBack(f *portForward, changed <-chan struct{}) {
+	select {
+	case <-changed:
+	case <-s.quit:
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !f.held || s.findLocked(f.id) != f {
+		return
+	}
+	if s.holdIfMovedLocked(f) {
+		return // still elsewhere (or gone): held again, with the message for where it is now
+	}
+	f.held, f.fails = false, 0
+	f.restarts++
+	s.launchLocked(f)
 }
 
 // create handles POST /api/forwards.
