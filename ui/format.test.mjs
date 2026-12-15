@@ -14,6 +14,9 @@ test('quantities parse and format in human-readable units', () => {
   assert.equal(formatCPU(0.0004), '0.4m');
   assert.equal(formatCPU(1), '1 core');
   assert.equal(formatCPU(2.5), '2.5 cores');
+  assert.equal(formatCPU(2469), '2,469 cores');
+  assert.equal(formatCPU(12500), '12,500 cores');
+  assert.equal(formatCPU(2469, { unit: false }), '2469', 'a bare number stays plain: it may be used as a quantity');
   assert.equal(formatBytes(512 * 2 ** 20), '512 MiB');
   assert.equal(formatBytes(1.5 * 2 ** 30), '1.5 GiB');
   assert.equal(formatBytes(0), '0 B');

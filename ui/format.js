@@ -32,7 +32,10 @@ export function formatCPU(cores, { unit = true } = {}) {
     const milli = cores * 1000;
     return `${milli < 1 ? trim(milli) : Math.round(milli)}m`;
   }
-  return `${trim(cores)}${unit ? (Math.abs(cores) === 1 ? ' core' : ' cores') : ''}`;
+  // Thousands get a separator when the unit is shown ("2,469 cores"); without the unit the number may
+  // become a Kubernetes quantity, so it stays plain.
+  const text = unit && Math.abs(cores) >= 1000 ? Number(trim(cores)).toLocaleString('en-US', { maximumFractionDigits: 3 }) : trim(cores);
+  return `${text}${unit ? (Math.abs(cores) === 1 ? ' core' : ' cores') : ''}`;
 }
 
 // Bytes in binary units: "512 MiB", "1.5 GiB".
@@ -50,7 +53,7 @@ export function formatBytes(bytes, { decimals } = {}) {
 export function formatPercent(part, whole, { digits = 0 } = {}) {
   if (!Number.isFinite(part) || !Number.isFinite(whole) || whole <= 0) return '';
   const percent = (part / whole) * 100;
-  return `${percent < 1 && percent > 0 ? '<1' : percent.toFixed(digits)}%`;
+  return `${percent < 1 && percent > 0 ? '<1' : percent.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
 }
 
 export const ratio = (part, whole) => (Number.isFinite(part) && Number.isFinite(whole) && whole > 0 ? part / whole : NaN);

@@ -985,7 +985,7 @@ async function overview() {
     const { nodes, pods, events } = data;
     if (nodes) { const ready = nodes.filter(n => n.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True')).length; setCard('nodes', nodes.length, `${ready} ready · ${nodes.length - ready} ${nodes.length - ready === 1 ? 'needs' : 'need'} attention · ${nodes.filter(isControlPlane).length} control plane`); }
     else if (errors.has('nodes')) setCard('nodes', null, 'Could not read the node list');
-    if (pods) setCard('pods', pods.length, `${pods.filter(p => p.status?.phase === 'Running').length} running · ${pods.filter(p => p.status?.phase === 'Pending').length} pending · ${pods.filter(p => statusOf(p)[1] === 'bad').length} failing`);
+    if (pods) setCard('pods', pods.length, `${pods.filter(p => p.status?.phase === 'Running').length.toLocaleString('en-US')} running · ${pods.filter(p => p.status?.phase === 'Pending').length.toLocaleString('en-US')} pending · ${pods.filter(p => statusOf(p)[1] === 'bad').length.toLocaleString('en-US')} failing`);
     else if (errors.has('pods')) setCard('pods', null, 'Could not read the pod list');
     if (nodes && pods) {
       const shown = selectedNodes();
@@ -998,7 +998,7 @@ async function overview() {
       usagePanel.replaceChildren(
         usageColumn('CPU', formatCPU, t.cpu, t.cpuRequest, t.cpuLimit, t.cpuAllocatable, t.cpuCapacity, measured),
         usageColumn('Memory', formatBytes, t.memory, t.memoryRequest, t.memoryLimit, t.memoryAllocatable, t.memoryCapacity, measured),
-        el('div', { class: 'usage-column' }, meter({ label: 'Pods', used: t.pods, total: t.podsAllocatable, detail: `${formatPercent(t.pods, t.podsAllocatable) || '0%'} of capacity` }), el('dl', { class: 'usage-legend' }, el('dt', {}, el('i', { class: 'swatch usage' }), 'Running'), el('dd', { text: String(t.pods) }), el('dt', {}, el('i', { class: 'swatch allocatable' }), 'Allocatable'), el('dd', { text: String(t.podsAllocatable) }), el('dt', {}, 'Nodes'), el('dd', { text: `${shown.length} of ${nodes.length}` }))));
+        el('div', { class: 'usage-column' }, meter({ label: 'Pods', used: t.pods, total: t.podsAllocatable, detail: `${formatPercent(t.pods, t.podsAllocatable) || '0%'} of capacity` }), el('dl', { class: 'usage-legend' }, el('dt', {}, el('i', { class: 'swatch usage' }), 'Running'), el('dd', { text: t.pods.toLocaleString('en-US') }), el('dt', {}, el('i', { class: 'swatch allocatable' }), 'Allocatable'), el('dd', { text: t.podsAllocatable.toLocaleString('en-US') }), el('dt', {}, 'Nodes'), el('dd', { text: `${shown.length} of ${nodes.length}` }))));
       if (usage.available === false) usagePanel.append(info(`Live usage is unavailable: ${usage.message}. Install metrics-server to see consumption; requests and limits are still shown.`));
       else if (partial) usagePanel.append(info(`No usage for ${t.unmeasured.length} of ${shown.length} nodes (${t.unmeasured.slice(0, 3).join(', ')}${t.unmeasured.length > 3 ? ', …' : ''}): ${usage.nodeMissing(t.unmeasured[0]) || 'metrics-server has no sample for them'}. Usage totals cover the other nodes.`, 'warn'));
       renderHistory(shown);
