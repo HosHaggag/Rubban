@@ -63,6 +63,31 @@ export async function smokeFaults(page, { apiUrl } = {}) {
     if (recovered === null) fail(`not back to Live within ${RECOVER_WITHIN} s after the fault ended: ${JSON.stringify(last)}`);
     done.push({ label, requests: during.length, rate: Number(rate.toFixed(1)), recovered });
   }
+  // Refusals are explained and wait for the user: 401 says signed out and offers Retry, 403 on pods
+  // says permission and offers Try again; each comes back once the server accepts again and the
+  // button is pressed, and neither retries on its own in a loop meanwhile.
+  for (const [label, query, words, buttonText] of [
+    ['401 Unauthorized, watches dropped', 'status=401&for=60s', /signed out/i, /^Retry$/],
+    ['403 Forbidden on pods, watches dropped', 'status=403&resource=pods&for=60s', /permission/i, /^Try again$/],
+  ]) {
+    const fail = text => failures.push(`[faults] ${label}: ${text}`);
+    await fault('clear=1'); await sleep(1000);
+    const before = await lastSeq();
+    await fault(query); await fault('drop=1');
+    let shown = null;
+    for (let t = 2; t <= 12 && !shown; t += 2) { await sleep(2000); const s = await state(); const text = `${s.notice} ${await page.eval(`document.querySelector('#main')?.innerText || ''`)}`; if (words.test(text)) shown = s; }
+    const during = await requestsAfter(before);
+    if (!shown) fail(`no notice saying ${words} within 12 s: ${JSON.stringify(await state())}`);
+    else if (isLive(shown)) fail(`says Live while refused: ${JSON.stringify(shown)}`);
+    if (during.length / 12 > MAX_RATE) fail(`${during.length} requests in 12 s while refused`);
+    await fault('clear=1');
+    const clicked = await page.eval(`(() => { const b = [...document.querySelectorAll('button')].filter(b => b.offsetParent).find(b => ${buttonText}.test(b.innerText.trim())); if (!b) return false; b.click(); return true; })()`);
+    if (!clicked) fail(`no ${buttonText} button with the notice`);
+    let recovered = null; let last = null;
+    for (let t = 2; t <= RECOVER_WITHIN; t += 2) { await sleep(2000); last = await state(); if (healthy(last)) { recovered = t; break; } }
+    if (recovered === null) fail(`not back to Live within ${RECOVER_WITHIN} s after ${buttonText}: ${JSON.stringify(last)}`);
+    done.push({ label, requests: during.length, rate: Number((during.length / 12).toFixed(1)), recovered });
+  }
   await fault('clear=1').catch(() => {});
   return { failures, done };
 }

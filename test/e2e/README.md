@@ -27,7 +27,7 @@ dark theme:
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
-  fault ending (`--no-faults` skips it);
+  fault ending; a 401 says signed out and a 403 on pods says permission, and each comes back with Retry or Try again (`--no-faults` skips it);
 - the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
   while the rest of the list arrives, the count says it is still loading, health counts and
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
