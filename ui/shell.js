@@ -6,7 +6,10 @@
 // cannot hold in all of them (a straight or curly single quote, which PowerShell also reads as a quote;
 // a double quote, which Windows PowerShell 5.1 passes on unescaped; a line break, control or invisible
 // formatting character) is refused: the copy fails with the reason instead of producing a command that
-// could run something else.
+// could run something else. So is a token that holds a space and ends with a backslash: Windows
+// PowerShell 5.1 wraps an argument with a space in double quotes for a native program without doubling
+// the backslash before its closing quote, so kubectl would read `\"` as a quote character and take the
+// rest of the line into that argument.
 //
 // Windows PowerShell 5.1 passes an argument to a native program without escaping its double quotes, so
 // a JSON argument cannot be copied: kubectl would receive `{spec:{replicas:2}}`, and a value holding
@@ -27,6 +30,9 @@ export function shellArg(value, what = 'value', { prefix = '' } = {}) {
     throw new Error(`Not copied: the ${what} ${shown(text)} contains a quote, line break or control character, so a shell could read part of it as another command.`);
   }
   const token = prefix + text;
+  if (/\s/u.test(token) && token.endsWith('\\')) {
+    throw new Error(`Not copied: the ${what} ${shown(text)} holds a space and ends with a backslash, which Windows PowerShell 5.1 passes on as a quote, so kubectl would read the rest of the line as part of it.`);
+  }
   return BARE.test(token) && !(token.startsWith('-') && token.includes('.')) ? token : `'${token}'`;
 }
 

@@ -35,6 +35,15 @@ test('a value single quotes cannot hold in every shell is refused with the reaso
   assert.throws(() => shellArg('{"a":1}', 'patch'), /Not copied/);
 });
 
+test('a value with a space and a trailing backslash is refused: PowerShell 5.1 would pass the backslash as escaping its closing quote', () => {
+  for (const value of ['a b\\', 'a b\\\\', 'a\u00a0b\\', 'a\u3000b\\']) {
+    assert.throws(() => shellArg(value, 'context name', { prefix: '--context=' }), /^Error: Not copied: the context name ".*" holds a space and ends with a backslash/, JSON.stringify(value));
+  }
+  // Without a space PowerShell adds no quotes, so the backslash reaches kubectl as it is.
+  assert.equal(shellArg('a\\', 'context name', { prefix: '--context=' }), "'--context=a\\'");
+  assert.equal(shellArg('a b\\c', 'context name', { prefix: '--context=' }), "'--context=a b\\c'");
+});
+
 // PowerShell is not on the test machines; its rules are the comments in shell.js and the cases above.
 for (const shell of ['bash', 'zsh', 'dash']) {
   test(`hostile values stay one argument in ${shell}`, { skip: !has(shell) && `${shell} is not installed` }, () => {
