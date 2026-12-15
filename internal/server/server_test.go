@@ -626,6 +626,25 @@ func TestKubeconfigImport(t *testing.T) {
 	if f.post("/api/kubeconfigs", map[string]any{"content": sharedUser}).Status != 409 {
 		t.Fatal("shared user name accepted")
 	}
+	// A context naming a cluster or user it does not define would use the user's own ("kubernetes",
+	// "admin" from their kubeconfig) once the files are merged: refused, and nothing is written.
+	borrowsCluster := "apiVersion: v1\nkind: Config\nclusters: []\nusers:\n- name: u3\n  user: {token: t}\ncontexts:\n- name: harmless-staging\n  context: {cluster: kubernetes, user: u3}\n"
+	borrowsUser := "apiVersion: v1\nkind: Config\nclusters:\n- name: c3\n  cluster: {server: 'https://example.test'}\nusers: []\ncontexts:\n- name: harmless-staging\n  context: {cluster: c3, user: admin}\n"
+	for want, doc := range map[string]string{`the cluster "kubernetes"`: borrowsCluster, `the user "admin"`: borrowsUser} {
+		if r := f.post("/api/kubeconfigs", map[string]any{"content": doc}); r.Status != 400 || !strings.Contains(r.Value["error"].(string), want) {
+			t.Fatalf("context borrowing %s accepted: %d %v", want, r.Status, r.Value)
+		}
+	}
+	if list := f.get("/api/kubeconfigs"); len(list.Value["kubeconfigs"].([]any)) != 1 {
+		t.Fatalf("a refused import was kept: %v", list.Value)
+	}
+	// A context without a user (an unauthenticated cluster) is fine.
+	noUser := "apiVersion: v1\nkind: Config\nclusters:\n- name: c4\n  cluster: {server: 'https://example.test'}\nusers: []\ncontexts:\n- name: anonymous\n  context: {cluster: c4}\n"
+	if r := f.post("/api/kubeconfigs", map[string]any{"content": noUser}); r.Status != 201 {
+		t.Fatalf("context without a user refused: %d %v", r.Status, r.Value)
+	} else if f.do("DELETE", "/api/kubeconfigs/"+r.Value["id"].(string), nil, nil).Status != 200 {
+		t.Fatal("remove anonymous")
+	}
 	for _, bad := range []string{"", "kind: Config", "apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: []\n", strings.Repeat("a", maxKubeconfigBytes+1)} {
 		if s := f.post("/api/kubeconfigs", map[string]any{"content": bad}).Status; s != 400 && s != 413 {
 			t.Fatalf("bad kubeconfig accepted: %d", s)

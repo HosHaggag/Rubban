@@ -38,8 +38,12 @@ type KubeconfigEntry struct {
 	Contexts []string `json:"contexts"`
 }
 
-// kubeconfigNames are the names a kubeconfig defines.
-type kubeconfigNames struct{ Contexts, Clusters, Users []string }
+// kubeconfigNames are the names a kubeconfig defines. Unresolved, when set, says which context uses a
+// cluster or user the document does not define itself.
+type kubeconfigNames struct {
+	Contexts, Clusters, Users []string
+	Unresolved                string
+}
 
 // parseKubeconfig validates a kubeconfig document and returns its context, cluster and user names.
 func parseKubeconfig(content string) (kubeconfigNames, error) {
@@ -90,6 +94,25 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 	names.Contexts = dedupe(ctxs)
 	names.Clusters = dedupe(collect(lists["clusters"]))
 	names.Users = dedupe(collect(lists["users"]))
+	// kubectl resolves a context's cluster and user across every file in KUBECONFIG, so a context that
+	// names a cluster or user it does not define would reach one of the user's own (a "staging" context
+	// using their production cluster and credentials).
+	for _, it := range lists["contexts"] {
+		mm, _ := it.(map[string]any)
+		ctx, _ := mm["context"].(map[string]any)
+		name, _ := mm["name"].(string)
+		cluster, _ := ctx["cluster"].(string)
+		user, _ := ctx["user"].(string)
+		switch {
+		case !contains(names.Clusters, cluster):
+			names.Unresolved = fmt.Sprintf("The context %q uses the cluster %q, which this kubeconfig does not define. Imported contexts must bring their own clusters and users, so they cannot reach yours.", name, cluster)
+		case user != "" && !contains(names.Users, user):
+			names.Unresolved = fmt.Sprintf("The context %q uses the user %q, which this kubeconfig does not define. Imported contexts must bring their own clusters and users, so they cannot reach yours.", name, user)
+		default:
+			continue
+		}
+		break
+	}
 	return names, nil
 }
 
@@ -245,6 +268,9 @@ func (s *kubeconfigStore) add(name, content, source, fileName string, existing k
 	names, err := parseKubeconfig(content)
 	if err != nil {
 		return KubeconfigEntry{}, err
+	}
+	if names.Unresolved != "" {
+		return KubeconfigEntry{}, apierr.Bad(names.Unresolved)
 	}
 	if clashes := intersect(names.Contexts, existing.Contexts); len(clashes) > 0 {
 		return KubeconfigEntry{}, apierr.New(fmt.Sprintf("These contexts already exist: %s. Rename them in the kubeconfig before importing.", strings.Join(clashes, ", ")), 409)
