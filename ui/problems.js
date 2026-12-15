@@ -160,6 +160,8 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     all() { return visible([...entries.values()].flatMap(entry => entry.problems)).sort((a, b) => a.context.localeCompare(b.context) || bySeverity(a, b)); },
     // The counts are of incidents, the rows Problems shows: a workload and the pods that explain it are one.
     countsFor(context) { return counts(groupProblems(visible(entries.get(context)?.problems || []))); },
+    // Whether the cluster's pods have arrived, so its counts mean something (the Overview tile).
+    ready(context) { return Boolean(entries.get(context)?.raw.has('pods')); },
     totals() { return counts(groupProblems(api.all())); },
     contexts() { return [...entries.keys()]; },
     // The last usage read for a claim of an open cluster, or null.

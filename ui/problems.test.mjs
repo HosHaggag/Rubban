@@ -241,3 +241,18 @@ test('two causes of one workload are snoozed apart; snoozing every cause hides t
   h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-22222', 'ImagePullBackOff')]); h.flush();
   assert.deepEqual(groupProblems(h.store.all()), []);
 });
+
+test('a cluster is ready for the Overview tile once its pods have arrived, not before', () => {
+  const h = harness();
+  assert.equal(h.store.ready('prod'), false, 'no tab, no feeds');
+  h.store.sync(['prod']); h.store.contextRendered('prod');
+  assert.equal(h.store.ready('prod'), false, 'feeds open, nothing arrived: the tile says Loading…, not 0');
+  h.feedFor('prod', 'events').onData([]);
+  assert.equal(h.store.ready('prod'), false);
+  h.feedFor('prod', 'pods').onData([crashing('api')]);
+  h.flush();
+  assert.equal(h.store.ready('prod'), true);
+  assert.deepEqual(h.store.countsFor('prod'), { critical: 1, warning: 0, info: 0 }, 'the tile and the Problems badge read the same counts');
+  h.store.sync([]);
+  assert.equal(h.store.ready('prod'), false, 'closing the last tab forgets it');
+});

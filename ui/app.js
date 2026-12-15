@@ -343,6 +343,7 @@ const problemsStore = createProblemStore({
   onChange: () => problemsChanged(),
 });
 let problemsPageRefresh = null;
+let overviewProblemsRefresh = null;
 hooks.problemsIn = (context, namespace) => problemsStore.all().filter(problem => problem.context === context && problem.namespace === namespace);
 let lastCritical = 0;
 function problemsChanged() {
@@ -357,6 +358,7 @@ function problemsChanged() {
   $('#problems-button').title = count ? `${totals.critical} critical, ${totals.warning} warning${totals.warning === 1 ? '' : 's'} in your open clusters` : 'Problems in your open clusters';
   renderTabs();
   problemsPageRefresh?.();
+  overviewProblemsRefresh?.();
 }
 
 async function openProblem(problem) {
@@ -930,7 +932,7 @@ async function overview() {
   const root = page('Cluster overview', `${state.context} · live health, capacity and consumption across the whole cluster.`, actions(status, roleFilter, button('↻ Refresh', refreshView, 'compact')));
   const data = { nodes: null, pods: null, events: null };
   const errors = new Map();
-  const cardDefs = [['nodes', 'Nodes', '⬡'], ['pods', 'Pods', '▦'], ['cpu', 'CPU in use', '◔'], ['memory', 'Memory in use', '◑'], ['issues', 'Issues', '⚑']];
+  const cardDefs = [['nodes', 'Nodes', '⬡'], ['pods', 'Pods', '▦'], ['cpu', 'CPU in use', '◔'], ['memory', 'Memory in use', '◑'], ['issues', 'Problems', '⚑']];
   const cards = Object.fromEntries(cardDefs.map(([id, label, glyph]) => { const value = el('div', { class: 'card-value', text: '—' }); const detail = el('div', { class: 'card-detail', text: 'Loading…' }); return [id, { node: el('div', { class: 'card' }, el('div', { class: 'card-label' }, label, el('span', { class: 'card-icon', text: glyph })), value, detail), value, detail }]; }));
   const notes = el('div', { class: 'overview-notes' });
   const usagePanel = el('div', { class: 'usage-columns' }, loading());
@@ -955,9 +957,21 @@ async function overview() {
     el('div', { class: 'section-label' }, el('h2', { text: 'Usage over time' })), historyHost,
     el('div', { class: 'two-columns' }, el('div', {}, el('div', { class: 'section-label' }, el('h2', { text: 'Top pods by CPU' })), topCPU), el('div', {}, el('div', { class: 'section-label' }, el('h2', { text: 'Top pods by memory' })), topMemory)),
     el('div', { class: 'section-label' }, el('h2', { text: 'Consumption by namespace' }), el('span', { text: 'Every namespace with running pods' })), namespacesView,
-    el('div', { class: 'section-label' }, el('h2', { text: 'Cluster issues' }), button('All events →', () => openView('events'), 'quiet compact')), issuesView);
+    el('div', { class: 'section-label' }, el('h2', { text: 'Cluster issues' }), el('span', { text: 'Every unhealthy pod and node and every warning event; Problems groups them by cause' }), button('All events →', () => openView('events'), 'quiet compact')), issuesView);
+  // The tile counts what the Problems page and the sidebar badge count (one row per incident, a
+  // workload and the pods that explain it being one), so one cluster never shows two "critical"
+  // numbers; the table below lists every unhealthy pod, node and warning event on its own.
+  const showProblems = () => {
+    if (!problemsStore.ready(state.context)) { setCard('issues', null, 'Loading…'); return; }
+    const found = problemsStore.countsFor(state.context);
+    const total = found.critical + found.warning + found.info;
+    setCard('issues', total, total ? [`${found.critical} critical`, `${found.warning} warning${found.warning === 1 ? '' : 's'}`, found.info ? `${found.info} info` : ''].filter(Boolean).join(' · ') : 'Nothing to look at');
+  };
+  overviewProblemsRefresh = showProblems;
+  signal.addEventListener('abort', () => { if (overviewProblemsRefresh === showProblems) overviewProblemsRefresh = null; }, { once: true });
   const selectedNodes = () => (data.nodes || []).filter(node => roleFilter.value === 'all' || (roleFilter.value === 'control' ? isControlPlane(node) : !isControlPlane(node)));
   const setCard = (id, value, detail) => { cards[id].value.textContent = value === undefined || value === null ? '—' : typeof value === 'number' ? value.toLocaleString() : String(value); cards[id].detail.textContent = detail; };
+  showProblems();
   let historyKey = '';
   function renderHistory(nodes) {
     const key = `${roleFilter.value}:${nodes.length}`;
@@ -1017,12 +1031,8 @@ async function overview() {
       namespacesView.update(namespaceRows(pods));
     }
     if ((nodes || errors.has('nodes')) && pods && events) {
-      const issues = clusterIssues(nodes || [], pods, events);
-      // The three parts add up to the number on the tile.
-      const critical = issues.filter(i => i.level === 'bad').length; const warningEvents = issues.filter(i => i.resource === 'events').length;
-      setCard('issues', issues.length, `${critical} critical · ${issues.length - critical - warningEvents} ${issues.length - critical - warningEvents === 1 ? 'needs' : 'need'} attention · ${warningEvents} warning events`);
-      issuesView.update(issues);
-    } else if (errors.has('events')) setCard('issues', null, 'Could not read the events');
+      issuesView.update(clusterIssues(nodes || [], pods, events));
+    }
     // A cluster that cannot be reached at all gets one clear explanation instead of half-empty panels.
     const fatal = !nodes && !pods ? errors.get('pods') || errors.get('nodes') : null;
     const down = fatal && clusterDown(explainError(fatal, { context: labelFor(state.context) }));
