@@ -231,6 +231,20 @@ func (b *Backend) ServerAt(kubeContext string) (string, <-chan struct{}) {
 	return server, ch
 }
 
+// ServerNow is ServerAt's digest after making sure the kubeconfig has been read once: forwards
+// restored at start need an answer before the first contexts list makes that reading.
+func (b *Backend) ServerNow(ctx context.Context, kubeContext string) string {
+	book := &b.identities
+	book.movedMu.Lock()
+	read := book.servers != nil
+	book.movedMu.Unlock()
+	if !read {
+		b.checkIdentities(ctx, true)
+	}
+	server, _ := b.ServerAt(kubeContext)
+	return server
+}
+
 // FollowServer reports, until ctx ends, whether the server behind kubeContext is another one than
 // when it was called: report(true) when the name comes to mean another cluster (or leaves the
 // kubeconfig), report(false) when it means the first one again. A session that stays connected

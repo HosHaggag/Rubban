@@ -77,7 +77,8 @@ type portForward struct {
 	timer      *time.Timer
 	probe      bool   // check that the local port is free before the first launch (restored forwards)
 	restarting bool   // a manual restart is in progress
-	server     string // the server behind the context name at launch (ServerAt)
+	server     string // the server behind the context name when the user started it (ServerAt)
+	held       bool   // not restarted by itself: the context name now means another server
 }
 
 func (f *portForward) active() bool { return f.status == "starting" || f.status == "ready" }
@@ -208,7 +209,7 @@ func (s *fwdState) viewLocked(f *portForward) fwdView {
 	if !f.startedAt.IsZero() {
 		v.StartedAt = f.startedAt.UTC().Format("2006-01-02T15:04:05.000Z")
 	}
-	if f.active() {
+	if f.active() || f.held {
 		// Marked only while the name means another server than at launch: switched back, it is not.
 		if now, _ := s.b.ServerAt(f.spec.Context); f.server == "" {
 			f.server = now // launched before the first reading of the kubeconfig
@@ -283,6 +284,7 @@ func (s *fwdState) startOrReuse(spec Spec, localPort int, keep, reuse bool) (*po
 		return nil, err
 	}
 	f := &portForward{id: fwdNewID(), spec: spec, localPort: localPort, createdAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), keep: keep}
+	f.server, _ = b.ServerAt(spec.Context)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -312,7 +314,6 @@ func (s *fwdState) launchLocked(f *portForward) {
 	b := s.b
 	f.gen++
 	gen := f.gen
-	f.server, _ = b.ServerAt(f.spec.Context)
 	if f.child != nil {
 		// Never leave a kubectl behind that holds the local port.
 		old := f.child
@@ -444,8 +445,29 @@ func (s *fwdState) autoRestart(f *portForward, gen int) {
 	if s.closed || f.gen != gen || !f.retrying || s.findLocked(f.id) != f {
 		return
 	}
+	// A forward never heals onto another cluster by itself: when the context name now means another
+	// server than the one it was started against, it waits for the user's Restart.
+	if s.holdIfMovedLocked(f) {
+		return
+	}
 	f.restarts++
 	s.launchLocked(f)
+}
+
+// holdIfMovedLocked puts f in an error state that says its context now points at another cluster,
+// when it does, and reports whether it did (requires s.mu). The local port stays closed.
+func (s *fwdState) holdIfMovedLocked(f *portForward) bool {
+	now, _ := s.b.ServerAt(f.spec.Context)
+	if f.server == "" {
+		f.server = now // started before the first reading of the kubeconfig
+	}
+	if now == "" || now == f.server {
+		return false
+	}
+	f.held, f.retrying, f.status = true, false, "error"
+	f.err = fmt.Sprintf("“%s” now points at another cluster than the one this forward was started on, so it was not restarted by itself. Restart to connect to that cluster.", f.spec.Context)
+	f.lastError = lastLine(f.err)
+	return true
 }
 
 // create handles POST /api/forwards.
@@ -558,6 +580,9 @@ func (s *fwdState) restartNow(ctx context.Context, id string) (fwdView, error) {
 	}
 	f.fails = 0
 	f.restarts++
+	// The user's Restart connects to whatever the context name points at now.
+	f.server, _ = s.b.ServerAt(f.spec.Context)
+	f.held = false
 	s.launchLocked(f)
 	return s.viewLocked(f), nil
 }
@@ -572,6 +597,7 @@ type fwdSaved struct {
 	Name       string `json:"name"`
 	LocalPort  int    `json:"localPort"`
 	RemotePort int    `json:"remotePort"`
+	Server     string `json:"server,omitempty"` // digest of the server it was started against (ServerAt)
 }
 
 func (s *fwdState) savePath() string { return filepath.Join(s.b.DataDir(), "forwards.json") }
@@ -589,7 +615,7 @@ func (s *fwdState) persist() {
 	saved := make([]fwdSaved, 0, len(s.list))
 	for _, f := range s.list {
 		if f.keep && f.status != "stopped" {
-			saved = append(saved, fwdSaved{f.id, f.spec.Context, f.spec.Namespace, f.spec.Resource, f.spec.Name, f.localPort, f.spec.RemotePort})
+			saved = append(saved, fwdSaved{f.id, f.spec.Context, f.spec.Namespace, f.spec.Resource, f.spec.Name, f.localPort, f.spec.RemotePort, f.server})
 		}
 	}
 	s.mu.Unlock()
@@ -615,6 +641,15 @@ func (s *fwdState) restore() {
 	if json.Unmarshal(data, &saved) != nil {
 		return
 	}
+	// What each context points at now, read before taking the lock (it may run kubectl once).
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	servers := map[string]string{}
+	for _, item := range saved {
+		if _, ok := servers[item.Context]; !ok && item.Server != "" {
+			servers[item.Context] = s.b.ServerNow(ctx, item.Context)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -625,8 +660,15 @@ func (s *fwdState) restore() {
 		if validFwdSaved(item) != nil || s.findLocked(item.ID) != nil {
 			continue
 		}
-		f := &portForward{id: item.ID, spec: spec, localPort: item.LocalPort, createdAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), keep: true, probe: true}
+		f := &portForward{id: item.ID, spec: spec, localPort: item.LocalPort, createdAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), keep: true, probe: true, server: item.Server}
 		s.list = append(s.list, f)
+		if now := servers[item.Context]; item.Server != "" && now != "" && now != item.Server {
+			s.holdIfMovedLocked(f) // restored only onto the server it was started against
+			continue
+		}
+		if f.server == "" {
+			f.server, _ = s.b.ServerAt(spec.Context)
+		}
 		s.launchLocked(f)
 		f.probe = false
 	}

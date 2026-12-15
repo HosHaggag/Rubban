@@ -600,3 +600,81 @@ func TestForwardIsMarkedWhenItsContextNowMeansAnotherServer(t *testing.T) {
 		t.Fatalf("a restarted forward reaches the new server, got %v", v)
 	}
 }
+
+// T-036: a forward never heals onto another cluster by itself. When its kubectl dies after the
+// context name came to mean another server, it is held in an error state with the mark until the
+// user restarts it; forwards restored at start go back only onto the server they were started on.
+func TestForwardDoesNotHealOntoAnotherServer(t *testing.T) {
+	var serverURL atomic.Value
+	serverURL.Store("https://a")
+	handler := func(args []string, _ server.RunOptions) server.Result {
+		if len(args) >= 2 && args[0] == "config" && args[1] == "view" {
+			return servertest.Out(fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[]}`, serverURL.Load()), 0)
+		}
+		return servertest.Out("", 0)
+	}
+	f, spawner := fwdFixture(t, handler)
+	fwdFast(f)
+	f.Get("/api/contexts")
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18082, "remotePort": 80}).Value["id"].(string)
+	spawner.child(0).say("Forwarding from 127.0.0.1:18082 -> 80\n")
+	saved := fwdSavedList(t, f)
+	if len(saved) != 1 || saved[0]["server"] == nil || saved[0]["server"] == "" {
+		t.Fatalf("the server the forward was started on is not recorded: %v", saved)
+	}
+
+	// A connection drop on the same server heals as before.
+	spawner.child(0).exit(1)
+	fwdWaitFor(t, "the restart on the same server", func() bool { return spawner.count() == 2 })
+	spawner.child(1).say("Forwarding from 127.0.0.1:18082 -> 80\n")
+
+	serverURL.Store("https://b")
+	f.Get("/api/contexts")
+	spawner.child(1).exit(1)
+	time.Sleep(50 * time.Millisecond) // several backoffs of 1 ms
+	if n := spawner.count(); n != 2 {
+		t.Fatalf("the forward healed onto the other server: %d kubectl runs", n)
+	}
+	v := fwdItem(t, f, id)
+	if v["status"] != "error" || v["serverChanged"] != true || v["retrying"] != nil || !strings.Contains(fmt.Sprint(v["error"]), "now points at another cluster") {
+		t.Fatalf("held forward: %v", v)
+	}
+
+	// Rubban starts again with the kubeconfig still on b: the forward is listed, not started.
+	data, _ := os.ReadFile(filepath.Join(f.B.DataDir(), "forwards.json"))
+	g, spawner2 := fwdFixture(t, handler)
+	fwdFast(g)
+	_ = os.MkdirAll(g.B.DataDir(), 0o700)
+	if err := os.WriteFile(filepath.Join(g.B.DataDir(), "forwards.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateOf(g.B).restore()
+	if spawner2.count() != 0 {
+		t.Fatalf("restored onto the other server: %d kubectl runs", spawner2.count())
+	}
+	if v := fwdItem(t, g, id); v["status"] != "error" || v["serverChanged"] != true {
+		t.Fatalf("restored forward: %v", v)
+	}
+	// Back on a, a restart of Rubban restores it.
+	serverURL.Store("https://a")
+	h, spawner3 := fwdFixture(t, handler)
+	fwdFast(h)
+	_ = os.MkdirAll(h.B.DataDir(), 0o700)
+	_ = os.WriteFile(filepath.Join(h.B.DataDir(), "forwards.json"), data, 0o600)
+	stateOf(h.B).restore()
+	if spawner3.count() != 1 {
+		t.Fatalf("not restored on its own server: %d kubectl runs", spawner3.count())
+	}
+
+	// The user's Restart is the explicit choice: it connects to b and the mark goes.
+	serverURL.Store("https://b")
+	if r := f.Post("/api/forwards/"+id+"/restart", map[string]any{}); r.Status != 200 {
+		t.Fatalf("restart %d %v", r.Status, r.Value)
+	}
+	if spawner.count() != 3 {
+		t.Fatalf("restart ran kubectl %d times in all", spawner.count())
+	}
+	if v := fwdItem(t, f, id); v["serverChanged"] != nil || v["status"] != "starting" {
+		t.Fatalf("after Restart: %v", v)
+	}
+}

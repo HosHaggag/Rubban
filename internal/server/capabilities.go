@@ -77,6 +77,7 @@ type Lifecycle interface {
 type Identities interface {
 	ServerAt(kubeContext string) (string, <-chan struct{})
 	FollowServer(ctx context.Context, kubeContext string, report func(moved bool))
+	ServerNow(ctx context.Context, kubeContext string) string
 }
 
 // ArgoCDPresence answers whether a cluster has Argo CD installed.
