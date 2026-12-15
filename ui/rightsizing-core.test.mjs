@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  templateUsage, roundCPU, roundMemory, cpuQuantity, memoryQuantity, percentile, normalizePrices, monthlyCost, formatMoney, formatPrice, podMatchesWorkload,
+  templateUsage, peakMemory, roundCPU, roundMemory, cpuQuantity, memoryQuantity, percentile, normalizePrices, monthlyCost, formatMoney, formatPrice, podMatchesWorkload,
   createSampleStore, historyForWorkload, containerResources, recommendContainer, analyzeWorkload, recommendationText,
   strategicPatch, manifestFor, kubectlCommand, totals, byNamespace, largestNode, DEFAULT_PRICES, LAST_APPLIED, CPU_FLOOR, MEMORY_FLOOR,
 } from './rightsizing-core.js';
@@ -285,4 +285,17 @@ test('live usage counts only the template containers; injected sidecars are name
   assert.deepEqual(templateUsage(sample, new Set(['app-15', 'istio-proxy'])), { cpu: 0.35, memory: 300, injected: [] }, 'a declared sidecar is part of the template');
   assert.deepEqual(templateUsage({ cpu: 1, memory: 2 }, new Set(['x'])), { cpu: 1, memory: 2, injected: [] }, 'no per-container data: the pod total');
   assert.equal(templateUsage(null, new Set()), null);
+});
+
+test('peakMemory takes the higher of the Prometheus and session peaks, with its source', () => {
+  const MI = 1024 * 1024;
+  const session = new Map([['a', { memory: 100 * MI, since: 1, until: 2 }], ['b', { memory: 300 * MI, since: 1, until: 2 }], ['c', { memory: 50 * MI }]]);
+  const history = new Map([['a', { memory: 400 * MI }], ['b', { memory: 200 * MI }], ['d', { memory: 10 * MI }], ['e', { memory: NaN }]]);
+  const peaks = peakMemory(session, history, 7);
+  assert.deepEqual(peaks.get('a'), { memory: 400 * MI, source: 'prometheus', days: 7 }); // the quiet session missed the weekly peak
+  assert.deepEqual(peaks.get('b'), { memory: 300 * MI, source: 'session', since: 1, until: 2 });
+  assert.equal(peaks.get('c').source, 'session');
+  assert.equal(peaks.get('d').source, 'prometheus');
+  assert.equal(peaks.has('e'), false);
+  assert.equal(peakMemory(null, null).size, 0);
 });

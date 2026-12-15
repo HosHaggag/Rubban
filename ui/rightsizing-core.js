@@ -215,6 +215,18 @@ export function createSampleStore({ maxSamples = 2880, maxAgeMs = 12 * 3600_000 
   };
 }
 
+// The highest memory use known per container, for the Advisor's memory-limit fix: the Prometheus
+// peak (historyForWorkload) or the session's (forWorkload), whichever is higher, with its source.
+export function peakMemory(session, history, days = 7) {
+  const out = new Map();
+  for (const name of new Set([...(session?.keys() || []), ...(history?.keys() || [])])) {
+    const s = session?.get(name); const h = history?.get(name);
+    if (finite(h?.memory) && h.memory > 0 && !(finite(s?.memory) && s.memory > h.memory)) out.set(name, { memory: h.memory, source: 'prometheus', days });
+    else if (finite(s?.memory) && s.memory > 0) out.set(name, { memory: s.memory, source: 'session', since: s.since, until: s.until });
+  }
+  return out;
+}
+
 // Prometheus rows ({ namespace, pod, container, cpu, memory }) folded into a workload's containers:
 // the busiest pod of the window decides, since every pod gets the same request.
 export function historyForWorkload(rows, namespace, kind, name, window) {

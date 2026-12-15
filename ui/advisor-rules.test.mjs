@@ -508,11 +508,12 @@ test('the memory-limit fix never proposes a limit below the use seen', () => {
   // api: 700Mi × 1.5 = 1050Mi, rounded up to 1088Mi, well above the 256Mi request the old fix used.
   assert.deepEqual(patched, { api: '1088Mi', cache: '1Gi' }); // cache: its request is larger than 150Mi; worker is left out
   for (const [name, value] of Object.entries(patched)) assert.ok(parseMemory(value) >= seen.get(name).memory * 1.5, `${name} ${value}`);
-  assert.match(limits.fix, /api: highest use 700 MiB over 20m → 1088Mi/);
-  assert.match(limits.fix, /cache: highest use 100 MiB over 20m, request 1Gi → 1Gi/);
+  assert.match(limits.fix, /api: highest use 700 MiB over 20m \(metrics-server, since Rubban opened the cluster\) → 1088Mi/);
+  assert.match(limits.fix, /cache: highest use 100 MiB over 20m \(metrics-server, since Rubban opened the cluster\), request 1Gi → 1Gi/);
+  assert.match(limits.fix, /can miss the busiest time/);
   assert.match(limits.fix, /No memory usage is known for worker, so the patch leaves it out/);
   // The rule's own text (Advisor's "How to fix") states the method, not numbers.
-  assert.match(RULES.find(r => r.id === 'memory-limit-missing').fix, /1\.5 × the highest use seen .*, or the memory request when that is larger/);
+  assert.match(RULES.find(r => r.id === 'memory-limit-missing').fix, /1\.5 × the highest use seen \(over 7 days from Prometheus.*\), or the memory request when that is larger/);
   // A bare pod cannot be patched: no plan, no usage lookup needed.
   asked.length = 0;
   const bare = analyze(baseObjects({ pods: [{ metadata: { name: 'solo', namespace: 'shop' }, spec: pod, status: { phase: 'Running' } }] }), { memoryUsage });
@@ -524,7 +525,7 @@ test('memoryLimitPlan', () => {
   const MI = 1024 * 1024;
   const plan = memoryLimitPlan([{ name: 'a', resources: {} }, { name: 'b', resources: { requests: { memory: '64Mi' } } }], new Map([['a', { memory: 10 * MI, since: 5, until: 5 }], ['b', { memory: 0 }]]));
   assert.deepEqual([...plan.limits], [['a', '32Mi']]); // 15Mi rounds up to the 32Mi floor
-  assert.match(plan.fix, /a: highest use 10 MiB → 32Mi/); // no window when only one sample time is known
+  assert.match(plan.fix, /a: highest use 10 MiB \(metrics-server, since Rubban opened the cluster\) → 32Mi/); // no window when only one sample time is known
   assert.match(plan.fix, /No memory usage is known for b/); // a zero sample is not a measurement
   assert.deepEqual([...memoryLimitPlan([{ name: 'a' }], null).limits], []);
 });
@@ -546,4 +547,12 @@ test('the liveness fix only probes a port the readiness probe already proves', (
   // Nothing proven at all: no patch.
   const only = goodPod({ containers: [goodContainer('guess', { livenessProbe: undefined, readinessProbe: undefined, ports: [{ containerPort: 8080 }] })] });
   assert.equal(findingOf(analyze(baseObjects({ deployments: [deployment('one', { pod: only })] })), 'liveness-missing').patch, undefined);
+});
+
+test('the memory-limit fix names Prometheus when its 7-day peak is the number used', () => {
+  const MI = 1024 * 1024;
+  const plan = memoryLimitPlan([{ name: 'app', resources: { requests: { memory: '128Mi' } } }], new Map([['app', { memory: 400 * MI, source: 'prometheus', days: 7 }]]));
+  assert.deepEqual([...plan.limits], [['app', '640Mi']]);
+  assert.match(plan.fix, /app: highest use 400 MiB over 7 days \(Prometheus\) → 640Mi/);
+  assert.doesNotMatch(plan.fix, /can miss the busiest time/); // a week of history is not a short window
 });

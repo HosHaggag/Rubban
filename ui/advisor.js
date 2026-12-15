@@ -3,7 +3,7 @@
 // Review → Apply flow (review.js), so nothing changes before the diff has been seen.
 import { $, state, hooks, el, button, badge, info, loading, empty, page, section, task, get, readStore, writeStore, modal, copyButton, link } from './kit.js';
 import { reviewBar } from './review.js';
-import { sessionUsage } from './rightsizing.js';
+import { advisorHistory, peakMemoryFor } from './rightsizing.js';
 import { labelFor, envFor } from './clusterui.js';
 import { RESOURCES, RESOURCE_OPTIONS, CLUSTER_SCOPED, CATEGORIES, SEVERITIES, SCORE_FORMULA, PSS_LEVELS, analyze, scoreOf, objectSummary, pssCounts, filterFindings, groupFindings, fixDocument, patchText, managedBy, toYAML } from './advisor-rules.js';
 
@@ -136,9 +136,11 @@ export function advisorPage({ liveList, showResource }) {
   let result = null; let settled = false; let timer = null;
   let headerSignature = ''; let listSignature = '';
 
-  // Memory use per container, as Rightsizing samples it, for long-running workloads (whose pods are
-  // matched by name); a Job's pods are too short-lived to know.
-  const memoryUsage = s => (['deployments', 'statefulsets', 'daemonsets'].includes(s.resource) ? sessionUsage(context, s.namespace, s.kind, s.name) : null);
+  // Memory use per container as Rightsizing knows it (Prometheus over 7 days, or this session's
+  // samples), for long-running workloads (whose pods are matched by name); a Job's pods are too
+  // short-lived to know.
+  let history = null; // Prometheus, as Rightsizing reads it (null until known or without one)
+  const memoryUsage = s => (['deployments', 'statefulsets', 'daemonsets'].includes(s.resource) ? peakMemoryFor(context, history, s.namespace, s.kind, s.name) : null);
   const recompute = () => {
     timer = null;
     if (signal.aborted) return;
@@ -161,6 +163,7 @@ export function advisorPage({ liveList, showResource }) {
   }
   // New memory samples can turn a memory-limit finding without a value into one with a suggested patch.
   hooks.usage?.onChange(schedule, signal);
+  advisorHistory(context, namespace).then(value => { if (!signal.aborted && value?.rows?.length) { history = value; schedule(); } });
   includeSystem.addEventListener('change', () => { view.includeSystem = includeSystem.checked; writeStore(VIEW_KEY, view); headerSignature = listSignature = ''; recompute(); });
 
   function drawHeader(score, suppressed) {

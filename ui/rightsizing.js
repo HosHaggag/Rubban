@@ -19,8 +19,13 @@ const STATUS_RANK = { under: 0, over: 1, none: 2, ok: 3, nodata: 4 };
 
 // ---- Session samples: every metrics-server refresh of the selected cluster is kept --------------
 const samples = core.createSampleStore();
-// The highest memory use seen per container of a workload this session (the Advisor's memory-limit fix).
-export const sessionUsage = (context, namespace, kind, name) => samples.forWorkload(context, namespace, kind, name);
+// The Advisor's memory-limit fix: per container of a workload, the highest memory use known, from
+// Prometheus over 7 days (history from advisorHistory) or this session's samples, whichever is higher.
+export const advisorHistory = (context, namespace) => loadHistory(context, namespace, false).catch(() => null);
+export function peakMemoryFor(context, history, namespace, kind, name) {
+  const days = history?.days || 7;
+  return core.peakMemory(samples.forWorkload(context, namespace, kind, name), history?.rows ? core.historyForWorkload(history.rows, namespace, kind, name, days * 86400) : null, days);
+}
 export function startRightsizingSampler(usage) {
   usage.onChange(() => { if (state.context) samples.add(state.context, usage.pods); });
 }

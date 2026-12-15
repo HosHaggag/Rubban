@@ -147,9 +147,10 @@ export function podSecurityLevel(pod = {}, podMeta = {}) {
 // applied. The suggestion is the larger of the request and the highest use seen × LIMIT_HEADROOM, and
 // only for containers whose use is known; for the others the user sets the value.
 export const LIMIT_HEADROOM = 1.5;
-// usage: Map(container -> { memory (bytes, highest seen), since, until }) or null when unknown.
+// usage: Map(container -> { memory (bytes, highest seen), source: 'prometheus' with days, or 'session'
+// with since and until }) or null when unknown.
 export function memoryLimitPlan(containers, usage) {
-  const limits = new Map(); const known = []; const unknown = [];
+  const limits = new Map(); const known = []; const unknown = []; let session = false;
   for (const c of containers) {
     const peak = usage?.get(c.name)?.memory;
     if (!(peak > 0)) { unknown.push(c); continue; }
@@ -157,11 +158,12 @@ export function memoryLimitPlan(containers, usage) {
     const value = memoryQuantity(roundMemory(Math.max(request, peak * LIMIT_HEADROOM)));
     limits.set(c.name, value);
     const u = usage.get(c.name);
-    const window = u.until > u.since ? ` over ${formatDuration(u.until - u.since)}` : '';
-    known.push(`${c.name}: highest use ${formatBytes(peak)}${window}${request > peak * LIMIT_HEADROOM ? `, request ${c.resources.requests.memory}` : ''} → ${value}`);
+    const where = u.source === 'prometheus' ? ` over ${u.days || 7} days (Prometheus)` : `${u.until > u.since ? ` over ${formatDuration(u.until - u.since)}` : ''} (metrics-server, since Rubban opened the cluster)`;
+    if (u.source !== 'prometheus') session = true;
+    known.push(`${c.name}: highest use ${formatBytes(peak)}${where}${request > peak * LIMIT_HEADROOM ? `, request ${c.resources.requests.memory}` : ''} → ${value}`);
   }
   const parts = ['Set a memory limit above what the container uses at its busiest: below that, it is killed for running out of memory.'];
-  if (known.length) parts.push(`The suggested limit is ${LIMIT_HEADROOM} × the highest use metrics-server reported while Rubban had this cluster open, or the memory request when that is larger (${known.join('; ')}). Check it against a busy period before you apply it.`);
+  if (known.length) parts.push(`The suggested limit is ${LIMIT_HEADROOM} × the highest use known, or the memory request when that is larger (${known.join('; ')}).${session ? ' A use seen only since Rubban opened the cluster can miss the busiest time: check it against a busy period before you apply it.' : ''}`);
   if (unknown.length) parts.push(`No memory usage is known for ${names(unknown)}, so ${known.length ? 'the patch leaves it out' : 'no value is suggested'}: set the limit yourself, above its use at the busiest time (Metrics or Rightsizing shows it when metrics-server or Prometheus is available).`);
   return { limits, fix: parts.join(' ') };
 }
@@ -522,7 +524,7 @@ export const RULES = [
     } },
   { id: 'memory-limit-missing', category: 'Efficiency', severity: 'warning', title: 'No memory limit', scope: 'workload',
     why: 'A container without a memory limit can use all of the node\'s memory; the kernel then kills processes in other pods.',
-    fix: `Set a memory limit above what the container uses at its busiest: below that, it is killed for running out of memory. The suggested limit is ${LIMIT_HEADROOM} × the highest use seen while Rubban has had the cluster open, or the memory request when that is larger; with no usage known, no value is suggested.`,
+    fix: `Set a memory limit above what the container uses at its busiest: below that, it is killed for running out of memory. The suggested limit is ${LIMIT_HEADROOM} × the highest use seen (over 7 days from Prometheus when the cluster has it, otherwise since Rubban opened the cluster), or the memory request when that is larger; with no usage known, no value is suggested.`,
     applies: () => true,
     check: (s, ctx) => {
       const bad = containersOf(s.pod).filter(c => c.resources?.limits?.memory === undefined);
