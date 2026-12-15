@@ -112,6 +112,13 @@ test('Argo CD applications', () => {
   assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Synced', 'Missing')], ctx())), ['critical:Resources are missing from the cluster']);
   assert.deepEqual(rules(evaluate('applications.argoproj.io', [app('Unknown', 'Unknown')], ctx())), ['info:Health is unknown', 'info:Sync state is unknown']);
   assert.deepEqual(evaluate('applications.argoproj.io', [app('Synced', 'Healthy')], ctx()), []);
+  // U-006: an application that cannot read its repository says so on the second line of its rows.
+  const broken = { ...app('Unknown', 'Missing'), status: { sync: { status: 'Unknown' }, health: { status: 'Missing' }, conditions: [{ type: 'ComparisonError', message: 'rpc error: code = Unknown desc = authentication required' }] } };
+  const rows = evaluate('applications.argoproj.io', [broken], ctx());
+  assert.deepEqual(rows.map(r => r.detail), ['Argo CD: Missing · ComparisonError: rpc error: code = Unknown desc = authentication required', 'Argo CD: sync Unknown · ComparisonError: rpc error: code = Unknown desc = authentication required']);
+  // Argo CD's own health message still comes first; a condition that is not an error is not a cause.
+  const said = { ...broken, status: { ...broken.status, health: { status: 'Missing', message: 'Deployment billing is missing' }, conditions: [{ type: 'SyncWindow', message: 'blocked' }] } };
+  assert.deepEqual(evaluate('applications.argoproj.io', [said], ctx()).map(r => r.detail), ['Argo CD: Missing · Deployment billing is missing', 'Argo CD: sync Unknown']);
 });
 
 test('ids are stable and unknown resources or broken objects are ignored', () => {

@@ -212,12 +212,16 @@ function argoProblems(app, ctx) {
   const sync = app.status?.sync?.status; const health = app.status?.health?.status;
   // A plain title, Argo CD's own word leading the second line, like the other Problems rows.
   const detail = (word, message = '') => [`Argo CD: ${word}`, message].filter(Boolean).join(' · ');
-  const message = app.status?.health?.message || '';
+  // An error condition (ComparisonError: the repository cannot be read, InvalidSpecError, …) is
+  // the cause behind Missing and Unknown: it leads the second line when health says nothing more.
+  const error = (Array.isArray(app.status?.conditions) ? app.status.conditions : []).find(c => /Error$/.test(c?.type || '') && c.message);
+  const cause = error ? `${error.type}: ${error.message}` : '';
+  const message = app.status?.health?.message || cause;
   if (health === 'Degraded') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', 'Application is degraded', detail('Degraded', message)));
   else if (health === 'Missing') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'critical', 'Resources are missing from the cluster', detail('Missing', message)));
   else if (health === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'health', 'info', 'Health is unknown', detail('health Unknown', message)));
   if (sync === 'OutOfSync') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'warning', 'Out of sync with its source', detail('OutOfSync')));
-  else if (sync === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'info', 'Sync state is unknown', detail('sync Unknown')));
+  else if (sync === 'Unknown') out.push(make(ctx, 'applications.argoproj.io', app, 'sync', 'info', 'Sync state is unknown', detail('sync Unknown', cause)));
   return out;
 }
 
