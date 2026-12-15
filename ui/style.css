@@ -54,7 +54,8 @@
 *,*::before,*::after{box-sizing:border-box;animation:none!important;transition:none!important}
 html{scroll-behavior:auto}
 html,body{margin:0;height:100%;background:var(--bg)}
-body{color:var(--text);font:400 12.5px/1.45 var(--font);-webkit-font-smoothing:antialiased;font-feature-settings:'cv11','ss01'}
+/* No contextual alternates: Inter's turn the x in a name such as leaky-app-5d8f7c9b6-k2x7q into a × sign. */
+body{color:var(--text);font:400 12.5px/1.45 var(--font);-webkit-font-smoothing:antialiased;font-feature-settings:'cv11','ss01','calt' 0}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 button:disabled{opacity:.4;cursor:not-allowed}
