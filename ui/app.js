@@ -951,7 +951,8 @@ async function overview() {
   const issuesView = table([], [
     { id: 'level', title: '', render: row => el('span', { class: `issue-dot ${row.level}` }) },
     { id: 'message', title: 'Message', class: 'wrap', locked: true, render: row => row.message, sort: row => row.message },
-    { id: 'object', title: 'Object', render: row => el('span', {}, el('span', { class: 'kind-tag', text: row.kind }), ' ', row.name), sort: row => `${row.kind}/${row.name}` },
+    // The object's name stays whole (it is what you look for); the message wraps instead.
+    { id: 'object', title: 'Object', keep: true, render: row => el('span', {}, el('span', { class: 'kind-tag', text: row.kind }), ' ', row.name), sort: row => `${row.kind}/${row.name}` },
     { id: 'namespace', title: 'Namespace', render: row => row.namespace || '—', sort: row => row.namespace },
     { id: 'age', title: 'Age', render: row => age(row.time), sort: row => -(new Date(row.time).getTime() || 0) },
   ], row => showResource(row.item, row.resource), { id: 'overview:issues', key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, empty: 'No issues: all nodes are ready, no pods are failing and there are no warning events.', placeholder: 'Filter issues…', searchText: row => `${row.message} ${row.kind} ${row.name} ${row.namespace}` });
