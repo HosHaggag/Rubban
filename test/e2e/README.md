@@ -21,6 +21,9 @@ dark theme:
   the `incidents` namespace: the Markdown must hold none of the credentials planted in its env,
   arguments, annotations, events and logs (`fakeapi -print-secret-shapes`). Credentials of open bug
   reports are listed in `KNOWN` in `snapshot.mjs` and printed rather than failed;
+- the rollout card: Restart a Deployment from Ctrl+K and follow it to Complete on the fake server's
+  Deployment controller, then Undo it through the production guard (a wrong name and Escape write
+  nothing) and follow the rollback;
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
@@ -66,6 +69,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
+| `rollout.mjs` | The rollout card: Restart, Complete, Undo through the guard, checked in the request log. |
 | `faults.mjs` | Fault injection on the Pods view: recovery, the Live state, the request rate. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |

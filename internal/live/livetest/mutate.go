@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -81,7 +82,12 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, info resourceInfo
 			send(w, 404, status(404, "NotFound", fmt.Sprintf("%s %q not found", plural, name)))
 			return
 		}
-		patch, err := decode(body)
+		var patch Object
+		if strings.HasPrefix(ctype, "application/json-patch+json") && r.Method == http.MethodPatch {
+			patch, err = applyJSONPatch(current, body)
+		} else {
+			patch, err = decode(body)
+		}
 		if err != nil {
 			send(w, 400, status(400, "BadRequest", err.Error()))
 			return
@@ -89,6 +95,8 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, info resourceInfo
 		var next Object
 		code := 200
 		switch {
+		case strings.HasPrefix(ctype, "application/json-patch+json"):
+			next = patch
 		case r.Method == http.MethodPut:
 			next = patch
 		case !exists: // server-side apply creates
@@ -99,6 +107,11 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, info resourceInfo
 		if meta, _ := next["metadata"].(Object); meta == nil || meta["name"] != name {
 			send(w, 400, status(400, "BadRequest", "the name in the body does not match the URL"))
 			return
+		}
+		// The API server counts spec changes in metadata.generation, in the same write.
+		if exists && current["spec"] != nil && !reflect.DeepEqual(current["spec"], next["spec"]) {
+			cm, _ := current["metadata"].(Object)
+			next["metadata"].(Object)["generation"] = intOr(cm["generation"], 1) + 1
 		}
 		typ := "MODIFIED"
 		if code == 201 {
@@ -141,6 +154,9 @@ func (s *Server) finish(w http.ResponseWriter, code int, obj Object, info resour
 	}
 	stored := s.Put(typ, obj)
 	send(w, code, stored)
+	if info.kind == "Deployment" && typ != "DELETED" {
+		go s.rollOut(namespace, fmt.Sprint(meta["name"]))
+	}
 	if info.kind == "Application" && typ != "DELETED" && stored["operation"] != nil {
 		go s.completeArgoOperation(namespace, fmt.Sprint(meta["name"]))
 	}

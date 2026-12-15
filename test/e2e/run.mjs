@@ -20,6 +20,7 @@ import { smokeGitOps } from './gitops.mjs';
 import { smokeFirstLoad } from './firstload.mjs';
 import { smokeSnapshot } from './snapshot.mjs';
 import { smokeFaults } from './faults.mjs';
+import { smokeRollout } from './rollout.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
@@ -77,8 +78,8 @@ try {
   }
   if (results[0]?.uncovered.length) console.log(`incidents with no expected Problems row or Diagnosis yet: ${results[0].uncovered.join(', ')}`);
   code = results.some(r => r.failures.length) ? 1 : 0;
-  if (!args.includes('--no-faults')) {
-    // The same cluster misbehaving: error statuses, dropped watches, 410 Gone, slow and cut lists.
+  {
+    // A fresh browser on the same cluster: the rollout card, then the cluster misbehaving.
     const b = await launch({ theme: 'light', browser });
     try {
       const page = await b.newPage();
@@ -86,11 +87,17 @@ try {
       if (await page.count('.tour-card')) await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
       if (await page.count('.context-choice')) await page.click('.context-choice');
       await sleep(1500);
-      const faults = await smokeFaults(page, { apiUrl: stack.apiUrl });
-      for (const p of page.problems().exceptions) faults.failures.push(`[faults] exception ${p.text.split('\n')[0]}`);
-      console.log(`faults: ${faults.done.length} faults injected, ${faults.failures.length} failure(s)${faults.done.length ? ` (${faults.done.map(d => `${d.rate}/s, back in ${d.recovered ?? '-'} s`).join('; ')})` : ''}`);
-      for (const f of faults.failures) console.log('  ' + f);
-      if (faults.failures.length) code = 1;
+      const rollout = await smokeRollout(page, { apiUrl: stack.apiUrl });
+      console.log(`rollout card: ${rollout.done.length} steps checked, ${rollout.failures.length} failure(s)`);
+      for (const f of rollout.failures) console.log('  ' + f);
+      if (rollout.failures.length) code = 1;
+      if (!args.includes('--no-faults')) {
+        const faults = await smokeFaults(page, { apiUrl: stack.apiUrl });
+        for (const p of page.problems().exceptions) faults.failures.push(`[faults] exception ${p.text.split('\n')[0]}`);
+        console.log(`faults: ${faults.done.length} faults injected, ${faults.failures.length} failure(s)${faults.done.length ? ` (${faults.done.map(d => `${d.rate}/s, back in ${d.recovered ?? '-'} s`).join('; ')})` : ''}`);
+        for (const f of faults.failures) console.log('  ' + f);
+        if (faults.failures.length) code = 1;
+      }
     } finally { await b.close(); }
   }
   stack.stop(); stack = null;

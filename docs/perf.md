@@ -91,7 +91,10 @@ the connection closes), `clear=1`. `GET` says what is active. A status fault app
 requests; add `drop=1` so open watches have to reconnect into it. Control requests are not recorded
 in `/_fakeapi/requests`.
 
-Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
+Deployments roll out like on a real cluster: a write that changes the pod template (a restart, an
+image change, `kubectl rollout undo`, which sends a JSON patch) makes the matching or a new
+ReplicaSet the next revision and replaces the old pods one by one (0.7 s each) with ready pods of
+the new template; a scale or a label change rolls nothing. Writes work as kubectl expects, so the YAML editor's Review → Apply, scale, delete and `kubectl
 apply`/`diff` can be tried against it: create, replace, merge and strategic merge patches (lists of
 named items merged by name), server-side apply, delete, `dryRun=All`, aggregated discovery with its
 media type, and an OpenAPI v3 index that declares server-side field validation (there is no schema,
