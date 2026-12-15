@@ -1,7 +1,9 @@
 package helm_test
 
 import (
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -266,5 +268,82 @@ func TestHelmOutputCombinesStdoutAndStderr(t *testing.T) {
 	res := x.Post("/api/helm", map[string]any{"action": "uninstall", "context": "dev", "name": "web"})
 	if res.Value["output"] != "out\nwarn\n" {
 		t.Fatalf("%s", res.Raw)
+	}
+}
+
+// Every Helm command for a cluster names that cluster exactly once, as --kube-context, and a value
+// from the client that looks like a flag either stays inside its own argument or is refused before
+// helm runs. A stray `--kubeconfig`, `--post-renderer` (which runs a program) or second
+// `--kube-context` would send the command elsewhere or run something.
+func TestHelmContextIsAlwaysExplicitAndValuesNeverBecomeFlags(t *testing.T) {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		if c.Args[0] == "history" || c.Args[0] == "list" || (len(c.Args) > 1 && c.Args[1] == "list") {
+			return servertest.Out([]any{}, 0)
+		}
+		return server.Result{Stdout: "ok"}
+	})
+	const ctx = "prod eu --kubeconfig=/tmp/other"
+	clusterCalls := []func(){
+		func() { x.Get("/api/helm?context=" + url.QueryEscape(ctx) + "&namespace=*") },
+		func() { x.Get("/api/helm/release?context=" + url.QueryEscape(ctx) + "&namespace=apps&name=web") },
+		func() {
+			x.Post("/api/helm", map[string]any{"action": "upgrade", "context": ctx, "namespace": "apps", "name": "web", "chart": "stable/web", "version": "1.0 --post-renderer=/bin/sh"})
+		},
+		func() {
+			x.Post("/api/helm", map[string]any{"action": "uninstall", "context": ctx, "namespace": "apps", "name": "web"})
+		},
+		func() {
+			x.Post("/api/helm", map[string]any{"action": "rollback", "context": ctx, "namespace": "apps", "name": "web", "revision": 2})
+		},
+	}
+	known := []string{"--kube-context=", "--namespace=", "--version=", "--values=", "--output=", "--max=", "--all", "--all-namespaces", "--deployed", "--failed", "--pending", "--superseded", "--uninstalled", "--uninstalling"}
+	for i, call := range clusterCalls {
+		before := len(x.Commands())
+		call()
+		calls := x.Commands()[before:]
+		for _, c := range calls {
+			if c.Args[0] == "repo" {
+				continue
+			}
+			contexts := 0
+			for _, a := range c.Args {
+				if strings.HasPrefix(a, "--kube-context") {
+					contexts++
+					if a != "--kube-context="+ctx {
+						t.Errorf("call %d: %q", i, a)
+					}
+				}
+				if strings.HasPrefix(a, "-") && !slices.ContainsFunc(known, func(k string) bool { return a == k || (strings.HasSuffix(k, "=") && strings.HasPrefix(a, k)) }) {
+					t.Errorf("call %d: unexpected flag %q in %v", i, a, c.Args)
+				}
+			}
+			if contexts != 1 {
+				t.Errorf("call %d names the cluster %d times: %v", i, contexts, c.Args)
+			}
+		}
+		if len(calls) == 0 {
+			t.Errorf("call %d ran nothing", i)
+		}
+	}
+	// Names, charts and namespaces that start like a flag are refused before helm runs.
+	before := len(x.Commands())
+	for name, body := range map[string]map[string]any{
+		"flag as release":   {"action": "uninstall", "context": "dev", "name": "--post-renderer=/bin/sh"},
+		"flag as chart":     {"action": "install", "context": "dev", "name": "web", "chart": "--post-renderer=/bin/sh"},
+		"absolute chart":    {"action": "install", "context": "dev", "name": "web", "chart": "/etc/charts/web"},
+		"drive chart":       {"action": "install", "context": "dev", "name": "web", "chart": `C:\charts\web`},
+		"flag as namespace": {"action": "uninstall", "context": "dev", "namespace": "--all-namespaces", "name": "web"},
+		"flag as repo":      {"action": "repo-remove", "repo": "--debug"},
+		"no context":        {"action": "uninstall", "namespace": "apps", "name": "web"},
+	} {
+		if r := x.Post("/api/helm", body); r.Status != 400 {
+			t.Errorf("%s: status %d %s", name, r.Status, r.Raw)
+		}
+	}
+	if r := x.Get("/api/helm/release?context=dev&namespace=apps&name=--all"); r.Status != 400 {
+		t.Errorf("flag as release name in details: %d", r.Status)
+	}
+	if got := x.Commands()[before:]; len(got) != 0 {
+		t.Fatalf("helm ran for a refused request: %v", got)
 	}
 }
