@@ -19,3 +19,10 @@ test('pods: a waiting reason wins, then not-ready containers, then the phase', (
   assert.deepEqual(statusOf(pod('Running', [{ ready: true, state: { running: {} } }])), ['Running', 'good']);
   assert.deepEqual(statusOf({ metadata: { deletionTimestamp: '2026-12-15T00:00:00Z' }, status: { phase: 'Running' } }), ['Terminating', 'warn']);
 });
+
+test('an Argo CD application: Degraded and Missing in red, Progressing in amber', () => {
+  assert.deepEqual(statusOf({ status: { health: { status: 'Degraded' } } }), ['Degraded', 'bad']);
+  assert.deepEqual(statusOf({ status: { health: { status: 'Missing' } } }), ['Missing', 'bad']);
+  assert.deepEqual(statusOf({ status: { health: { status: 'Progressing' } } }), ['Progressing', 'warn']);
+  assert.deepEqual(statusOf({ status: { health: { status: 'Healthy' } } }), ['Healthy', 'good']);
+});

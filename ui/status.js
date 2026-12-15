@@ -16,6 +16,7 @@ export function statusOf(item) {
   if (ready && ready.type === 'Ready' && item.status?.nodeInfo) return ready.status === 'True' ? ['Ready', 'good'] : [ready.status === 'Unknown' ? 'NotReady · no heartbeat' : 'NotReady', 'bad'];
   if (ready) return [ready.status === 'True' ? 'Ready' : ready.reason || 'Not ready', ready.status === 'True' ? 'good' : 'warn'];
   if (item.spec?.suspend) return ['Suspended', 'warn'];
-  if (item.status?.health?.status) return [item.status.health.status, item.status.health.status === 'Healthy' ? 'good' : 'warn'];
+  // Argo CD's health: Degraded and Missing are red, as in its Health badge and on Problems.
+  if (item.status?.health?.status) { const health = item.status.health.status; return [health, health === 'Healthy' ? 'good' : ['Degraded', 'Missing'].includes(health) ? 'bad' : 'warn']; }
   return ['—', ''];
 }
