@@ -750,14 +750,19 @@ input.narrow{width:70px;padding:4px 8px}
 .icon-grid button{width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center}
 .icon-grid button.selected{border-color:var(--accent);background:var(--accent-soft)}
 .color-swatches{display:flex;align-items:center;gap:4px}
+/* On a narrow window the table scrolls sideways rather than cutting off Access and Remove import. */
+.cluster-table-wrap{overflow-x:auto}
 .swatch-button{width:16px;height:16px;padding:0;border-radius:50%;border:1px solid var(--line-strong)}
 .swatch-button.selected{outline:2px solid var(--accent);outline-offset:1px}
 .color-swatches input[type=color]{width:24px;height:22px;padding:0;border:0;background:none}
 .guard-dialog{width:min(460px,92vw);padding:16px}
 @media (max-width:900px){.import-grid{grid-template-columns:1fr}}
 .context-choice>.badge{font-size:10.5px;flex:none}
-.cluster-table input:not([type]),.cluster-table input[type=text]{width:100%;min-width:220px}
+.cluster-table input:not([type]),.cluster-table input[type=text]{width:100%;min-width:160px}
 .cluster-table select{min-width:150px}
+/* A long "runs …" mark wraps inside its cell instead of pushing Access and Remove import off the page. */
+.cluster-table td .badge{white-space:normal}
+.cluster-table td:nth-child(6){min-width:150px}
 
 /* Updates */
 .update-arrow{font-size:15px;line-height:1;color:var(--accent-text)}

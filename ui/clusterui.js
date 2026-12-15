@@ -195,7 +195,7 @@ export async function clustersPage() {
       el('div', {}, el('strong', { text: `“${entry.name}” is not loaded. ` }), entry.problem,
         ' It stays out of your cluster list until you remove it and import a corrected file.'),
       button('Remove import', task(async () => { await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences'); await hooks.reloadContexts(); toast('Import removed.'); hooks.openView('clusters'); }), 'compact danger')));
-    body.replaceChildren(...[...runs, ...leftOut, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows)), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
+    body.replaceChildren(...[...runs, ...leftOut, el('div', { class: 'cluster-table-wrap' }, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows))), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
   };
   draw();
   root.append(panel('Your clusters', body, button('↻ Reload', task(async () => { await hooks.reloadContexts(); hooks.openView('clusters'); }), 'compact')), el('div', { style: 'height:14px' }), importPanels(() => hooks.openView('clusters')));
