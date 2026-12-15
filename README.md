@@ -57,7 +57,7 @@ Open an unhealthy pod or workload and its details start with a **Diagnosis**: wh
 
 ### What runs where
 
-The **Fleet** view lines up the clusters you have open: a column per cluster, a row per workload, the image tag and ready replicas in each cell. Rows that run different images in prod and staging are marked **drift**, rows that exist in only some clusters **missing**, and replica-only differences **scale differs**, with a count per cluster pair on top. Helm releases and Argo CD applications get their own sections. A cell opens the object in its cluster; **Compare…** opens the two YAMLs side by side.
+The **Fleet** view lines up the clusters you have open: a column per cluster, a row per workload, the image tag and ready replicas in each cell. Rows that run different images in prod and staging are marked **drift**, rows that exist in only some clusters **missing** (with where: "in staging"), and replica-only differences **scale differs**, with a count per cluster pair on top. Helm releases and Argo CD applications get their own sections. A cell opens the object in its cluster; **Compare…** opens the two YAMLs side by side.
 
 ### A whole workload's logs
 
@@ -80,7 +80,7 @@ CPU and memory are shown for pods, workloads, namespaces and nodes against their
 ### Everything else
 
 - **Live views of every kind.** Each kind gets its own columns and details, kept up to date over a per-cluster watch connection.
-- **Fast on big clusters.** Lists of thousands of pods open in well under a second: only the rows on screen are drawn, and each list stays in memory for a few minutes after you leave it, so going back to a view is instant. There are no animations.
+- **Fast on big clusters.** Lists of thousands of pods open in well under a second: the first rows appear as soon as the API server sends them, with "2,500 of about 10,000…" in place of the count while the rest arrives, only the rows on screen are drawn, and each list stays in memory for a few minutes after you leave it, so going back to a view is instant. There are no animations.
 - **Tabs like a browser.** Each tab keeps its cluster, namespace and view. **+** or Ctrl+T opens another cluster in a new tab, Ctrl+W closes one and Ctrl+Tab moves between them. Your tabs come back on the next launch.
 - **Cluster switcher.** A searchable switcher (Ctrl+Shift+K) with pinned clusters, and a **Clusters** page to rename a cluster, give it an icon and a colour, and tag it production, staging or development.
 - **Import a kubeconfig.** Paste one or pick a file. Rubban keeps a private copy and never changes your own kubeconfig.
