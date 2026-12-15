@@ -1700,8 +1700,8 @@ async function settingsPage() {
 const SHORTCUTS = () => [
   ['Navigate', [[`${MOD}+K`, 'Command palette: views, resources in every open cluster'], [`${MOD}+Enter`, 'Open a search result in a new tab'], [`${MOD}+Shift+K`, 'Switch the cluster of this tab'], [`${MOD}+1`, 'Cluster overview'], ['/', 'Filter the sidebar'], [`${MOD}+B`, 'Hide or show the sidebar'], ['?', 'Show these shortcuts']]],
   ['Tabs', [[`${MOD}+T`, 'Open a cluster in a new tab'], [`${MOD}+W`, 'Close the tab'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+Shift+Tab', 'Previous tab'], ['Middle-click', 'Close a tab · open a view in a new tab']]],
-  ['Lists and details', [['↑ ↓', 'Previous or next row'], ['PageUp PageDown', 'A screen of rows up or down'], ['Home End', 'First or last row'], ['Enter', 'Open the focused row'], ['Right-click', 'Row actions'], ['↑ ↓ in a menu', 'Previous or next item'], ['Esc', 'Close the details panel or a dialog'], ['← →', 'Move between detail tabs']]],
-  ['Terminal and logs', [[`${MOD}+\``, 'Show or hide the terminal dock']]],
+  ['Lists and details', [['↑ ↓', 'Previous or next row'], ['PageUp PageDown', 'A screen of rows up or down'], ['Home End', 'First or last row'], ['Enter', 'Open the focused row'], ['Right-click', 'Row actions'], ['↑ ↓', 'Previous or next item in a menu'], ['Esc', 'Close the details panel or a dialog'], ['← →', 'Move between detail tabs']]],
+  ['Terminal and logs', [[`${MOD}+\``, 'Show or hide the terminal dock'], ['Enter', 'Next match in the log search'], ['Shift+Enter', 'Previous match in the log search']]],
 ];
 function shortcutList() {
   return el('div', { class: 'shortcut-groups' }, SHORTCUTS().map(([title, rows]) => el('section', { class: 'shortcut-group' }, el('h3', { text: title }), rows.map(([keys, what]) => el('div', { class: 'shortcut-row' }, el('span', {}, keys.split('+').map((key, index) => [index ? '+' : '', el('kbd', { text: key })])), el('span', { text: what }))))));
