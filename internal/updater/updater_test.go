@@ -1097,3 +1097,29 @@ func TestInstallRefusesAVersionThatIsNotNewer(t *testing.T) {
 		t.Fatalf("newer version refused: %v", err)
 	}
 }
+
+// A correctly signed manifest for an older release (a rollback on the release page, or a replayed old
+// manifest and signature) is not offered, and nothing is downloaded for it; a manifest whose version is
+// not a version is an error, not an update.
+func TestOlderOrUnparsableManifestVersionIsNeverOffered(t *testing.T) {
+	older := setup(t, opts{version: "0.11.0", latest: "0.10.9"})
+	if st := older.u.Check(context.Background()); st.Status != StatusUpToDate {
+		t.Fatalf("older release offered: %+v", st)
+	}
+	if _, err := older.u.Download(context.Background()); err == nil || !strings.Contains(err.Error(), "no update to download") {
+		t.Fatalf("download for an older release: %v", err)
+	}
+	for _, r := range older.requests {
+		if !strings.Contains(r.URL.Path, "latest.json") {
+			t.Errorf("fetched %s for an older release", r.URL)
+		}
+	}
+	pre := setup(t, opts{version: "0.11.0", latest: "0.11.0-rc.1"})
+	if st := pre.u.Check(context.Background()); st.Status != StatusUpToDate {
+		t.Fatalf("pre-release of the running version offered: %+v", st)
+	}
+	bad := setup(t, opts{latest: "0.11"})
+	if st := bad.u.Check(context.Background()); st.Status == StatusAvailable {
+		t.Fatalf("unparsable version offered: %+v", st)
+	}
+}
