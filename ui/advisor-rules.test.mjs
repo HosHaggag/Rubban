@@ -576,3 +576,15 @@ test('the memory-limit fix names Prometheus when its 7-day peak is the number us
   assert.match(plan.fix, /app: highest use 400 MiB over 7 days \(Prometheus\) → 640Mi/);
   assert.doesNotMatch(plan.fix, /can miss the busiest time/); // a week of history is not a short window
 });
+
+// D-021: the API server refuses any change to a Job's pod template, so no finding on a Job proposes
+// one; a change to the Job itself (ttlSecondsAfterFinished) still has its patch.
+test('a Job gets no pod template patch, which the API server would refuse', () => {
+  const job = { metadata: { name: 'once', namespace: 'shop' }, spec: { template: { spec: { containers: [{ name: 'x', image: 'x:1', securityContext: { privileged: true } }] } } } };
+  const result = analyze(baseObjects({ jobs: [job] }));
+  assert.ok(result.findings.length > 1);
+  for (const finding of result.findings) {
+    if (finding.patch) assert.equal(finding.patch.spec?.template, undefined, `${finding.rule} patches the pod template`);
+  }
+  assert.deepEqual(findingOf(result, 'job-ttl-missing')?.patch, { spec: { ttlSecondsAfterFinished: 86400 } });
+});

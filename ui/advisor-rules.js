@@ -63,10 +63,11 @@ function subjectsOf(objects) {
   for (const resource of ['deployments', 'statefulsets', 'daemonsets', 'jobs', 'cronjobs']) {
     for (const item of list(objects[resource])) {
       if (meta(item).deletionTimestamp) continue;
-      // A Job a CronJob created is judged through its CronJob.
+      // A Job a CronJob created is judged through its CronJob. A Job's pod template cannot be changed
+      // once it exists, so its findings come without a patch.
       if (resource === 'jobs' && list(meta(item).ownerReferences).some(ref => ref.kind === 'CronJob')) continue;
       const template = POD_PATH[resource].reduce((value, key) => value?.[key], item) || {};
-      out.push({ resource, kind: kindOf(resource), item, namespace: meta(item).namespace || '', name: meta(item).name, pod: template.spec || {}, podMeta: template.metadata || {}, podPath: [...POD_PATH[resource], 'spec'], patchable: true });
+      out.push({ resource, kind: kindOf(resource), item, namespace: meta(item).namespace || '', name: meta(item).name, pod: template.spec || {}, podMeta: template.metadata || {}, podPath: [...POD_PATH[resource], 'spec'], patchable: resource !== 'jobs' });
     }
   }
   for (const pod of list(objects.pods)) {
