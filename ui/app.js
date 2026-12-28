@@ -1,4 +1,38 @@
-import { $, state, hooks, makeForm, modal, el, button, badge, actions, info, loading, toast, task, api, get, post, clusterQuery, targetOf, socketURL, readStore, writeStore, age, statusOf, liveKey, liveStamp, table, page, panel, empty, displayError, dl, link, MOD } from './kit.js';
+import {
+  $,
+  state,
+  hooks,
+  makeForm,
+  modal,
+  el,
+  button,
+  badge,
+  actions,
+  info,
+  loading,
+  toast,
+  task,
+  api,
+  get,
+  post,
+  clusterQuery,
+  targetOf,
+  socketURL,
+  readStore,
+  writeStore,
+  age,
+  statusOf,
+  liveKey,
+  liveStamp,
+  table,
+  page,
+  panel,
+  empty,
+  displayError,
+  dl,
+  link,
+  MOD,
+} from './kit.js';
 import { createUsage, topBy } from './usage.js';
 import { applyTheme, storedTheme, THEMES } from './theme.js';
 import { renderCluster, openSwitcher, clustersPage, importPanels, infoFor, labelFor, envFor } from './clusterui.js';
@@ -319,7 +353,20 @@ function renderTabs() {
     const found = tab.context ? problemsStore.countsFor(tab.context) : { critical: 0, warning: 0 };
     const dot = found.critical ? 'critical' : found.warning ? 'warning' : '';
     const mark = meta ? el('span', { class: `tab-cluster${expired ? ' auth-expired' : ''}`, style: `color:${meta.color}` }, clusterIcon(meta.icon), dot ? el('i', { class: `tab-dot ${dot}` }) : null) : null;
-    const node = button([mark, icon(tab.icon || allNav().find(item => sameView(item, tab))?.icon || allNav().find(item => sameView(item, tab))?.trail?.[0]?.icon || 'overview', 'ui-svg tab-svg'), clustersOpen && meta ? el('span', { class: 'tab-ctx', style: `--ctx:${meta.color}`, text: meta.label }) : null, el('span', { class: 'tab-title', text: tab.title }), tab.context && tab.namespace && tab.namespace !== '*' && tab.section !== 'problems' ? el('span', { class: 'tab-ns', text: tab.namespace }) : null, el('span', { class: 'tab-close', title: `Close tab (${MOD}+W)`, role: 'button', 'aria-label': `Close ${tab.title}`, onclick: event => { event.stopPropagation(); closeTab(tab.id); }, text: '×' })], () => activateTab(tab.id), `tab${state.active === tab.id ? ' active' : ''}`);
+    const view = allNav().find(item => sameView(item, tab));
+    const close = el('span', {
+      class: 'tab-close', title: `Close tab (${MOD}+W)`, role: 'button', 'aria-label': `Close ${tab.title}`,
+      onclick: event => { event.stopPropagation(); closeTab(tab.id); }, text: '×',
+    });
+    const node = button([
+      mark,
+      icon(tab.icon || view?.icon || view?.trail?.[0]?.icon || 'overview', 'ui-svg tab-svg'),
+      clustersOpen && meta ? el('span', { class: 'tab-ctx', style: `--ctx:${meta.color}`, text: meta.label }) : null,
+      el('span', { class: 'tab-title', text: tab.title }),
+      tab.context && tab.namespace && tab.namespace !== '*' && tab.section !== 'problems' ? el('span', { class: 'tab-ns', text: tab.namespace }) : null,
+      close,
+    ], () => activateTab(tab.id), `tab${state.active === tab.id ? ' active' : ''}`);
+    node.dataset.tab = tab.id;
     // The tooltip starts with the tab's own title, which the tab cuts off when space is short.
     node.title = meta ? `${tab.title} · ${meta.label} · ${tab.context}${tab.namespace !== '*' ? ` · ${tab.namespace}` : ''}${expired ? ` — credentials expired${credentials.authOf(tab.context).message ? `: ${credentials.authOf(tab.context).message}` : ''}` : ''}${dot ? ` — ${found.critical ? `${found.critical} critical` : ''}${found.critical && found.warning ? ', ' : ''}${found.warning ? `${found.warning} warning${found.warning === 1 ? '' : 's'}` : ''}` : ''}` : `${tab.title} · no cluster`;
     node.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); closeTab(tab.id); } });
@@ -1948,5 +1995,25 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   else if (tabAction === 'next' || tabAction === 'previous') cycleTab(tabAction === 'previous' ? -1 : 1);
 });
 setupRollouts({ liveList });
-Object.assign(hooks, { signIn: context => signIn(context).catch(error => toast(error.message, true)), openSwitcher: () => openSwitcher(), takeTour, selectContext, newClusterTab, activateTab, reloadContexts, contextsMoved, labelFor, clusterEnv: context => envFor(context || state.context), showResource, openView, render, afterMutation, openLogs, openTerminal, argoMenu, openExternal: openExternalLink, closeDrawer });
+Object.assign(hooks, {
+  signIn: context => signIn(context).catch(error => toast(error.message, true)),
+  openSwitcher: () => openSwitcher(),
+  takeTour,
+  selectContext,
+  newClusterTab,
+  activateTab,
+  reloadContexts,
+  contextsMoved,
+  labelFor,
+  clusterEnv: context => envFor(context || state.context),
+  showResource,
+  openView,
+  render,
+  afterMutation,
+  openLogs,
+  openTerminal,
+  argoMenu,
+  openExternal: openExternalLink,
+  closeDrawer,
+});
 init();
