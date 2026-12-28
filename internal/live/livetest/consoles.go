@@ -1,6 +1,7 @@
 package livetest
 
 import (
+	"bytes"
 	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
@@ -66,8 +67,9 @@ var queuesPage []byte
 var queuesScript []byte
 
 // QueueConsole stands in for the RabbitMQ management console: a page whose script signs in, keeps
-// the login in the browser and asks a JSON API for its numbers (see consoles/queues.js).
-func QueueConsole(user, password string) http.Handler {
+// the login in the browser and asks a JSON API for its numbers (see consoles/queues.js). Its script
+// takes the sign-in form over only after late; until then the browser itself would send the form.
+func QueueConsole(user, password string, late time.Duration) http.Handler {
 	var mu sync.Mutex
 	asked, consumers := 0, 0
 	messages := func() int {
@@ -90,7 +92,7 @@ func QueueConsole(user, password string) http.Handler {
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("Content-Security-Policy", "script-src 'self' 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'")
 		w.Header().Set("X-Frame-Options", "DENY")
-		_, _ = w.Write(queuesPage)
+		_, _ = w.Write(bytes.ReplaceAll(queuesPage, []byte("@LATE@"), strconv.AppendInt(nil, late.Milliseconds(), 10)))
 	})
 	mux.HandleFunc("GET /js/queues.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -208,6 +210,7 @@ func FormConsole(title, user, password string) http.Handler {
 type RabbitMQ struct {
 	Namespace, Name, User, Password string
 	Operator                        bool
+	Late                            time.Duration // see QueueConsole
 }
 
 // Pod is the instance's only pod, which serves its console on ConsolePort.
@@ -219,7 +222,7 @@ const ConsolePort = 15672
 // RabbitMQs are the instances SeedRabbitMQ adds.
 var RabbitMQs = []RabbitMQ{
 	{Namespace: "mq", Name: "orders-mq", User: "default_user_orders", Password: "orders-mq-pass", Operator: true},
-	{Namespace: "billing", Name: "billing-mq", User: "billing", Password: "billing-mq-pass"},
+	{Namespace: "billing", Name: "billing-mq", User: "billing", Password: "billing-mq-pass", Late: 400 * time.Millisecond},
 }
 
 // SeedRabbitMQ adds the namespaces, a StatefulSet, a pod, a Service and the login Secret of each
@@ -273,6 +276,6 @@ func SeedRabbitMQ(s *Server, now time.Time) {
 		encoded := func(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
 		s.seed(Object{"kind": "Secret", "apiVersion": "v1", "type": "Opaque", "metadata": meta("secret", secret, nil),
 			"data": Object{userKey: encoded(q.User), passwordKey: encoded(q.Password)}})
-		s.ServePod(q.Namespace, q.Pod(), ConsolePort, QueueConsole(q.User, q.Password))
+		s.ServePod(q.Namespace, q.Pod(), ConsolePort, QueueConsole(q.User, q.Password, q.Late))
 	}
 }

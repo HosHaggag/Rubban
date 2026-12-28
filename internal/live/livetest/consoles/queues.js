@@ -8,8 +8,8 @@
 //     other error stops the refresh for good, and after 200 of them the page loads itself again;
 //   - at the start it compares the server's version with the one it knows and loads itself again when
 //     they differ, which a failed answer does too;
-//   - the sign-in form is on screen before anything handles it, and sent by the browser itself it
-//     would put the password into the address;
+//   - the sign-in form can be on screen before anything handles it (a late page), and sent by the
+//     browser itself it puts the password into the address;
 //   - #/users has a form with fields named like those of the sign-in form.
 'use strict';
 var timer = null;
@@ -113,10 +113,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const version = String(askNow('/version'));
   if (stored('version') !== version) { store('version', version); location.reload(); return; }
   drawSignIn();
-  if (signedIn()) start();
-  // Whoever is quicker than this sends the form past the page.
-  setTimeout(() => document.body.addEventListener('submit', event => {
+  const listen = () => document.body.addEventListener('submit', event => {
     event.preventDefault();
     forms[event.target.getAttribute('action')]?.(event.target.elements);
-  }), 400);
+  });
+  // Whoever is quicker than a late page sends the form past it.
+  const late = Number(document.body.dataset.late);
+  if (late) setTimeout(listen, late); else listen();
+  if (signedIn()) start();
 });

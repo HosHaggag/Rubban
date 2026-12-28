@@ -89,7 +89,7 @@ func TestChurnLeavesTheRabbitMQNamespacesAlone(t *testing.T) {
 }
 
 func TestQueueConsoleAnswersItsLoginOnly(t *testing.T) {
-	console := httptest.NewServer(QueueConsole("u", "p"))
+	console := httptest.NewServer(QueueConsole("u", "p", 0))
 	defer console.Close()
 	ask := func(user, password, path string) (int, string) {
 		req, _ := http.NewRequest("GET", console.URL+path, nil)
