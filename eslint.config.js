@@ -12,4 +12,5 @@ module.exports = [
   { files: ['ui/**/*.test.mjs'], languageOptions: { globals: globals.node } },
   { files: ['scripts/**/*.mjs'], languageOptions: { sourceType: 'module', globals: globals.node } },
   { files: ['test/**/*.mjs'], languageOptions: { sourceType: 'module', globals: globals.node } },
+  { files: ['internal/**/*.js'], languageOptions: { sourceType: 'script', globals: globals.browser } },
 ];

@@ -18,8 +18,8 @@ replica count, a failed Job of a CronJob, a pending volume claim, and metrics-se
 and nodes, and it answers the access reviews the Settings access check sends (allowed, for a fixed
 user). `-pods-only` serves the pods alone, as before. Pod logs are served too
 (tail, timestamps, previous for the crash-looping pods, follow with a line a second; one pod in fifty
-logs two thousand long lines with Arabic text). Not served: Helm releases, Argo CD,
-RabbitMQ, Prometheus and exec, so those views show their "not available" states.
+logs two thousand long lines with Arabic text). Helm releases, Argo CD, RabbitMQ and Prometheus are
+served only with their flags below, so without them those views show their "not available" states.
 
 ### Two clusters
 
@@ -89,6 +89,17 @@ current usage, and the history query answers 9 days, or what `-prometheus-histor
 shows Rightsizing with less history than its 7-day window). Other series names answer an empty
 result, as a Prometheus without them does. The Metrics & monitoring page, every Metrics tab and
 Rightsizing's 7-day history can be seen with it.
+
+### Consoles (`-consoles`)
+
+`-consoles` adds two RabbitMQ instances, `orders-mq` in `mq` (the shape of the Cluster Operator, its
+login in `orders-mq-default-user`) and `billing-mq` in `billing` (the login through the container's
+environment). Behind their management port, through `kubectl port-forward`, answers a hand-written
+page that keeps its login, refreshes and reloads itself the way RabbitMQ's does
+(`livetest.QueueConsole`), so an embedded console can be tried without a RabbitMQ. A Go test puts any
+handler behind a pod's port with `Server.ServePod`; `livetest.FormConsole` is a second console, whose
+server signs in with a form post and a cookie. What reaches such a handler is in the request log as
+`/_fakeapi/pods/<namespace>/<pod>:<port>/<path>`.
 
 ### Credentials (`-tls`, `-token`)
 

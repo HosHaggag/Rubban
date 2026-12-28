@@ -134,7 +134,8 @@ func Churn(ctx context.Context, s *Server, kind string, perSecond int) {
 			if o["kind"] != kind {
 				continue
 			}
-			if meta, _ := o["metadata"].(Object); meta["namespace"] == IncidentsNamespace {
+			meta, _ := o["metadata"].(Object)
+			if ns, _ := meta["namespace"].(string); ns == IncidentsNamespace || s.still[ns] {
 				continue // the incidents keep the exact state they show
 			}
 			n++
@@ -148,6 +149,16 @@ func Churn(ctx context.Context, s *Server, kind string, perSecond int) {
 		}
 		s.Put("MODIFIED", Modified(pick, rand.IntN(2) == 0)) // #nosec G404
 	}
+}
+
+// keepStill makes Churn leave a namespace alone: what is seeded there keeps the state it shows.
+func (s *Server) keepStill(namespace string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.still == nil {
+		s.still = map[string]bool{}
+	}
+	s.still[namespace] = true
 }
 
 func copyObject(o Object) Object {

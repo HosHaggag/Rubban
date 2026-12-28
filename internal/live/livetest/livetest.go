@@ -97,6 +97,8 @@ type Server struct {
 	faults          faults                     // injected through FaultsPath
 	sessions        map[int]context.CancelFunc // open exec, attach and port-forward connections (CutSessions)
 	sessionSeq      int
+	podHTTP         map[string]http.Handler // namespace/pod:port -> what answers there (ServePod)
+	still           map[string]bool         // namespaces the churn leaves alone (keepStill)
 }
 
 // New starts the server on a random loopback port.
@@ -200,14 +202,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.record(r.Method, r.URL.Path+rawSuffix(r))
 	s.mu.Lock()
-	s.reqSeq++
-	s.requests = append(s.requests, r.URL.Path+rawSuffix(r))
-	s.reqLog = append(s.reqLog, Recorded{N: s.reqSeq, Method: r.Method, Path: r.URL.Path + rawSuffix(r)})
-	if len(s.requests) > maxRequests { // bounded, so a server that runs all night stays small
-		s.requests = append([]string(nil), s.requests[len(s.requests)-maxRequests/2:]...)
-		s.reqLog = append([]Recorded(nil), s.reqLog[len(s.reqLog)-maxRequests/2:]...)
-	}
 	legacy := s.legacy
 	token := s.token
 	s.mu.Unlock()

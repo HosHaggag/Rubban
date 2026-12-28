@@ -23,8 +23,8 @@ import (
 // GET …/pods/<name>/portforward with the subprotocol "SPDY/3.1+portforward.k8s.io", inside which the
 // client speaks SPDY/3.1 as it would to a kubelet. Per connection to the local port, kubectl opens
 // an error stream and a data stream (headers streamtype, port, requestid); the data stream carries
-// the bytes. Behind every port the pod answers HTTP: a request gets "fakeapi <namespace>/<pod>:<port>
-// <method> <path>".
+// the bytes. Behind every port the pod answers HTTP: what ServePod put there, else a request gets
+// "fakeapi <namespace>/<pod>:<port> <method> <path>".
 //
 // Only what kubectl uses is implemented: SYN_STREAM and SYN_REPLY, DATA with FIN, RST_STREAM, PING
 // and GOAWAY. Flow control is not enforced, as the kubelet's library does not enforce it either.
@@ -59,7 +59,7 @@ func (s *Server) servePortForward(w http.ResponseWriter, r *http.Request, namesp
 	defer s.untrackSession(s.trackSession(cancel))
 	nc := websocket.NetConn(ctx, conn, websocket.MessageBinary)
 	defer nc.Close()
-	session := &spdySession{conn: nc, namespace: namespace, pod: name, streams: map[uint32]*spdyStream{}}
+	session := &spdySession{api: s, conn: nc, namespace: namespace, pod: name, streams: map[uint32]*spdyStream{}}
 	go func() { <-ctx.Done(); _ = nc.Close() }()
 	session.serve()
 }
@@ -77,6 +77,7 @@ const (
 )
 
 type spdySession struct {
+	api            *Server
 	conn           net.Conn
 	namespace, pod string
 
@@ -405,6 +406,10 @@ func (s *spdySession) dialPod(port int) net.Conn {
 			s.mu.Lock()
 			p := s.ports[r.RemoteAddr]
 			s.mu.Unlock()
+			if h := s.api.podHandler(s.namespace, s.pod, p); h != nil {
+				h.ServeHTTP(w, r)
+				return
+			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			fmt.Fprintf(w, "fakeapi %s/%s:%d %s %s\n", s.namespace, s.pod, p, r.Method, r.URL.Path)
 		})}
