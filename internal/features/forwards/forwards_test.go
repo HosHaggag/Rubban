@@ -807,3 +807,24 @@ func TestRestoreHoldsAForwardWhoseServerCannotBeRead(t *testing.T) {
 		t.Fatalf("a forward saved without its server: %d kubectl runs", spawner.count())
 	}
 }
+
+// Restart on a moved forward is the user's choice of the new cluster, and the next start of Rubban
+// keeps to it.
+func TestAForwardRestartedOnAnotherClusterIsRestoredThere(t *testing.T) {
+	var url atomic.Value
+	url.Store("https://a")
+	f, spawner := fwdFixture(t, fwdContexts(&url))
+	fwdFast(f)
+	f.Get("/api/contexts")
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18086, "remotePort": 80}).Value["id"].(string)
+	spawner.child(0).say("Forwarding from 127.0.0.1:18086 -> 80\n")
+	url.Store("https://b")
+	f.Get("/api/contexts")
+	if r := f.Post("/api/forwards/"+id+"/restart", map[string]any{}); r.Status != 200 {
+		t.Fatalf("restart %d %v", r.Status, r.Value)
+	}
+	saved, _ := os.ReadFile(filepath.Join(f.B.DataDir(), "forwards.json"))
+	if _, spawner := fwdRestored(t, saved, fwdContexts(&url)); spawner.count() != 1 {
+		t.Fatalf("restored on the cluster of the Restart: %d kubectl runs", spawner.count())
+	}
+}

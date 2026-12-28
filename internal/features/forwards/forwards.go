@@ -608,18 +608,24 @@ func (s *fwdState) restartNow(ctx context.Context, id string) (fwdView, error) {
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	f.restarting = false
 	if s.closed || s.findLocked(id) != f {
+		s.mu.Unlock()
 		return fwdView{}, apierr.New("Port forward not found", 404)
 	}
 	f.fails = 0
 	f.restarts++
 	// The user's Restart connects to whatever the context name points at now.
+	before := f.server
 	f.server, _ = s.b.ServerAt(f.spec.Context)
 	f.held = false
 	s.launchLocked(f)
-	return s.viewLocked(f), nil
+	view, moved := s.viewLocked(f), f.keep && f.server != before
+	s.mu.Unlock()
+	if moved {
+		s.persist() // the next start of Rubban restores it on the cluster the user chose
+	}
+	return view, nil
 }
 
 // --- persistence ---------------------------------------------------------------------------
