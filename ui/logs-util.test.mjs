@@ -244,6 +244,21 @@ test('the dock text in chunks: the node holding an offset', async () => {
   assert.equal(chunkAt([0], 0), 0);
 });
 
+test('the dock text is cut at line ends only, nothing is lost and no piece grows past its last line', async () => {
+  const { cutLines, CHUNK_APPEND_LIMIT } = await import('./logs-util.js');
+  assert.deepEqual(cutLines('one\ntwo\nthree\nfour\n', 5), ['one\ntwo\n', 'three\n', 'four\n']);
+  assert.deepEqual(cutLines('one\ntwo\n', 4), ['one\n', 'two\n'], 'a line that ends exactly at the size ends the piece');
+  assert.deepEqual(cutLines('\n\n\nx', 2), ['\n\n', '\nx'], 'blank lines stay, an unfinished last line too');
+  assert.deepEqual(cutLines(''), []);
+  // A line longer than the size is never cut: a block of the dock starts and ends with a line.
+  assert.deepEqual(cutLines(`a\n${'b'.repeat(50)}\nc\n`, 10).map(piece => piece.length), [53, 2]);
+  const lines = Array.from({ length: 9000 }, (_, i) => `2026-12-28T10:00:00Z INFO تم تحديث الطلب رقم ${i} للمستخدم ahmed@example.com خلال ${i % 40}ms\n`);
+  const pieces = cutLines(lines.join(''));
+  assert.equal(pieces.join(''), lines.join(''));
+  assert.ok(pieces.every(piece => piece.endsWith('\n')));
+  assert.ok(pieces.slice(0, -1).every(piece => piece.length >= CHUNK_APPEND_LIMIT) && pieces.every(piece => piece.length < CHUNK_APPEND_LIMIT + 120));
+});
+
 test('Copy shown lines copies what is shown: readable JSON when that view is on, raw otherwise (S2)', () => {
   const lines = ['{"ts":"2026-12-15T03:00:00Z","level":"error","msg":"payment failed","order":42}\n', 'plain text line\n'];
   const view = line => readableJson(line, '2026-12-15');

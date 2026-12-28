@@ -44,6 +44,9 @@ dark theme:
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
   fault ending; a 401 says signed out and a 403 on pods says permission, and each comes back with Retry or Try again (`--no-faults` skips it);
+- the log dock (`log-dock`), fed with lines of the scenario's own: with 12,000 lines of Arabic and Latin
+  text in it one more line is drawn at once, its rows and a copied selection are the lines, and copied
+  lines stay preformatted where they are pasted with their formatting;
 - a pod terminal and a port forward (`--no-sessions` skips it, `--sessions-only` runs only it): a
   shell from a pod's row menu shows its prompt and a typed command's output, the pod sees the dock's
   terminal size, and `exit 7` ends the session with "Exited (7)"; a port forward from the same menu

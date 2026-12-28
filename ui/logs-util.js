@@ -303,4 +303,17 @@ export function chunkAt(starts, offset) {
 }
 // Text appended to the last node while it is shorter than this; a new node after.
 export const CHUNK_APPEND_LIMIT = 4096;
+// The text cut into pieces of at least that length, each up to the end of its line. The dock draws every
+// piece as a block of its own: the browser lays a block out again as a whole whenever its text changes,
+// and for lines that mix Arabic or Hebrew with Latin words that takes time in proportion to the square of
+// the block's length (one more line under 16,000 of them: 1.9 s in one block, 6 ms in pieces).
+export function cutLines(text, size = CHUNK_APPEND_LIMIT) {
+  const pieces = [];
+  for (let at = 0; at < text.length;) {
+    const newline = text.indexOf('\n', at + size - 1);
+    const end = newline < 0 ? text.length : newline + 1;
+    pieces.push(text.slice(at, end)); at = end;
+  }
+  return pieces;
+}
 

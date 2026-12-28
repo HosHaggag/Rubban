@@ -470,6 +470,7 @@ td.mono-cell{font-family:var(--mono);font-variant-ligatures:none;font-size:11px;
 .icon-text{padding:3px 6px;font-size:11px}
 .log-output{flex:1;min-height:0;margin:0;padding:8px 14px;overflow:auto;font:11px/1.7 var(--mono);font-variant-ligatures:none;color:var(--cell);white-space:pre;tab-size:4}
 .log-output.wrap{white-space:pre-wrap;word-break:break-word}
+.log-output>pre{margin:0;font:inherit;white-space:inherit}
 ::highlight(rubban-log-match){background-color:color-mix(in srgb,var(--warn) 35%,transparent);color:var(--strong)}
 ::highlight(rubban-log-current){background-color:var(--warn-text);color:var(--on-status)}
 

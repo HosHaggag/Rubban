@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { chunkAt, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
+import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 import { serverChangedText, serverChangedTitle } from './forwards.js';
 
@@ -94,19 +94,29 @@ export function openLogs(target) {
   let containers = [...new Set([...(target.containers || []), ...(target.container && target.container !== '*' ? [target.container] : [])])];
   if (!options.container && target.pod && containers.length === 1) options.container = containers[0];
   if (!options.container && target.pod && containers.length > 1) options.container = target.defaultContainer || containers[0];
-  const output = el('pre', { class: `log-output${options.wrap ? ' wrap' : ''}`, tabindex: '0' });
+  const output = el('div', { class: `log-output${options.wrap ? ' wrap' : ''}`, tabindex: '0' });
   // The text lives in text nodes that are only ever appended to (a small last node grows, then a new one
-  // starts: appending to one big node costs time in proportion to its length); `starts` holds each node's
-  // offset in the whole text, so search and highlights address the text by offset (rangeOf). `lines` is
-  // the raw buffer it is drawn from, so filters and Pause can redraw without asking the cluster again.
-  let textNodes = []; let starts = []; let textLength = 0;
-  const setText = text => { const node = document.createTextNode(text); output.replaceChildren(node); textNodes = [node]; starts = [0]; textLength = text.length; };
+  // starts: appending to one big node costs time in proportion to its length), each in a <pre> that ends
+  // with a line, so a new line lays out the last <pre> and not the whole log (cutLines). A <pre> and not a
+  // <div>: copied lines keep their line breaks where they are pasted as formatted text. `starts` holds
+  // each node's offset in the whole text, so search and highlights address the text by offset (rangeOf).
+  // `lines` is the raw buffer it is drawn from, so filters and Pause can redraw without asking the cluster
+  // again.
+  let textNodes = []; let starts = []; let textLength = 0; let midLine = false;
   const appendText = text => {
-    const last = textNodes[textNodes.length - 1];
-    if (last && last.length < CHUNK_APPEND_LIMIT) last.appendData(text);
-    else { const node = document.createTextNode(text); output.append(node); textNodes.push(node); starts.push(textLength); }
-    textLength += text.length;
+    for (const piece of cutLines(text)) {
+      const last = textNodes[textNodes.length - 1];
+      if (last && last.length < CHUNK_APPEND_LIMIT) last.appendData(piece);
+      else {
+        const node = document.createTextNode(piece);
+        // The rest of a line that came without its newline stays in that line's <pre>.
+        if (midLine) last.parentNode.append(node); else output.append(el('pre', {}, node));
+        textNodes.push(node); starts.push(textLength);
+      }
+      textLength += piece.length; midLine = !piece.endsWith('\n');
+    }
   };
+  const setText = text => { output.replaceChildren(); textNodes = []; starts = []; textLength = 0; midLine = false; appendText(text); };
   const allText = () => textNodes.map(node => node.data).join('');
   const rangeOf = (start, end) => {
     const range = new Range();
@@ -114,7 +124,6 @@ export function openLogs(target) {
     range.setStart(textNodes[from], start - starts[from]); range.setEnd(textNodes[to], end - starts[to]);
     return range;
   };
-  setText('');
   const containerSelect = el('select', { class: 'dock-select', 'aria-label': 'Container' });
   const fillContainers = () => {
     const keep = containerSelect.value;
