@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -430,6 +431,53 @@ func TestRequestJSONStatusMapping(t *testing.T) {
 	_, err = tx.requestJSON(context.Background(), deadURL, "/x", reqOpts{})
 	if e, _ := asError(err); e == nil || e.Status != 502 || !e.ConnectionLost || !strings.HasPrefix(e.Message, "Cluster connection lost:") {
 		t.Fatalf("connection lost %#v", err)
+	}
+}
+
+// cancelAtEnd ends a context as soon as one response body has been read to its end.
+type cancelAtEnd struct {
+	next   http.RoundTripper
+	cancel context.CancelFunc
+}
+
+type bodyAtEnd struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelAtEnd) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.next.RoundTrip(r)
+	if err == nil {
+		resp.Body = bodyAtEnd{resp.Body, c.cancel}
+	}
+	return resp, err
+}
+
+func (b bodyAtEnd) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.cancel()
+	}
+	return n, err
+}
+
+// Ctrl+K drops the request in flight on every key. A list dropped between two pages was returned as
+// if the pages read so far were all of it, and Ctrl+K then searched that part for 20 seconds.
+func TestAListCancelledBetweenTwoPagesIsAnErrorNotAPart(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, name := range []string{"a", "b", "c"} {
+		h.api.Put("ADDED", configMap(name))
+	}
+	h.api.SetPageSize(2)
+	if all, err := h.live.List(context.Background(), "fake", "configmaps", "", ListOptions{}); err != nil || len(listOf(all["items"])) != 3 {
+		t.Fatalf("the whole list: %v %v", all, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.live.tx.client.Transport = cancelAtEnd{h.live.tx.client.Transport, cancel}
+	part, err := h.live.List(ctx, "fake", "configmaps", "", ListOptions{})
+	if e, _ := asError(err); e == nil || !e.Canceled || part != nil {
+		t.Fatalf("a cancelled list answered %d items, error %v", len(listOf(part["items"])), err)
 	}
 }
 

@@ -460,7 +460,7 @@ func routeSearch(b deps, q *server.Request) (any, int, error) {
 	if kinds, err = narrowSearchKinds(kinds, q.Query["kinds"]); err != nil {
 		return nil, 0, err
 	} else if len(kinds) == 0 {
-		return kobj.Obj{"results": []searchEntry{}, "truncated": false}, 200, nil
+		return kobj.Obj{"results": []searchEntry{}, "truncated": false, "failed": []kobj.Obj{}}, 200, nil
 	}
 	lists := make([][]searchEntry, len(kinds))
 	errs := make([]error, len(kinds))
@@ -485,12 +485,30 @@ func routeSearch(b deps, q *server.Request) (any, int, error) {
 			}
 		}
 	}
-	// A kind that cannot be listed (RBAC, a missing CRD) is skipped; nothing to search is an error.
+	// Nothing to search is an error. A kind that failed is named, or its objects would look as if they
+	// did not exist.
 	if failed == len(kinds) {
 		return nil, 0, first
 	}
 	results, truncated := searchEntries(lists, query, int(limit))
-	return kobj.Obj{"results": results, "truncated": truncated}, 200, nil
+	unread := []kobj.Obj{}
+	for i, e := range errs {
+		if e != nil && !leftOut(e) {
+			unread = append(unread, kobj.Obj{"resource": kinds[i].resource, "error": apierr.FirstLine(apierr.ShortError(e))})
+		}
+	}
+	return kobj.Obj{"results": results, "truncated": truncated, "failed": unread}, 200, nil
+}
+
+// leftOut reports a kind the search does without and does not mention: the identity may not list it, or
+// the cluster does not have it. kubectl, which reads the lists when there is no live layer, says so in
+// words only.
+func leftOut(err error) bool {
+	if status := apierr.StatusOf(err); status == 403 || status == 404 {
+		return true
+	}
+	text := err.Error()
+	return strings.Contains(text, "(Forbidden)") || strings.Contains(text, " is forbidden: ") || strings.Contains(text, "doesn't have a resource type")
 }
 
 func init() {

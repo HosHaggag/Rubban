@@ -105,6 +105,8 @@ func scopeOf(t Resource, namespace string) string {
 	return ""
 }
 
+// listAll reads a collection page by page. A context that ends between two pages fails the request for
+// the next one: the pages read so far are never returned as if they were the whole list.
 func (l *Live) listAll(ctx context.Context, lease *Lease, path string, secret bool, fallbackKind string, selectors []kv) (Object, error) {
 	items := []any{}
 	token, resourceVersion := "", ""
@@ -129,8 +131,7 @@ func (l *Live) listAll(ctx context.Context, lease *Lease, path string, secret bo
 		for _, raw := range listOf(page["items"]) {
 			items = append(items, Sanitize(listItem(page, kind, objOf(raw)), secret))
 		}
-		token = strOf(meta["continue"])
-		if token == "" || ctx.Err() != nil {
+		if token = strOf(meta["continue"]); token == "" {
 			break
 		}
 	}

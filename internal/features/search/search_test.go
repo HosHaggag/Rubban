@@ -272,6 +272,34 @@ func TestSearchSkipsKindsItCannotListButReportsTotalFailure(t *testing.T) {
 	}
 }
 
+// During an incident the API server may refuse one list (503, 429, a timeout). "No such pod" would then
+// be wrong, so the answer names the kinds it could not read; kinds the identity may not list, or that
+// the cluster does not have, stay out without a word.
+func TestSearchNamesTheKindsItCouldNotRead(t *testing.T) {
+	h := &searchHandler{fail: map[string]string{
+		"pods":      "Error from server (ServiceUnavailable): the server is currently unable to handle the request",
+		"secrets":   `Error from server (Forbidden): secrets is forbidden: User "x" cannot list resource "secrets" in API group "" at the cluster scope`,
+		"ingresses": `error: the server doesn't have a resource type "ingresses"`,
+	}}
+	f := searchFixture(t, h)
+	res := f.Get("/api/search?context=dev&q=payments-api-1")
+	if got := results(t, res); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	failed, _ := res.Value["failed"].([]any)
+	if len(failed) != 1 {
+		t.Fatalf("failed %v", res.Value["failed"])
+	}
+	if pods := failed[0].(map[string]any); pods["resource"] != "pods" || !strings.Contains(pods["error"].(string), "currently unable to handle the request") {
+		t.Fatalf("failed %v", pods)
+	}
+	delete(h.fail, "pods")
+	res = f.Get("/api/search?context=dev&q=payments-api-1")
+	if got := results(t, res); len(got) != 1 || len(res.Value["failed"].([]any)) != 0 {
+		t.Fatalf("a failed list is not remembered: %s", res.Raw)
+	}
+}
+
 func TestSearchIndexIsKeptForTwentySecondsPerContext(t *testing.T) {
 	h := &searchHandler{}
 	f := searchFixture(t, h)

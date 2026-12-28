@@ -5,7 +5,7 @@ import { $, state, hooks, el, toast, get, post, api, targetOf, confirmAction, re
 import { infoFor, labelFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
 import { applyTheme } from './theme.js';
-import { searchContexts } from './search.js';
+import { searchContexts, notSearched } from './search.js';
 import { restart, scaleDialog, forwardDialog, forwardablePorts, logsFor, shell, cordon, drainDialog, cronJobAction, deleteResource, rollback, workloadSelector } from './ops.js';
 import { parseCommand, suggestVerbs, helpFor, verbSpec, targetKinds, kindsText, rankTargets, matchContexts, matchNamespaces, matchViews, previousRevision, forwardPreset, pickPod, defaultContainer, isDestructive, describeCommand, remember } from './commands.js';
 
@@ -250,11 +250,12 @@ export function createCommandBar(host) {
   async function resolve(intent, input, clusters, kinds, other) {
     const controller = new AbortController(); abort = controller;
     const answers = await Promise.all(clusters.map(context => get('/api/search', { context, q: intent.nameQuery, limit: 50, kinds: kinds ? kinds.join(',') : undefined }, { signal: controller.signal })
-      .then(answer => ({ context, results: answer.results || [] }), failure => ({ context, results: [], error: failure }))));
+      .then(answer => ({ context, results: answer.results || [], failed: answer.failed }), failure => ({ context, results: [], error: failure }))));
     if (controller.signal.aborted) return;
     const ranked = rankTargets(intent, answers, { tabContext: state.context, tabNamespace: state.namespace });
     const destructive = isDestructive(intent);
-    const failures = answers.filter(answer => answer.error && answer.error.name !== 'AbortError').map(answer => note(`${labelFor(answer.context)}: ${answer.error.code === 'credentials' ? 'credentials expired' : answer.error.message}`, 'error'));
+    const failures = answers.filter(answer => answer.error && answer.error.name !== 'AbortError').map(answer => note(`${labelFor(answer.context)}: ${answer.error.code === 'credentials' ? 'credentials expired' : answer.error.message}`, 'error'))
+      .concat(answers.filter(answer => answer.failed?.length).map(answer => note(`${labelFor(answer.context)}: ${notSearched(answer.failed)}`, 'error')));
     const targetRow = (target, choice) => {
       if (intent.verb === 'compare' && target.context === other) return null;
       return row({

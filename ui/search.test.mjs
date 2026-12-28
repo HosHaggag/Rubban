@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { searchContexts, groupByKind, resultDetail, searchable } from './search.js';
+import { searchContexts, groupByKind, resultDetail, searchable, notSearched, nothingFound } from './search.js';
 
 test('every open cluster is searched once, in tab order', () => {
   const tabs = [{ context: 'prod' }, { context: 'staging' }, { context: 'prod' }, { context: '' }];
@@ -29,4 +29,14 @@ test('detail text and the minimum query length', () => {
   assert.equal(searchable('p'), false);
   assert.equal(searchable(' p '), false);
   assert.equal(searchable('pa'), true);
+});
+
+test('kinds that could not be searched are named with the reason, and "nothing found" does not speak for them', () => {
+  assert.equal(notSearched([]), '');
+  assert.equal(notSearched(undefined), '');
+  const error = 'the server is currently unable to handle the request';
+  assert.equal(notSearched([{ resource: 'pods', error }]), `Pods could not be searched: ${error}`);
+  assert.equal(notSearched([{ resource: 'pods', error }, { resource: 'ingresses', error: 'timed out' }]), `Pods and Ingresses could not be searched: ${error}`);
+  assert.equal(nothingFound('web', []), 'No name or app label in this cluster contains “web”.');
+  assert.equal(nothingFound('web', [{ resource: 'pods', error }]), 'No other name or app label in this cluster contains “web”.');
 });

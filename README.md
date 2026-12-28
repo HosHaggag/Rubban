@@ -399,7 +399,7 @@ Rubban acts with *your* Kubernetes identity, so cluster RBAC decides what works.
 | Feature | Kubernetes permissions |
 |---|---|
 | Browse any view | `list` and `watch` on that resource (`get` for details) |
-| Search (Ctrl+K) | `list` on pods, deployments, statefulsets, daemonsets, jobs, cronjobs, services, ingresses, configmaps, secrets, persistentvolumeclaims, namespaces and nodes, in all namespaces; kinds you cannot list are skipped. A Ctrl+K command lists only the kinds its verb works on (`scale` also lists replicasets) and then needs the permission of the action itself, as in the table above |
+| Search (Ctrl+K) | `list` on pods, deployments, statefulsets, daemonsets, jobs, cronjobs, services, ingresses, configmaps, secrets, persistentvolumeclaims, namespaces and nodes, in all namespaces; kinds you cannot list are skipped, and a kind whose list fails for another reason is named above the results. A Ctrl+K command lists only the kinds its verb works on (`scale` also lists replicasets) and then needs the permission of the action itself, as in the table above |
 | Topology map | `list` and `watch` on ingresses, services, deployments, statefulsets, daemonsets, cronjobs, jobs, replicasets, pods, configmaps, secrets, persistentvolumeclaims, horizontalpodautoscalers and poddisruptionbudgets in the namespace; kinds you cannot list are drawn as references but not checked |
 | Live CPU and memory | `metrics.k8s.io` `pods` and `nodes`: `list` |
 | Usage for nodes metrics-server misses | `nodes/proxy`: `get` (kubelet summary through the API server) |
