@@ -14,13 +14,15 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
 
 // A free loopback port. RUBBAN_E2E_PORT_BASE=N takes N, N+1, … instead of any free port, for
-// machines where tests must stay inside a range.
+// machines where tests must stay inside a range; one that is taken (another program's connection may
+// have it for a minute) is skipped.
 let nextPort = Number(process.env.RUBBAN_E2E_PORT_BASE) || 0;
+const lastPort = nextPort + 40;
 function freePort() {
   const wanted = nextPort ? nextPort++ : 0;
   return new Promise((ok, fail) => {
     const server = createServer();
-    server.once('error', fail);
+    server.once('error', error => { if (error.code === 'EADDRINUSE' && wanted && nextPort < lastPort) freePort().then(ok, fail); else fail(error); });
     server.listen(wanted, '127.0.0.1', () => { const { port } = server.address(); server.close(() => ok(port)); });
   });
 }
