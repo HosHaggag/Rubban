@@ -589,7 +589,7 @@ var contentTypes = map[string]string{
 
 func (b *Backend) csp() string {
 	p := b.port.Load()
-	return fmt.Sprintf("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:%d ws://localhost:%d; frame-src http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", p, p)
+	return fmt.Sprintf("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:%d ws://localhost:%d; frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", p, p)
 }
 
 func (b *Backend) serveUI(w http.ResponseWriter, r *http.Request) error {

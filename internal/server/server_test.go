@@ -242,6 +242,13 @@ func TestServesUIWithTokenAndCSP(t *testing.T) {
 	if !strings.Contains(csp, fmt.Sprintf("connect-src 'self' ws://127.0.0.1:%d ws://localhost:%d", port, port)) {
 		t.Fatalf("csp %s", csp)
 	}
+	// A console's frame has the host name the page was opened with; the page's own meta tag must allow both too.
+	page, _ := os.ReadFile("../../ui/index.html")
+	for where, policy := range map[string]string{"header": csp, "meta tag": string(page)} {
+		if !strings.Contains(policy, "frame-src http://127.0.0.1:* http://localhost:*;") {
+			t.Fatalf("%s: %s", where, policy)
+		}
+	}
 	for _, h := range []string{"X-Content-Type-Options", "Referrer-Policy", "Cross-Origin-Resource-Policy", "X-Frame-Options"} {
 		if res.Header.Get(h) == "" {
 			t.Fatalf("missing %s", h)
