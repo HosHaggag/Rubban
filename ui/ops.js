@@ -140,7 +140,7 @@ export function logsFor(selected, options = {}) {
 export const shell = (selected, container) => hooks.openTerminal({ context: selected.context, namespace: selected.namespace, pod: selected.name, container, title: `${selected.name}${container ? ` · ${container}` : ''}` });
 export const attach = (selected, container) => hooks.openTerminal({ context: selected.context, namespace: selected.namespace, pod: selected.name, container, attach: true, title: `Attach ${selected.name}${container ? ` · ${container}` : ''}` });
 export const nodeShell = selected => hooks.openTerminal({ context: selected.context, node: selected.name, image: state.preferences.nodeShellImage || undefined, title: `Node ${selected.name}` });
-export const edit = (item, resource) => hooks.showResource(item, resource, { tab: 'yaml' });
+export const edit = (item, resource, context) => hooks.showResource(item, resource, { tab: 'yaml', context });
 
 // Context menu for a table row (also shown with right click).
 export function rowMenu(resource, item) {
@@ -177,7 +177,7 @@ export function rowMenu(resource, item) {
   if (resource === 'applications.argoproj.io' && hooks.argoMenu) return hooks.argoMenu(item);
   if (resource !== 'events') {
     if (menu.length) menu.push('-');
-    menu.push({ icon: '✎', label: 'Edit', action: () => edit(item, resource) });
+    menu.push({ icon: '✎', label: 'Edit', action: () => edit(item, resource, selected.context) });
     menu.push({ icon: '✕', label: 'Delete', danger: true, action: task(() => deleteResource(selected)) });
   }
   return menu;

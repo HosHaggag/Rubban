@@ -55,6 +55,16 @@ test('a bulk delete keeps its cluster when the tab in front changes half way', a
 
 const menuAction = (menu, label) => menu.find(entry => entry && entry.label === label).action;
 
+test('Edit in a row menu opened on staging names staging after the tab in front moved to production', () => {
+  reset('staging');
+  const opened = [];
+  hooks.showResource = (item, resource, options) => opened.push([resource, item.metadata.name, options.context]);
+  const menu = ops.rowMenu('deployments', { metadata: { name: 'payments', namespace: 'shop' } });
+  state.context = 'prod';
+  menuAction(menu, 'Edit')();
+  assert.deepEqual(opened, [['deployments', 'payments', 'staging']], 'showResource then opens nothing in production');
+});
+
 test('a Helm release menu opened on staging uninstalls on staging after the tab in front moved to production', { timeout: 2000 }, async () => {
   reset('staging');
   const menu = helm.releaseMenu({ name: 'shop', namespace: 'shop', revision: 3 });

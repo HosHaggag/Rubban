@@ -29,6 +29,7 @@ import {
   panel,
   empty,
   displayError,
+  closeMenus,
   dl,
   link,
   MOD,
@@ -874,6 +875,8 @@ function welcome() {
 function toolAvailable(value) { return typeof value === 'object' ? value?.available !== false && Boolean(value?.path || value?.available || value?.version) : Boolean(value); }
 
 async function render() {
+  // An open menu acts on the page, tab and cluster it was opened on: it does not stay over another one.
+  closeMenus();
   state.pageAbort?.abort(); state.pageAbort = new AbortController(); state.pageLive = false;
   const id = ++state.renderId;
   const tab = activeTab();
