@@ -1,6 +1,6 @@
 // Rightsizing: what a workload asks for against what it uses, what that costs and what to change.
 // Pure logic (no DOM, no network): recommendations, classification, cost, the session sample store,
-// the strategic-merge patch, the manifest for the reviewed apply and the equivalent kubectl command.
+// the strategic-merge patch the reviewed apply sends and the equivalent kubectl command.
 // Units: CPU in cores, memory in bytes, prices per vCPU-hour and per GiB-hour.
 
 import { shellArg } from './shell.js';
@@ -22,7 +22,6 @@ const OVER_MIN_MEMORY = 32 * MI;
 const LIMIT_PRESSURE = 0.9;
 // Below this many session samples the p95 is meaningless: the peak is used instead.
 const MIN_SAMPLES_FOR_P95 = 20;
-export const LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration';
 
 export const STATUSES = Object.freeze({
   over: { label: 'Over-provisioned', level: 'warn' },
@@ -396,36 +395,6 @@ function resourcesOf(c) {
 export function strategicPatch(analysis) {
   const containers = analysis.containers.filter(c => c.changed).map(c => ({ name: c.name, resources: resourcesOf(c) }));
   return containers.length ? { spec: { template: { spec: { containers } } } } : null;
-}
-
-// The manifest sent through the reviewed apply (kubectl diff, server dry-run, kubectl apply). kubectl
-// apply merges three ways against the last-applied configuration, so the manifest starts from that
-// configuration when the object has one (only the resources differ, nothing else is removed) and
-// from a bare object naming the containers when it has none (apply then patches just those fields).
-export function manifestFor(live, analysis) {
-  const meta = live?.metadata || {};
-  let base = null;
-  const lastApplied = meta.annotations?.[LAST_APPLIED];
-  if (lastApplied) {
-    try {
-      const parsed = JSON.parse(lastApplied);
-      if (parsed?.kind === live.kind && parsed?.metadata?.name === meta.name) base = parsed;
-    } catch { /* A broken annotation: fall back to the bare object. */ }
-  }
-  if (!base) base = { apiVersion: live.apiVersion, kind: live.kind, metadata: { name: meta.name, namespace: meta.namespace } };
-  const manifest = JSON.parse(JSON.stringify(base));
-  manifest.metadata = { ...(manifest.metadata || {}), name: meta.name, namespace: meta.namespace };
-  manifest.spec ??= {}; manifest.spec.template ??= {}; manifest.spec.template.spec ??= {};
-  const containers = manifest.spec.template.spec.containers ??= [];
-  for (const c of analysis.containers.filter(item => item.changed)) {
-    let target = containers.find(item => item?.name === c.name);
-    if (!target) { target = { name: c.name }; containers.push(target); }
-    const next = resourcesOf(c);
-    target.resources = { ...(target.resources || {}) };
-    if (next.requests) target.resources.requests = { ...(target.resources.requests || {}), ...next.requests };
-    if (next.limits) target.resources.limits = { ...(target.resources.limits || {}), ...next.limits };
-  }
-  return manifest;
 }
 
 // The same change as kubectl commands, one per container (set resources takes one container at a time).

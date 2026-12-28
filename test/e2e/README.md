@@ -35,6 +35,8 @@ dark theme:
   memory and pods for 1 hour and 7 days, a pod's Metrics tab draws its CPU and memory, Rightsizing
   names Prometheus as its 7-day source and shows a container's p95 CPU as the fake's Prometheus
   answers it, and every query goes through the API server's service proxy (`--no-prometheus` skips it);
+- Rightsizing's Apply… on a Deployment whose image and replicas moved since its last `kubectl apply`: the
+  review shows, and Apply changes, its CPU and memory only;
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
@@ -104,4 +106,5 @@ interrupted) it stops the processes it started, with their children, and removes
 | `sessions.mjs` | A pod shell from the dock and a port forward that comes back after the connection drops. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
+| `scenarios/rightsizing.mjs` | Apply… changes the resources and leaves the image and the replicas as they are. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

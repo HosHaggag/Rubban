@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   templateUsage, peakMemory, roundCPU, roundMemory, cpuQuantity, memoryQuantity, percentile, normalizePrices, monthlyCost, formatMoney, formatPrice, podMatchesWorkload,
   createSampleStore, historyForWorkload, containerResources, recommendContainer, analyzeWorkload, recommendationText,
-  strategicPatch, manifestFor, kubectlCommand, totals, byNamespace, largestNode, DEFAULT_PRICES, LAST_APPLIED, CPU_FLOOR, MEMORY_FLOOR,
+  strategicPatch, kubectlCommand, totals, byNamespace, largestNode, DEFAULT_PRICES, CPU_FLOOR, MEMORY_FLOOR,
 } from './rightsizing-core.js';
 
 const Mi = 2 ** 20; const Gi = 2 ** 30;
@@ -227,27 +227,11 @@ test('a multi-container workload takes the worst status and names its containers
   assert.equal(recommendationText(analyzeWorkload(deployment([container('app', { cpu: '50m', memory: '64Mi' })], { usage: new Map([['app', usageOf(0.04, 50 * Mi)]]) }))), 'Keep as is');
 });
 
-test('the patch, the manifest and the kubectl command carry only what changes', () => {
+test('the patch and the kubectl command carry only what changes', () => {
   const a = analyzeWorkload(deployment([container('app', { cpu: '500m', memory: '64Mi' }, { cpu: '1', memory: '128Mi' }), container('proxy', { cpu: '10m', memory: '32Mi' })], { usage: new Map([['app', usageOf(0.05, 50 * Mi)], ['proxy', usageOf(0.005, 20 * Mi)]]) }));
   assert.deepEqual(strategicPatch(a), { spec: { template: { spec: { containers: [{ name: 'app', resources: { requests: { cpu: '60m' } } }] } } } });
   assert.equal(kubectlCommand(a, { context: 'prod eu' }), "kubectl '--context=prod eu' --namespace=shop set resources deployment/cart --containers=app --requests=cpu=60m");
   assert.throws(() => kubectlCommand(a, { context: 'x\u2019; calc; \u2019' }), /Not copied: the context name/);
-  const live = { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'cart', namespace: 'shop', uid: 'u', resourceVersion: '9' }, spec: { replicas: 3, template: { spec: { containers: [{ name: 'app', image: 'x' }] } } } };
-  assert.deepEqual(manifestFor(live, a), { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'cart', namespace: 'shop' }, spec: { template: { spec: { containers: [{ name: 'app', resources: { requests: { cpu: '60m' } } }] } } } });
-});
-
-test('the manifest starts from the last-applied configuration so apply removes nothing', () => {
-  const applied = { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'cart', namespace: 'shop', labels: { app: 'cart' } }, spec: { replicas: 3, selector: { matchLabels: { app: 'cart' } }, template: { metadata: { labels: { app: 'cart' } }, spec: { containers: [{ name: 'app', image: 'cart:1', resources: { requests: { cpu: '500m', memory: '64Mi', 'ephemeral-storage': '1Gi' }, limits: { memory: '128Mi' } } }] } } } };
-  const live = { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'cart', namespace: 'shop', annotations: { [LAST_APPLIED]: JSON.stringify(applied) } } };
-  const a = analyzeWorkload(deployment([container('app', { cpu: '500m', memory: '64Mi' }, { memory: '128Mi' })], { usage: new Map([['app', usageOf(0.05, 50 * Mi)]]) }));
-  const manifest = manifestFor(live, a);
-  const expected = JSON.parse(JSON.stringify(applied));
-  expected.spec.template.spec.containers[0].resources.requests.cpu = '60m';
-  assert.deepEqual(manifest, expected);
-  assert.equal(applied.spec.template.spec.containers[0].resources.requests.cpu, '500m', 'the input is not mutated');
-  // A broken or foreign annotation falls back to the bare object.
-  live.metadata.annotations[LAST_APPLIED] = '{nope';
-  assert.deepEqual(Object.keys(manifestFor(live, a).spec), ['template']);
 });
 
 test('totals and namespace groups add up', () => {

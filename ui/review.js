@@ -2,14 +2,18 @@
 // admission result are shown before anything is applied, and Apply stays disabled until a successful
 // review of exactly the text in the editor.
 import { el, button, post, task, toast, confirmAction, hooks } from './kit.js';
-import { parseUnified, renderUnified, fileCount } from './diff.js';
+import { parseUnified, renderUnified, fileCount, alignRows, foldUnchanged, toUnified } from './diff.js';
 import { runReview } from './review-core.js';
 
 const objectLabel = object => `${object.kind} ${object.name} (${object.created ? 'create' : object.changed ? 'update' : 'unchanged'})`;
 
-// editor: the textarea. target: { context, namespace }. confirmText/confirmName feed the production
-// guard (destructive: ask on production clusters). onApplied runs after a successful apply. Returns the node to place under the editor.
-export function reviewBar({ editor, target, confirmText, confirmName, onApplied, applyClass = 'primary', destructive = false }) {
+// editor: the textarea. target: { context, namespace }. patch: { resource, name } when the text is a
+// strategic-merge patch (JSON) of that object: only what it names changes, where a manifest puts back
+// every field it holds. confirmText/confirmName feed the production guard (destructive: ask on
+// production clusters). onApplied runs after a successful apply. Returns the node to place under the editor.
+export function reviewBar({ editor, target, patch = null, confirmText, confirmName, onApplied, applyClass = 'primary', destructive = false }) {
+  const route = patch ? '/api/patch' : '/api/apply';
+  const bodyOf = text => (patch ? { ...target, ...patch, type: 'strategic', patch: JSON.parse(text) } : { ...target, yaml: text });
   const results = el('div', { class: 'review-result' });
   const applyButton = el('button', { type: 'button', class: applyClass, disabled: true }, 'Apply');
   let reviewed = null; // { yaml, hash, count, objects }
@@ -17,14 +21,16 @@ export function reviewBar({ editor, target, confirmText, confirmName, onApplied,
   const stale = () => { reviewed = null; applyButton.disabled = true; applyButton.textContent = 'Apply'; };
   editor.addEventListener('input', () => { if (reviewed) { stale(); results.prepend(el('div', { class: 'callout info', text: 'The manifest changed since the review. Review it again.' })); } });
 
+  // A manifest's review carries kubectl's diff, a patch's the object before and after it.
+  const linesOf = answer => parseUnified(patch ? (answer.changed ? toUnified(foldUnchanged(alignRows(answer.before, answer.after)), 'now', 'after this change') : '') : answer.diff);
   const show = answer => {
-    const lines = parseUnified(answer.diff);
+    const lines = linesOf(answer);
     const nodes = [];
-    if (answer.error) nodes.push(el('div', { class: 'callout error review-error' }, el('strong', { text: 'The cluster refused this manifest. ' }), el('pre', { class: 'review-error-text', text: answer.error })));
+    if (answer.error) nodes.push(el('div', { class: 'callout error review-error' }, el('strong', { text: `The cluster refused this ${patch ? 'change' : 'manifest'}. ` }), el('pre', { class: 'review-error-text', text: answer.error })));
     if (answer.warnings?.length) nodes.push(el('div', { class: 'callout warn review-warnings' }, answer.warnings.map(text => el('div', { text }))));
     if (answer.objects?.length) nodes.push(el('ul', { class: 'review-objects' }, answer.objects.map(object => el('li', { text: objectLabel(object) }))));
     if (lines.length) nodes.push(renderUnified(lines));
-    else if (!answer.error) nodes.push(el('p', { class: 'muted', text: 'No changes: the cluster already has this manifest.' }));
+    else if (!answer.error) nodes.push(el('p', { class: 'muted', text: patch ? 'No changes: the object already has these values.' : 'No changes: the cluster already has this manifest.' }));
     results.replaceChildren(...nodes);
   };
 
@@ -33,13 +39,13 @@ export function reviewBar({ editor, target, confirmText, confirmName, onApplied,
     if (!yaml.trim()) throw new Error('Enter a YAML manifest first.');
     stale();
     results.replaceChildren(el('p', { class: 'muted', text: 'Asking the cluster what would change…' }));
-    const outcome = await runReview({ yaml, request: text => post('/api/apply/preview', { ...target, yaml: text }, { context: target.context }), current: () => editor.value });
+    const outcome = await runReview({ yaml, request: text => post(`${route}/preview`, bodyOf(text), { context: target.context }), current: () => editor.value });
     if (outcome.kind === 'stale') { results.replaceChildren(el('div', { class: 'callout info', text: 'The manifest changed during the review. Review it again.' })); return; }
     if (outcome.kind === 'error') { results.replaceChildren(el('div', { class: 'callout error review-error' }, el('strong', { text: 'The review failed. ' }), el('pre', { class: 'review-error-text', text: outcome.message }))); return; }
     const answer = outcome.answer;
     show(answer);
     if (!answer.error && answer.changed && answer.previewHash) {
-      const count = fileCount(parseUnified(answer.diff)) || answer.objects?.length || 1;
+      const count = fileCount(linesOf(answer)) || answer.objects?.length || 1;
       reviewed = { yaml, hash: answer.previewHash, count, objects: answer.objects || [] };
       applyButton.disabled = false;
       applyButton.textContent = `Apply ${count} change${count === 1 ? '' : 's'}`;
@@ -52,7 +58,7 @@ export function reviewBar({ editor, target, confirmText, confirmName, onApplied,
     applyButton.disabled = true;
     const { yaml, hash, objects } = reviewed;
     try {
-      const response = await post('/api/apply', { ...target, yaml, previewHash: hash }, { context: target.context });
+      const response = await post(route, { ...bodyOf(yaml), previewHash: hash }, { context: target.context });
       results.replaceChildren(el('pre', { class: 'output', text: response.output }));
       toast('Applied.');
       reviewed = null; applyButton.textContent = 'Apply';

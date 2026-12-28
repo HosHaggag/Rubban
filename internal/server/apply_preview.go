@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -10,12 +11,17 @@ import (
 
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
+	"github.com/HosHaggag/rubban/internal/yamlutil"
 )
 
 // Apply with a review: no YAML reaches a cluster without the user having seen the exact change and the
 // admission result. POST /api/apply/preview runs `kubectl diff` and a server-side dry-run apply, and
 // answers with the diff, the objects it touches, kubectl's warnings and a hash of the manifest it
 // looked at; POST /api/apply refuses a manifest whose hash is not the one that was previewed.
+//
+// POST /api/patch/preview is the same review for a patch of one object. A manifest puts every field it
+// names on the object; a patch names only what changes, so a change to two fields stays that, whatever
+// else moved on the object since its last kubectl apply.
 
 const fieldManager = "--field-manager=rubban"
 
@@ -188,6 +194,60 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 	answer["warnings"] = warningLines(diffRes.Stderr, dryRes.Stderr)
 	answer["previewHash"] = manifestHash(q.Body["context"].(string), nsOf(q), input)
 	return answer, 200, nil
+}
+
+// reviewText is an object as a review compares it: YAML, without managedFields and a Secret's values.
+func reviewText(doc kobj.Obj) (string, error) {
+	if kobj.StrOf(doc["kind"]) == "Secret" {
+		doc = kobj.RedactSecret(doc)
+	}
+	delete(kobj.ObjOf(doc["metadata"]), "managedFields")
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return yamlutil.ObjectYAML(raw)
+}
+
+// routePatchPreview answers with the object as it is and as a server-side dry run of the patch leaves
+// it (before, after: YAML the page draws the difference of), and otherwise like routeApplyPreview.
+func (b *Backend) routePatchPreview(q *Request) (any, error) {
+	patch, err := readPatch(q.Body)
+	if err != nil {
+		return nil, err
+	}
+	answer := kobj.Obj{"before": "", "after": "", "changed": false, "objects": []previewObject{}, "warnings": []string{}, "error": ""}
+	texts := [2]string{}
+	var doc kobj.Obj
+	for i, args := range [][]string{
+		patch.args("get", "--output=json"),
+		patch.args("patch", append(append([]string{}, patch.change...), "--dry-run=server", fieldManager, "--output=json")...),
+	} {
+		res, err := b.Kube(q.Ctx, args, RunOptions{})
+		if err != nil {
+			text, inline := inlineFailure(err)
+			if !inline {
+				return nil, err
+			}
+			var re *RunError
+			errors.As(err, &re)
+			answer["error"], answer["warnings"] = text, warningLines(re.Result.Stderr)
+			return answer, nil
+		}
+		if doc, err = parseObject(res, "kubectl"); err == nil {
+			texts[i], err = reviewText(doc)
+		}
+		if err != nil {
+			return nil, err
+		}
+		answer["warnings"] = warningLines(res.Stderr)
+	}
+	changed := texts[0] != texts[1]
+	meta := kobj.ObjOf(doc["metadata"])
+	answer["before"], answer["after"], answer["changed"] = texts[0], texts[1], changed
+	answer["objects"] = []previewObject{{Kind: kobj.StrOf(doc["kind"]), Namespace: kobj.StrOf(meta["namespace"]), Name: kobj.StrOf(meta["name"]), Changed: changed}}
+	answer["previewHash"] = patch.hash
+	return answer, nil
 }
 
 // nsOf is the validated namespace of a request ("" when none).

@@ -211,3 +211,99 @@ func TestApplyPreviewExplainsANamespaceMismatchInRubbanTerms(t *testing.T) {
 		}
 	}
 }
+
+// A Deployment that moved since its last kubectl apply: another image, more replicas.
+func movedDeployment(cpu string) map[string]any {
+	return map[string]any{"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": "api", "namespace": "apps", "managedFields": []any{map[string]any{"manager": "kubectl-set", "time": cpu}},
+			"annotations": map[string]any{"kubectl.kubernetes.io/last-applied-configuration": `{"spec":{"replicas":2}}`}},
+		"spec": map[string]any{"replicas": 5, "template": map[string]any{"spec": map[string]any{"containers": []any{
+			map[string]any{"name": "app", "image": "api:9.9.9", "resources": map[string]any{"requests": map[string]any{"cpu": cpu}}}}}}}}
+}
+
+var cpuPatch = map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{
+	map[string]any{"name": "app", "resources": map[string]any{"requests": map[string]any{"cpu": "150m"}}}}}}}}
+
+const cpuPatchArg = `--patch={"spec":{"template":{"spec":{"containers":[{"name":"app","resources":{"requests":{"cpu":"150m"}}}]}}}}`
+
+func cpuPatchBody(extra map[string]any) map[string]any {
+	body := map[string]any{"context": "dev", "namespace": "apps", "resource": "deployments", "name": "api", "type": "strategic", "patch": cpuPatch}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
+}
+
+func TestPatchPreviewShowsTheObjectBeforeAndAfterAServerDryRun(t *testing.T) {
+	f := newFixture(t, func(args []string, _ RunOptions) Result {
+		if contains(args, "--dry-run=server") {
+			dry := out(movedDeployment("150m"), 0)
+			dry.Stderr = "Warning: spec.template: something deprecated\n"
+			return dry
+		}
+		return out(movedDeployment("100m"), 0)
+	})
+	res := f.post("/api/patch/preview", cpuPatchBody(nil))
+	if res.Status != 200 || res.Value["error"] != "" || res.Value["changed"] != true {
+		t.Fatalf("%d %v", res.Status, res.Value)
+	}
+	if len(f.calls) != 2 ||
+		!reflect.DeepEqual(f.calls[0].Args, []string{"--context=dev", "--namespace=apps", "get", "deployments", "api", "--output=json"}) ||
+		!reflect.DeepEqual(f.calls[1].Args, []string{"--context=dev", "--namespace=apps", "patch", "deployments", "api", "--type=strategic", cpuPatchArg, "--dry-run=server", "--field-manager=rubban", "--output=json"}) {
+		t.Fatalf("calls %+v", f.calls)
+	}
+	before, after := res.Value["before"].(string), res.Value["after"].(string)
+	if strings.Replace(before, "cpu: 100m", "cpu: 150m", 1) != after || !strings.Contains(before, "replicas: 5") || !strings.Contains(before, "image: api:9.9.9") {
+		t.Fatalf("the review must differ in the patched field only:\n%s\n---\n%s", before, after)
+	}
+	if !reflect.DeepEqual(res.Value["objects"], []any{map[string]any{"kind": "Deployment", "namespace": "apps", "name": "api", "created": false, "changed": true}}) ||
+		!reflect.DeepEqual(res.Value["warnings"], []any{"Warning: spec.template: something deprecated"}) {
+		t.Fatalf("%v %v", res.Value["objects"], res.Value["warnings"])
+	}
+	// The review unlocks exactly this patch of this object in this cluster and namespace.
+	hash := res.Value["previewHash"]
+	for name, extra := range map[string]map[string]any{
+		"another cluster": {"context": "prod"}, "another namespace": {"namespace": "other"}, "another object": {"name": "web"},
+		"another patch": {"patch": map[string]any{"spec": map[string]any{"replicas": 2}}}, "another type": {"type": "merge"},
+	} {
+		extra["previewHash"] = hash
+		if res := f.post("/api/patch", cpuPatchBody(extra)); res.Status != 409 {
+			t.Errorf("%s: %d", name, res.Status)
+		}
+	}
+	if len(f.calls) != 2 {
+		t.Fatal("a patch that was not reviewed must not reach kubectl")
+	}
+	if res := f.post("/api/patch", cpuPatchBody(map[string]any{"previewHash": hash})); res.Status != 200 ||
+		!reflect.DeepEqual(f.last().Args, []string{"--context=dev", "--namespace=apps", "patch", "deployments", "api", "--type=strategic", cpuPatchArg, "--field-manager=rubban"}) {
+		t.Fatalf("%d %v", res.Status, f.last().Args)
+	}
+}
+
+func TestPatchPreviewReportsARefusalInTheBodyWithoutAHash(t *testing.T) {
+	f := newFixture(t, func(args []string, _ RunOptions) Result {
+		if contains(args, "--dry-run=server") {
+			return Result{Stderr: "Warning: something old\nError from server (Forbidden): admission webhook \"policy.example.com\" denied the request: cpu must be <= 100m\n", Code: 1}
+		}
+		return out(movedDeployment("100m"), 0)
+	})
+	res := f.post("/api/patch/preview", cpuPatchBody(nil))
+	if res.Status != 200 || !strings.Contains(res.Value["error"].(string), "cpu must be <= 100m") || strings.Contains(res.Value["error"].(string), "Warning:") || res.Value["previewHash"] != nil {
+		t.Fatalf("%d %v", res.Status, res.Value)
+	}
+	if !reflect.DeepEqual(res.Value["warnings"], []any{"Warning: something old"}) {
+		t.Fatalf("warnings %v", res.Value["warnings"])
+	}
+	if res := f.post("/api/patch/preview", cpuPatchBody(map[string]any{"patch": "x"})); res.Status != 400 || len(f.calls) != 2 {
+		t.Fatalf("an invalid patch: %d, %d calls", res.Status, len(f.calls))
+	}
+}
+
+func TestPatchPreviewOfASecretHoldsNoValues(t *testing.T) {
+	secret := map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "s", "namespace": "apps"}, "data": map[string]any{"password": "aHVudGVyMg=="}}
+	f := newFixture(t, func([]string, RunOptions) Result { return out(secret, 0) })
+	res := f.post("/api/patch/preview", map[string]any{"context": "dev", "namespace": "apps", "resource": "secrets", "name": "s", "patch": map[string]any{"data": map[string]any{"password": "aHVudGVyMw=="}}})
+	if res.Status != 200 || strings.Contains(string(res.Raw), "aHVudGVy") || !strings.Contains(res.Value["before"].(string), "password") {
+		t.Fatalf("%d %s", res.Status, res.Raw)
+	}
+}

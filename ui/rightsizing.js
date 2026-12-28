@@ -370,19 +370,20 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
   }
   const copy = task(async (text, message) => { await navigator.clipboard.writeText(typeof text === 'function' ? text() : text); toast(message); });
 
-  // ---- Apply: the strategic-merge change, reviewed like any manifest ------------------------------
+  // ---- Apply: the strategic-merge patch, reviewed like any manifest --------------------------------
+  // A patch, not a manifest: kubectl apply would put back every field of the object's last apply that
+  // something else changed since (the image a pipeline set, the replicas of an autoscaler).
   const openApply = task(async a => {
     const resource = RESOURCE_OF[a.kind];
     const live = await get('/api/resource', { context, namespace: a.namespace, resource, name: a.name });
     // The recommendation was computed from the watched object: recompute it from what the API returned now.
     const fresh = core.analyzeWorkload({ kind: a.kind, name: a.name, namespace: a.namespace, containers: live.spec?.template?.spec?.containers || [], pods: a.pods, replicas: a.replicas, usage: new Map(a.containers.filter(c => c.usage).map(c => [c.name, c.usage])), prices, largestNode: largest });
     if (!fresh.applicable) { toast(`${a.name} needs no change any more.`); return; }
-    const manifest = core.manifestFor(live, fresh);
-    const editor = el('textarea', { class: 'editor rs-manifest', readonly: true, spellcheck: 'false', 'aria-label': 'Manifest that will be applied', value: `${JSON.stringify(manifest, null, 2)}\n` });
+    const patch = JSON.stringify(core.strategicPatch(fresh), null, 2);
+    const editor = el('textarea', { class: 'editor rs-manifest', readonly: true, spellcheck: 'false', 'aria-label': 'Patch that will be applied', value: patch });
     // A name that cannot be pasted safely shows the reason instead of a command.
     let command = null, commandRefused = '';
     try { command = core.kubectlCommand(fresh, { context }); } catch (error) { commandRefused = error.message; }
-    const patch = JSON.stringify(core.strategicPatch(fresh), null, 2);
     const changes = el('table', { class: 'rs-change-table' },
       el('thead', {}, el('tr', {}, el('th', { text: 'Container' }), el('th', { text: 'Resource' }), el('th', { class: 'num', text: 'Now' }), el('th', { class: 'num', text: 'New' }))),
       el('tbody', {}, fresh.containers.filter(c => c.changed).flatMap(c => [
@@ -394,16 +395,14 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     const notes = [
       el('div', { class: 'callout info', text: `Changing the pod template rolls out new pods for ${a.kind} ${a.name}. The cost change is an estimate: ${savingsText(fresh.savings)} a month.` }),
       session.length && shortest < 3600_000 ? el('div', { class: 'callout warn', text: `Based on metrics-server samples from ${shortest < 60_000 ? 'less than a minute' : `the last ${formatDuration(shortest)}`} only. Peaks outside that window are not seen; keep Rubban open on this cluster longer, or use Prometheus, for a steadier answer.` }) : null,
-      live.metadata?.annotations?.[core.LAST_APPLIED] ? null : el('div', { class: 'callout info', text: 'This object was not created with kubectl apply, so kubectl warns about the missing last-applied annotation and records one that holds only these resources. Nothing else in the object changes.' }),
       fresh.containers.some(c => c.changed && c.flags.includes('qos-change')) ? el('div', { class: 'callout warn', text: `Requests equal limits today, so the pods are Guaranteed QoS. With requests below limits they become Burstable and are evicted earlier under node pressure.` }) : null,
     ];
-    const review = reviewBar({ editor, target: { context, namespace: a.namespace }, confirmText: `Change the resources of ${a.kind} ${a.name}. Its pods will be replaced.`, confirmName: a.name, destructive: true });
+    const review = reviewBar({ editor, target: { context, namespace: a.namespace }, patch: { resource, name: a.name }, confirmText: `Change the resources of ${a.kind} ${a.name}. Its pods will be replaced.`, confirmName: a.name, destructive: true });
     modal(`Rightsize ${a.name}`, `${a.kind} in ${a.namespace} on ${context}. The diff and the server-side dry-run below are what kubectl will apply.`, el('div', { class: 'rs-apply-body' },
       changes, notes,
       el('details', { class: 'rs-more' }, el('summary', { text: 'Strategic-merge patch and kubectl command' }),
-        el('div', { class: 'rs-code-head' }, el('span', { text: 'Patch (containers merge by name)' }), button('Copy', () => copy(patch, 'Patch copied.'), 'quiet compact')), el('pre', { class: 'output rs-code', text: patch }),
+        el('div', { class: 'rs-code-head' }, el('span', { text: 'Patch (containers merge by name)' }), button('Copy', () => copy(patch, 'Patch copied.'), 'quiet compact')), editor,
         el('div', { class: 'rs-code-head' }, el('span', { text: 'Equivalent kubectl' }), command ? button('Copy', () => copy(command, 'kubectl command copied.'), 'quiet compact') : null), command ? el('pre', { class: 'output rs-code', text: command }) : el('p', { class: 'muted', text: commandRefused })),
-      el('details', { class: 'rs-more' }, el('summary', { text: 'Manifest sent to kubectl apply' }), editor),
       review));
     review.querySelector('.form-actions button')?.click();
   });

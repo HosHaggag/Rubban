@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,8 @@ func init() {
 			v, err = b.routeRolloutUndo(q)
 		case q.Method == "POST" && q.Route == "/api/patch":
 			v, err = b.routePatch(q)
+		case q.Method == "POST" && q.Route == "/api/patch/preview":
+			v, err = b.routePatchPreview(q)
 		case q.Method == "POST" && (q.Route == "/api/default-class" || q.Route == "/api/ingressclass-default"):
 			v, err = b.routeDefaultClass(q)
 		case q.Method == "GET" && q.Route == "/api/secret-data":
@@ -187,23 +190,29 @@ func (b *Backend) routeRolloutUndo(q *Request) (any, error) {
 	return b.kubeOutput(q.Ctx, args, RunOptions{})
 }
 
-func (b *Backend) routePatch(q *Request) (any, error) {
-	body := q.Body
+// patchRequest is a validated patch of one object: kubectl's flags for the cluster and namespace, the
+// object, and the arguments that carry the change.
+type patchRequest struct {
+	where, object, change []string
+	hash                  string // binds a review to exactly this patch of this object
+}
+
+func readPatch(body map[string]any) (patchRequest, error) {
 	kubeContext, err := validate.Text(body["context"], "context")
 	if err != nil {
-		return nil, err
+		return patchRequest{}, err
 	}
 	namespace, err := validate.Namespace(body["namespace"], false)
 	if err != nil {
-		return nil, err
+		return patchRequest{}, err
 	}
 	resource, err := validate.Resource(body["resource"])
 	if err != nil {
-		return nil, err
+		return patchRequest{}, err
 	}
 	name, err := validate.Name(body["name"], "name")
 	if err != nil {
-		return nil, err
+		return patchRequest{}, err
 	}
 	patchType := "merge"
 	if t, _ := body["type"].(string); t == "merge" || t == "strategic" || t == "json" {
@@ -212,15 +221,40 @@ func (b *Backend) routePatch(q *Request) (any, error) {
 	switch body["patch"].(type) {
 	case map[string]any, []any:
 	default:
-		return nil, apierr.Bad("Patch must be a JSON object or array")
+		return patchRequest{}, apierr.Bad("Patch must be a JSON object or array")
 	}
 	patch := textutil.CompactJSON(body["patch"])
 	if len(patch) > 1024*1024 {
-		return nil, apierr.New("Patch is too large", 413)
+		return patchRequest{}, apierr.New("Patch is too large", 413)
 	}
 	ctxArgs, _ := validate.ContextArgs(kubeContext)
 	nsArgs, _ := validate.NamespaceArgs(namespace, false)
-	args := append(append(append([]string{}, ctxArgs...), nsArgs...), "patch", resource, name, "--type="+patchType, "--patch="+patch)
+	return patchRequest{
+		where:  append(append([]string{}, ctxArgs...), nsArgs...),
+		object: []string{resource, name},
+		change: []string{"--type=" + patchType, "--patch=" + patch},
+		hash:   manifestHash(kubeContext, namespace, strings.Join([]string{resource, name, patchType, patch}, "\x00")),
+	}, nil
+}
+
+// args is the kubectl command line of verb on the object.
+func (p patchRequest) args(verb string, rest ...string) []string {
+	return slices.Concat(p.where, []string{verb}, p.object, rest)
+}
+
+func (b *Backend) routePatch(q *Request) (any, error) {
+	patch, err := readPatch(q.Body)
+	if err != nil {
+		return nil, err
+	}
+	args := patch.args("patch", patch.change...)
+	// A patch that was reviewed (/api/patch/preview) names its review, and only that patch is applied.
+	if hash, reviewed := q.Body["previewHash"].(string); reviewed {
+		if hash != patch.hash {
+			return nil, apierr.New("The change is not the one that was reviewed", 409)
+		}
+		args = append(args, fieldManager)
+	}
 	return b.kubeOutput(q.Ctx, args, RunOptions{})
 }
 
