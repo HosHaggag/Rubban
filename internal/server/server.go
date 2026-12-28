@@ -32,6 +32,9 @@ import (
 
 const bodyLimit = 2 * 1024 * 1024
 
+// bodyDeadline bounds how long a request may take to send its body (a variable for the tests).
+var bodyDeadline = 30 * time.Second
+
 // Options configure a Backend.
 type Options struct {
 	DataDir     string
@@ -446,8 +449,6 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(time.Now().Add(30 * time.Second))
 	defer func() {
 		if rec := recover(); rec != nil {
 			err := fmt.Errorf("panic: %v", rec)
@@ -470,11 +471,18 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hasBody := method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch ||
 		(method == http.MethodDelete && (r.ContentLength > 0 || len(r.TransferEncoding) > 0))
 	if hasBody {
+		// Only the upload is timed. A deadline left on the connection also ends the wait for the
+		// cluster: the server watches the connection while the handler runs, and a deadline that
+		// passes there cancels the request.
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Now().Add(bodyDeadline))
 		var err error
 		if body, err = readJSONBody(r); err != nil {
+			// The deadline stays on: net/http still waits for the rest of the body before it answers.
 			writeJSON(w, map[string]string{"error": apierr.ShortError(err)}, apierr.StatusOf(err))
 			return
 		}
+		_ = rc.SetReadDeadline(time.Time{})
 	}
 	if body == nil {
 		body = map[string]any{}
@@ -487,18 +495,18 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	req := &Request{Ctx: ctx, Method: method, Route: r.URL.Path, Query: query, Body: body, HTTP: r}
 	result, status, err := b.dispatch(req)
+	if ctx.Err() != nil {
+		// The page went away, so usually nobody reads this. Returning without an answer would send
+		// an empty 200, which a page that is still there takes for an empty list.
+		writeJSON(w, map[string]string{"error": "The request was cancelled before the cluster answered."}, http.StatusGatewayTimeout)
+		return
+	}
 	if err != nil {
 		if apierr.StatusOf(err) >= 500 {
 			b.logger.Error(err, map[string]any{"route": r.URL.Path})
 		}
-		if ctx.Err() != nil {
-			return
-		}
 		err = b.TagCredentials(err, requestContext(req))
 		writeJSON(w, errorBody(err), apierr.StatusOf(err))
-		return
-	}
-	if ctx.Err() != nil {
 		return
 	}
 	writeJSON(w, result, status)
