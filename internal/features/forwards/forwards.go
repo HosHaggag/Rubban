@@ -789,6 +789,20 @@ type ConsoleSpec struct {
 	Spec
 	Scheme      string
 	Credentials func(ctx context.Context) (any, error)
+	Login       *LoginForm // the console's own sign-in page; nil: Rubban does not sign in
+	Path        string     // where the console starts, "" means "/"
+	PageScript  string     // what the bridge does for one product's page: "" or "rabbitmq"
+	ReadOnly    bool       // only GET and HEAD are passed on
+	Paths       []string   // the path prefixes passed on, "/x$" for exactly /x; empty means all
+}
+
+// LoginForm tells the bridge how a console's own sign-in page works. Every field is a CSS selector
+// except FailedText.
+type LoginForm struct {
+	User, Password, Submit string // Submit "" means the form's own submit button
+	SignedIn               string // an element that exists only once signed in
+	Failed, FailedText     string // the element that shows a refusal, and a regexp its text matches ("" = any text)
+	Script                 bool   // the page's own script handles the form (RabbitMQ), not a form post
 }
 
 func (s *fwdState) consoleKey(spec Spec) string {
