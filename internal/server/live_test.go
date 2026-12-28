@@ -762,6 +762,13 @@ func TestLiveAccessHelpers(t *testing.T) {
 	if _, err := h.b.RawGet(ctx, "fake", "no-slash", RawOptions{}); apierr.StatusOf(err) != 400 {
 		t.Fatalf("raw path validation: %v", err)
 	}
+	text, err := h.b.RawText(ctx, "fake", "/version", RawOptions{TimeoutMs: 5000})
+	if err != nil || !strings.Contains(text, `"gitVersion"`) {
+		t.Fatalf("rawText %q %v", text, err)
+	}
+	if _, err := h.b.RawText(ctx, "fake", "no-slash", RawOptions{}); apierr.StatusOf(err) != 400 {
+		t.Fatalf("raw path validation: %v", err)
+	}
 
 	body := map[string]any{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": map[string]any{"name": "web", "namespace": "default"}}
 	raw, status, err := h.b.liveRequest(ctx, "fake", "POST", "/api/v1/namespaces/default/pods/web/eviction", body, RawOptions{})
@@ -805,6 +812,15 @@ func TestLiveHelpersWithoutLiveLayerUseKubectl(t *testing.T) {
 	want = []string{"--context=x", "get", "--raw=/api/v1", "--request-timeout=8s"}
 	if fmt.Sprint(f.last().Args) != fmt.Sprint(want) {
 		t.Fatalf("args %v", f.last().Args)
+	}
+	page := newFixture(t, func([]string, RunOptions) Result { return Result{Stdout: "# TYPE up gauge\nup 1\n"} })
+	const metrics = "/api/v1/namespaces/s/pods/p:9327/proxy/metrics"
+	if text, err := page.b.RawText(context.Background(), "x", metrics, RawOptions{TimeoutMs: 5000}); err != nil || text != "# TYPE up gauge\nup 1\n" {
+		t.Fatalf("text %q %v", text, err)
+	}
+	want = []string{"--context=x", "get", "--raw=" + metrics, "--request-timeout=5s"}
+	if fmt.Sprint(page.last().Args) != fmt.Sprint(want) {
+		t.Fatalf("args %v", page.last().Args)
 	}
 }
 

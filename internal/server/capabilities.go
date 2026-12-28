@@ -38,6 +38,12 @@ type Cluster interface {
 	RawGet(ctx context.Context, kubeContext, apiPath string, o RawOptions) (any, error)
 }
 
+// TextReader reads an API path whose answer is not JSON, such as a pod's metrics page behind the API
+// server's proxy.
+type TextReader interface {
+	RawText(ctx context.Context, kubeContext, apiPath string, o RawOptions) (string, error)
+}
+
 // Secrets reads the data of one Secret; nothing else ever returns Secret values.
 type Secrets interface {
 	ReadSecretData(ctx context.Context, kubeContext, namespace, name string) (map[string]any, error)
@@ -131,6 +137,7 @@ var (
 	_ Helm           = (*Backend)(nil)
 	_ Runner         = (*Backend)(nil)
 	_ Cluster        = (*Backend)(nil)
+	_ TextReader     = (*Backend)(nil)
 	_ Secrets        = (*Backend)(nil)
 	_ Preferences    = (*Backend)(nil)
 	_ Tools          = (*Backend)(nil)

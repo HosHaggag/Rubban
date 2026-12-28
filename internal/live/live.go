@@ -278,6 +278,20 @@ func (l *Live) Raw(ctx context.Context, kubeContext, apiPath string, o RawOption
 	return out, err
 }
 
+// RawText GETs an API path and returns the answer as text, whatever its type.
+func (l *Live) RawText(ctx context.Context, kubeContext, apiPath string, o RawOptions) (string, error) {
+	if o.Accept == "" {
+		o.Accept = "text/plain, */*;q=0.5"
+	}
+	var out string
+	err := l.withConnection(ctx, kubeContext, func(lease *Lease) error {
+		var err error
+		out, err = l.tx.requestText(ctx, lease.BaseURL, apiPath, o.reqOpts())
+		return err
+	})
+	return out, err
+}
+
 // Do sends a request through the context's proxy and returns the JSON answer and its HTTP status.
 // A non-nil body is sent as JSON.
 func (l *Live) Do(ctx context.Context, kubeContext, method, apiPath string, body []byte, o RawOptions) (json.RawMessage, int, error) {

@@ -136,18 +136,41 @@ func (b *Backend) RawGet(ctx context.Context, kubeContext, apiPath string, o Raw
 		return nil, apierr.Bad("Invalid Kubernetes API path")
 	}
 	return viaLive(b, func(l *live.Live) (any, error) {
-		return l.Raw(ctx, kubeContext, apiPath, live.RawOptions{Accept: o.Accept, Timeout: time.Duration(o.TimeoutMs) * time.Millisecond})
+		return l.Raw(ctx, kubeContext, apiPath, o.live())
 	}, func() (any, error) {
-		args := []string{"--context=" + kubeContext, "get", "--raw=" + apiPath}
-		if o.TimeoutMs > 0 {
-			args = append(args, "--request-timeout="+itoa(o.TimeoutMs/1000)+"s")
-		}
-		res, err := b.Kube(ctx, args, RunOptions{})
+		res, err := b.Kube(ctx, o.kubectl(kubeContext, apiPath), RunOptions{})
 		if err != nil {
 			return nil, err
 		}
 		return parseJSON(res, "Kubernetes API")
 	})
+}
+
+// RawText reads an API path whose answer is not JSON, such as the metrics page of a pod
+// (/api/v1/namespaces/<ns>/pods/<pod>:<port>/proxy/metrics), and returns it as it is, at most 4 MiB.
+func (b *Backend) RawText(ctx context.Context, kubeContext, apiPath string, o RawOptions) (string, error) {
+	if !strings.HasPrefix(apiPath, "/") || strings.ContainsRune(apiPath, 0) {
+		return "", apierr.Bad("Invalid Kubernetes API path")
+	}
+	return viaLive(b, func(l *live.Live) (string, error) {
+		return l.RawText(ctx, kubeContext, apiPath, o.live())
+	}, func() (string, error) {
+		res, err := b.Kube(ctx, o.kubectl(kubeContext, apiPath), RunOptions{MaxBytes: 4 * 1024 * 1024})
+		return res.Stdout, err
+	})
+}
+
+func (o RawOptions) live() live.RawOptions {
+	return live.RawOptions{Accept: o.Accept, Timeout: time.Duration(o.TimeoutMs) * time.Millisecond}
+}
+
+// kubectl is the command line that reads an API path without the live layer.
+func (o RawOptions) kubectl(kubeContext, apiPath string) []string {
+	args := []string{"--context=" + kubeContext, "get", "--raw=" + apiPath}
+	if o.TimeoutMs > 0 {
+		args = append(args, "--request-timeout="+itoa(o.TimeoutMs/1000)+"s")
+	}
+	return args
 }
 
 // ReadSecretData returns the (base64) data map of a Secret.
@@ -189,7 +212,7 @@ func (b *Backend) liveRequest(ctx context.Context, kubeContext, method, apiPath 
 			return nil, 0, apierr.Bad("Invalid request body")
 		}
 	}
-	raw, status, err := b.live.Do(ctx, kubeContext, method, apiPath, payload, live.RawOptions{Accept: o.Accept, Timeout: time.Duration(o.TimeoutMs) * time.Millisecond})
+	raw, status, err := b.live.Do(ctx, kubeContext, method, apiPath, payload, o.live())
 	if err != nil {
 		return nil, 0, LiveProblem(err)
 	}

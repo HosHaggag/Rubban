@@ -464,6 +464,55 @@ func TestRequestRawKeepsBodyAndMethod(t *testing.T) {
 	}
 }
 
+func TestRawTextReturnsAPageAsItIs(t *testing.T) {
+	const page = "# TYPE up gauge\nup{pod=\"a\"} 1\n"
+	var accept string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/metrics":
+			accept = r.Header.Get("Accept")
+			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			_, _ = w.Write([]byte(page))
+		case "/forbidden":
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"kind":"Status","message":"pods \"a\" is forbidden: cannot get resource \"pods/proxy\"","reason":"Forbidden"}`))
+		case "/unreachable":
+			w.WriteHeader(503)
+			_, _ = w.Write([]byte("error trying to reach service: connection refused"))
+		case "/slow":
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+		case "/huge":
+			_, _ = w.Write(make([]byte, textLimit+1))
+		}
+	}))
+	defer srv.Close()
+	l := New(Config{Starter: StarterFunc(func(context.Context, string) (Proxy, error) { return newFakeProxy(srv.URL), nil })})
+	defer l.Close()
+	get := func(path string, o RawOptions) (string, *Error) {
+		text, err := l.RawText(context.Background(), "c", path, o)
+		e, _ := asError(err)
+		return text, e
+	}
+	if text, e := get("/metrics", RawOptions{}); e != nil || text != page || !strings.HasPrefix(accept, "text/plain") {
+		t.Fatalf("page %q %v, asked for %q", text, e, accept)
+	}
+	if _, e := get("/forbidden", RawOptions{}); e == nil || e.Status != 403 || !strings.Contains(e.Message, "pods/proxy") {
+		t.Fatalf("forbidden %#v", e)
+	}
+	if _, e := get("/unreachable", RawOptions{}); e == nil || e.Status != 502 || !strings.Contains(e.Message, "connection refused") {
+		t.Fatalf("unreachable %#v", e)
+	}
+	if _, e := get("/slow", RawOptions{Timeout: 50 * time.Millisecond}); e == nil || e.Status != 504 {
+		t.Fatalf("slow %#v", e)
+	}
+	if _, e := get("/huge", RawOptions{}); e == nil || e.Status != 502 || !strings.Contains(e.Message, "size limit") {
+		t.Fatalf("huge %#v", e)
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reads
 

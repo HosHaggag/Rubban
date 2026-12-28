@@ -15,6 +15,7 @@ import (
 
 const (
 	responseLimit  = 96 * 1024 * 1024
+	textLimit      = 4 * 1024 * 1024 // a metrics page of a busy process is a few hundred KiB
 	defaultTimeout = 60 * time.Second
 )
 
@@ -53,6 +54,7 @@ type reqOpts struct {
 	Headers map[string]string
 	Body    []byte
 	Timeout time.Duration
+	Limit   int // bytes of the answer; 0 = responseLimit
 }
 
 // open sends a request and returns the response with its body unread. ctx governs the whole exchange,
@@ -113,9 +115,12 @@ func readBody(ctx context.Context, body io.Reader, limit int) ([]byte, error) {
 // fetch performs one request to completion and returns the status and body. Failures are *Error:
 // 499 when ctx was cancelled, 504 on timeout, 502 for a lost connection.
 func (t *transport) fetch(ctx context.Context, baseURL, apiPath string, o reqOpts) (int, []byte, error) {
-	timeout := o.Timeout
+	timeout, limit := o.Timeout, o.Limit
 	if timeout <= 0 {
 		timeout = defaultTimeout
+	}
+	if limit <= 0 {
+		limit = responseLimit
 	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -130,7 +135,7 @@ func (t *transport) fetch(ctx context.Context, baseURL, apiPath string, o reqOpt
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	data, err := readBody(rctx, resp.Body, responseLimit)
+	data, err := readBody(rctx, resp.Body, limit)
 	if err != nil {
 		if ctx.Err() == nil && rctx.Err() != nil {
 			return 0, nil, timedOut()
@@ -198,6 +203,21 @@ func (t *transport) requestRaw(ctx context.Context, baseURL, apiPath string, o r
 		return nil, 0, newError("Kubernetes API returned invalid JSON", 502)
 	}
 	return json.RawMessage(data), status, nil
+}
+
+// requestText GETs a page that is not JSON (the metrics of a pod behind the API server's proxy) and
+// returns it as it is, at most textLimit. Errors are the ones requestJSON gives.
+func (t *transport) requestText(ctx context.Context, baseURL, apiPath string, o reqOpts) (string, error) {
+	o.Limit = textLimit
+	status, data, err := t.fetch(ctx, baseURL, apiPath, o)
+	if err != nil {
+		return "", err
+	}
+	if status >= 400 {
+		parsed, _ := decodeJSON(data)
+		return "", statusError(status, parsed, string(data))
+	}
+	return string(data), nil
 }
 
 func sleep(ctx context.Context, d time.Duration) {
