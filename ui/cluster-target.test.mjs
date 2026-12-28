@@ -105,6 +105,27 @@ test('an Argo CD application menu opened on staging refreshes on staging after t
   assert.deepEqual(browser.writes().map(request => [request.body.action, request.body.context]), [['refresh', 'staging']]);
 });
 
+const applications = () => ['billing', 'checkout', 'search'].map(name => ({ metadata: { name, namespace: 'argocd' }, spec: {}, status: {} }));
+
+test('a bulk refresh of Argo CD applications keeps its cluster when the tab in front changes half way', async t => {
+  reset('staging');
+  t.after(() => browser.respondWith(() => ({})));
+  browser.respondWith(request => { if (request.path === '/api/argocd') state.context = 'prod'; return {}; });
+  await argo.refreshApplications(applications(), true);
+  assert.deepEqual(browser.writes().map(request => `${request.body.action} ${request.body.name} on ${request.body.context}`),
+    ['hard-refresh billing on staging', 'hard-refresh checkout on staging', 'hard-refresh search on staging']);
+});
+
+test('the Delete options of several applications opened on staging delete there after the tab in front moved', { timeout: 2000 }, async () => {
+  reset('staging');
+  const menu = argo.deleteOptions(applications());
+  state.context = 'prod';
+  await menuAction(menu, 'Delete without cascade')();
+  assert.equal(browser.openDialogs().length, 0, 'no production guard for staging applications');
+  assert.deepEqual(browser.writes().map(request => `${request.body.action} ${request.body.name} on ${request.body.context}`),
+    ['delete billing on staging', 'delete checkout on staging', 'delete search on staging']);
+});
+
 // Source contract: every guarded action names the cluster it acts on. confirmAction falls back to the
 // tab in front, which is the wrong cluster for anything opened from Problems, Fleet or Ctrl+K.
 function calls(source, name) {

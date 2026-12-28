@@ -42,6 +42,9 @@ export function appErrors(app) {
 // a dialog left open or a bulk action still running goes there when the tab in front changes.
 const clusters = new WeakMap();
 const bind = app => { if (!clusters.has(app)) clusters.set(app, state.context); return app; };
+// Several applications are bound together, before the first request: bound one by one, those whose turn
+// comes after the tab in front changed would go to the other cluster.
+const bindAll = apps => (Array.isArray(apps) ? apps : [apps]).map(bind);
 const clusterOf = app => bind(app) && clusters.get(app);
 const target = app => ({ context: clusterOf(app), namespace: app.metadata.namespace, name: app.metadata.name });
 async function call(app, body, message) {
@@ -51,6 +54,9 @@ async function call(app, body, message) {
   return result;
 }
 export const refresh = (app, hard = false) => call(bind(app), { action: hard ? 'hard-refresh' : 'refresh' }, hard ? 'Hard refresh requested.' : 'Refresh requested.');
+export async function refreshApplications(apps, hard = false) {
+  for (const app of bindAll(apps)) await refresh(app, hard).catch(error => toast(`${app.metadata.name}: ${error.message}`, true));
+}
 export async function terminate(app) {
   bind(app);
   if (!await confirmAction('Terminate the running sync operation. Resources already applied stay as they are.', app.metadata.name, { context: clusterOf(app) })) return;
@@ -71,7 +77,7 @@ const SYNC_OPTION_LABELS = [
 const checkbox = (name, label, checked = false, title = '') => el('label', { class: 'check-option', title }, el('input', { type: 'checkbox', name, checked }), el('span', { text: label }));
 // Sync dialog for one application (with revision and resource selection) or several (shared options).
 export function syncDialog(apps, { preset = {} } = {}) {
-  const list = (Array.isArray(apps) ? apps : [apps]).map(bind);
+  const list = bindAll(apps);
   const single = list.length === 1 ? list[0] : null;
   const form = el('form', { class: 'argo-sync-form' });
   const revision = el('input', { name: 'revision', placeholder: single ? `Target revision (${sourcesOf(single)[0]?.targetRevision || 'HEAD'})` : 'Each application’s target revision', disabled: !single, value: preset.revision || '' });
@@ -120,7 +126,7 @@ export function syncDialog(apps, { preset = {} } = {}) {
   modal(list.length > 1 ? 'Sync applications' : `Sync ${single.metadata.name}`, single ? `${shortRepo(sourcesOf(single)[0]?.repoURL)} → ${destinationText(single)}` : 'Argo CD applies each application’s desired state from Git.', form);
 }
 export async function deleteApplications(apps, cascade = 'foreground') {
-  const list = (Array.isArray(apps) ? apps : [apps]).map(bind);
+  const list = bindAll(apps);
   if (!await confirmAction(`Delete ${list.length === 1 ? list[0].metadata.name : `${list.length} applications`} from Argo CD${cascade === 'none' ? '' : ' and its managed resources'}.`, list.length === 1 ? list[0].metadata.name : `${list.length} applications`, { destructive: true, context: clusterOf(list[0]) })) return;
   let failed = 0;
   for (const app of list) {
@@ -131,11 +137,14 @@ export async function deleteApplications(apps, cascade = 'foreground') {
   if (list.some(app => state.selected?.name === app.metadata.name)) { state.selected = null; document.querySelector('#drawer')?.classList.add('hidden'); }
   hooks.afterMutation?.();
 }
-const deleteOptions = apps => [
-  { icon: '✕', label: 'Delete', title: 'Cascade (foreground)', danger: true, action: task(() => deleteApplications(apps)) },
-  { icon: '✕', label: 'Delete in background', title: 'Cascade (background)', danger: true, action: task(() => deleteApplications(apps, 'background')) },
-  { icon: '✕', label: 'Delete without cascade', title: 'Keep managed resources', danger: true, action: task(() => deleteApplications(apps, 'none')) },
-];
+export const deleteOptions = apps => {
+  const list = bindAll(apps);
+  return [
+    { icon: '✕', label: 'Delete', title: 'Cascade (foreground)', danger: true, action: task(() => deleteApplications(list)) },
+    { icon: '✕', label: 'Delete in background', title: 'Cascade (background)', danger: true, action: task(() => deleteApplications(list, 'background')) },
+    { icon: '✕', label: 'Delete without cascade', title: 'Keep managed resources', danger: true, action: task(() => deleteApplications(list, 'none')) },
+  ];
+};
 const deleteOptionsButton = apps => button('Delete options', event => popupMenu(event.currentTarget, deleteOptions(apps)), 'quiet compact');
 export function autoSyncDialog(app) {
   bind(app);
@@ -311,8 +320,8 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
   ], app => hooks.showResource(app, APPS), { id: 'argo:manage', key: liveKey, pending: true, menu: appMenu, sortBy: 'problems', placeholder: 'Filter applications…', empty: 'No Argo CD applications match these filters.',
     searchText: app => `${app.metadata.name} ${app.metadata.namespace} ${app.spec?.project} ${app.spec?.destination?.namespace} ${sourcesOf(app).map(s => s.repoURL).join(' ')}`.toLowerCase(),
     bulk: (items, clear) => el('span', { class: 'actions' },
-      button(`Refresh ${items.length}`, task(async () => { for (const app of items) await refresh(app).catch(error => toast(`${app.metadata.name}: ${error.message}`, true)); clear(); }), 'compact'),
-      button('Hard refresh', task(async () => { for (const app of items) await refresh(app, true).catch(error => toast(`${app.metadata.name}: ${error.message}`, true)); clear(); }), 'compact'),
+      button(`Refresh ${items.length}`, task(async () => { await refreshApplications(items); clear(); }), 'compact'),
+      button('Hard refresh', task(async () => { await refreshApplications(items, true); clear(); }), 'compact'),
       button('Sync…', () => syncDialog(items), 'primary compact'),
       button('Delete', task(() => deleteApplications(items)), 'danger compact'), deleteOptionsButton(items)) });
   const errorsView = table([], [

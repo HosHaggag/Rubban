@@ -17,6 +17,9 @@ dark theme:
   drawer race, each opened on one cluster while the other comes to the front (tab keys, Ctrl+K, a
   click on the other tab): every write must reach the intended server and none the other. Helm
   checks need `helm` on the PATH and are skipped, with a note, without it.
+- Helm and Argo CD forms with the same two clusters (`scenarios/helm-argocd.mjs`, `--only helm-argocd`):
+  a bulk Hard refresh of Argo CD applications stays on staging when prod comes to the front half
+  way, and the Upgrade dialog of one release never holds the values of the one opened before it;
 - in the two-cluster phase, last: a port forward on prod whose kubeconfig entry is pointed at staging's
   server is marked and keeps running; when its connection drops it is not restarted onto staging
   (an error that says why, the local port closed, no port-forward request at staging) (T-036);
