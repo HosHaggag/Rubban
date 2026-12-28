@@ -517,7 +517,8 @@ function configMapOverview(selected) {
     const keyNode = isNew ? el('input', { class: 'data-key-input', value: key, placeholder: 'key', 'aria-label': 'Key' }) : el('span', { class: 'data-key mono', text: key });
     const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, String(value).split('\n').length + 1)), spellcheck: 'false', value: String(value) });
     const row = el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, keyNode, el('span', { class: 'muted', text: isNew ? 'new' : formatBytes(new TextEncoder().encode(String(value)).length) }), el('span', { class: 'spacer' }), copyButton(() => area.value), button('Remove', () => { if (!isNew) removed.add(key); editors.delete(row); row.remove(); }, 'quiet compact')), area);
-    editors.set(row, { key: () => (isNew ? keyNode.value.trim() : key), area, original: isNew ? null : String(value) });
+    // Compared with the text as the field gives it back: it turns Windows line ends into plain ones, which is no edit.
+    editors.set(row, { key: () => (isNew ? keyNode.value.trim() : key), area, original: isNew ? null : area.value });
     rows.append(row);
   };
   for (const [key, value] of Object.entries(cm.data || {})) addRow(key, value);
@@ -578,7 +579,7 @@ function secretOverview(selected) {
       const text = decode(value);
       const binary = /[\u0000-\u0008\u000E-\u001F]/.test(text);
       const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, text.split('\n').length + 1)), spellcheck: 'false', value: binary ? value : text, readonly: binary ? 'readonly' : undefined });
-      if (!binary) editors.set(key, { area, original: text });
+      if (!binary) editors.set(key, { area, original: area.value }); // not `text`: see the ConfigMap editor
       return el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, el('span', { class: 'data-key mono', text: key }), el('span', { class: 'muted', text: binary ? 'binary (base64 shown)' : formatBytes(atob(value || '').length) }), el('span', { class: 'spacer' }), copyButton(() => area.value)), area);
     }), el('div', { class: 'form-actions' }, button('Hide values', hide, 'compact'), button('Save changes', task(async () => {
       const patch = {};

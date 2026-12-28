@@ -20,6 +20,8 @@ class FakeElement extends FakeNode {
     super();
     this.tagName = String(tag).toUpperCase(); this.children = []; this.listeners = {}; this.attributes = {}; this.dataset = {}; this.style = {};
     this.className = ''; this.textContent = ''; this.value = ''; this.open = false; this.parent = null; this.returnValue = '';
+    // A textarea gives its text back with plain line ends, whatever it was filled with.
+    if (this.tagName === 'TEXTAREA') { let text = ''; Object.defineProperty(this, 'value', { get: () => text, set: value => { text = String(value).replace(/\r\n?/g, '\n'); } }); }
     const classes = new Set();
     this.classList = { add: (...names) => names.forEach(name => classes.add(name)), remove: (...names) => names.forEach(name => classes.delete(name)), toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; }, contains: name => classes.has(name) };
   }

@@ -155,3 +155,16 @@ test('revealing a Secret again reads it again, so an edit starts from what someb
   await page.click('Reveal values');
   assert.equal(page.rows().password, 'rotated');
 });
+
+test('a value with Windows line ends that nobody touched is not written back with other ones', async () => {
+  const script = '@echo off\r\necho hi\r\n';
+  const page = configMap({ 'run.cmd': script, MODE: 'fast' });
+  await page.click('Save changes');
+  assert.match(said().at(-1), /No changes/);
+  page.type('MODE', 'slow'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { 'run.cmd': script, MODE: 'slow' });
+  const secret = editor('secrets', { kind: 'Secret', metadata: { name: 'login', namespace: 'shop' }, dataKeys: ['script', 'mode'], data: { script: btoa(script), mode: btoa('fast') } });
+  await secret.click('Reveal values');
+  secret.type('mode', 'slow'); await secret.click('Save changes');
+  assert.equal(atob(secret.data().script), script);
+});
