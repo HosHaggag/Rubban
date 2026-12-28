@@ -825,8 +825,9 @@ func (s *fwdState) target(ctx context.Context, entry *fwdConsole, spec Spec) (in
 			next, err := s.ready(context.Background(), spec)
 			s.mu.Lock()
 			if err == nil {
-				if next != entry.forward {
-					s.removeLocked(entry.forward.id) // the dead one leaves Port Forwarding
+				if next != entry.forward && !entry.forward.keep {
+					// The dead one leaves Port Forwarding, unless the user made it: that one restarts by itself.
+					s.removeLocked(entry.forward.id)
 				}
 				entry.forward = next
 				restart.port = next.localPort
