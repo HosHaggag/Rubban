@@ -849,57 +849,174 @@ func TestApplyUpdateShEscapesInstalledToA5(t *testing.T) {
 	}
 }
 
-// The real installer also writes Start menu shortcuts, so the test zip carries a stub installer with the same parameters.
-func TestApplyUpdatePs1ReplacesInstallFolderAndRestoresOnFailure(t *testing.T) {
+// installScript is the Install-Rubban.ps1 that every Windows zip carries and the update helper runs.
+func installScript(t *testing.T) string {
+	t.Helper()
+	return readFile(t, filepath.Join("..", "..", "scripts", "Install-Rubban.ps1"))
+}
+
+// The two scripts only run on Windows, so what must never come back is checked in their text: the
+// install folder was emptied first, and the backup deleted at the end whether or not the restore worked.
+func TestWindowsUpdateDeletesNothingBeforeTheNewVersionIsInPlace(t *testing.T) {
+	_, data := Script("win32")
+	scripts := map[string]string{
+		"Install-Rubban.ps1": strings.ReplaceAll(installScript(t), "\r\n", "\n"),
+		"apply-update.ps1":   strings.ReplaceAll(string(data), "\r\n", "\n"),
+	}
+	// In Install-Rubban.ps1 these steps come in this order: the old file aside, the new one in its place,
+	// the check that all are there; after a failure everything back, and the working folder is only
+	// deleted when that worked. The first deletion of the script is that one.
+	last := 0
+	for _, step := range []string{
+		"Move-File $place (Join-Path $old $file)",
+		"Move-File (Join-Path $new $file) $place",
+		"is missing from $Destination.",
+		"Move-File $move.To $move.From",
+		"if ($stuck) { throw",
+		"Remove-Item",
+	} {
+		i := strings.Index(scripts["Install-Rubban.ps1"], step)
+		if i < last {
+			t.Errorf("Install-Rubban.ps1: %q is missing or comes too early", step)
+			continue
+		}
+		last = i
+	}
+	touches := regexp.MustCompile(`(Remove|Copy|Move|Rename)-Item.*\$(Install|backup)\b`)
+	for _, line := range strings.Split(scripts["apply-update.ps1"], "\n") {
+		if touches.MatchString(line) {
+			t.Errorf("apply-update.ps1 changes the install folder itself: %s", strings.TrimSpace(line))
+		}
+	}
+	// PowerShell reads [ and ] in a plain path as a pattern, so "Rubban [work]" would match nothing.
+	// Items that come down a pipeline are taken literally.
+	cmdlet := regexp.MustCompile(`\b(Remove-Item|Copy-Item|Get-ChildItem|Get-Content|Test-Path|Resolve-Path)\b( -LiteralPath)?`)
+	for name, script := range scripts {
+		for i, line := range strings.Split(script, "\n") {
+			for _, m := range cmdlet.FindAllStringSubmatchIndex(line, -1) {
+				if m[4] < 0 && !strings.HasPrefix(line, "#") && !strings.HasSuffix(strings.TrimSpace(line[:m[0]]), "|") {
+					t.Errorf("%s:%d: %s without -LiteralPath", name, i+1, line[m[2]:m[3]])
+				}
+			}
+		}
+	}
+}
+
+// Not a test by itself: TestApplyUpdatePs1SwapsAllFilesOrNone starts a copy of the test binary with it,
+// as a program that runs from the install folder until its input closes.
+func TestRunsFromTheInstallFolder(t *testing.T) {
+	if os.Getenv("RUBBAN_TEST_RUN_FROM_INSTALL") != "1" {
+		t.Skip("only runs as a program of its own")
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestApplyUpdatePs1SwapsAllFilesOrNone(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("apply-update.ps1 runs on Windows only")
 	}
 	if _, err := exec.LookPath("powershell.exe"); err != nil {
 		t.Skip("powershell.exe is not available")
 	}
-	script := writeScript(t, "win32")
-	work := t.TempDir()
-	stub := func(fail bool) string {
-		body := "Remove-Item (Join-Path $Destination '*') -Recurse -Force; Get-ChildItem $Source | Where-Object { $_.Name -ne 'Install-Rubban.ps1' } | Copy-Item -Destination $Destination -Recurse -Force"
-		if fail {
-			body = "throw 'installer failed'"
+	script, installer := writeScript(t, "win32"), installScript(t)
+	names := []string{"README.md", "Rubban.exe", "rubban-cli.exe", "VERSION", filepath.Join("tools", "kubectl.exe")}
+	// update runs the helper over an install folder of the previous version, after prepare has changed it.
+	update := func(prepare func(install string)) (install string, report Result) {
+		t.Helper()
+		work := t.TempDir()
+		install = filepath.Join(work, "Rubban [work]") // the brackets must be taken literally
+		updates := filepath.Join(work, "updates")
+		for _, dir := range []string{filepath.Join(install, "tools"), updates} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
-		return "param([string]$Source, [string]$Destination, [switch]$NoStart)\n" + body + "\n"
-	}
-	attempt := func(label string, fail bool) (string, Result) {
-		install := filepath.Join(work, label, "Rubban-Windows")
-		fakeBuild(t, install, "old")
-		_ = os.WriteFile(filepath.Join(install, "Rubban.exe"), []byte("exe-old"), 0o644)
-		updates := filepath.Join(work, label, "updates")
-		_ = os.MkdirAll(updates, 0o755)
-		zipPath := filepath.Join(updates, "Rubban-0.11.0-Windows-x64.zip")
-		writeZip(t, zipPath, map[string]string{
-			"Rubban-0.11.0-Windows-x64/marker.txt":         "new",
-			"Rubban-0.11.0-Windows-x64/Rubban.exe":         "exe-new",
-			"Rubban-0.11.0-Windows-x64/Install-Rubban.ps1": stub(fail),
-		})
-		result := filepath.Join(updates, "result.json")
+		files := map[string]string{"Rubban-0.11.0-Windows-x64/Install-Rubban.ps1": installer}
+		for _, name := range names {
+			if err := os.WriteFile(filepath.Join(install, name), []byte("old "+name), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			files["Rubban-0.11.0-Windows-x64/"+filepath.ToSlash(name)] = "new " + name
+		}
+		if err := os.WriteFile(filepath.Join(install, "notes.txt"), []byte("the user's own"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		prepare(install)
+		zipPath, result := filepath.Join(updates, "Rubban-0.11.0-Windows-x64.zip"), filepath.Join(updates, "result.json")
+		writeZip(t, zipPath, files)
 		cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Zip", zipPath, "-Install", install, "-ProcessId", "999999", "-Exe", filepath.Join(install, "Rubban.exe"), "-ResultFile", result, "-Version", "0.11.0", "-NoStart")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
-		var report Result
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(readFile(t, result), "\xef\xbb\xbf")), &report); err != nil {
 			t.Fatal(err)
 		}
 		return install, report
 	}
-	install, report := attempt("good", false)
-	if !report.OK || readFile(t, filepath.Join(install, "marker.txt")) != "new" {
-		t.Errorf("good: %+v", report)
+	check := func(install, version string) {
+		t.Helper()
+		for _, name := range names {
+			if got := readFile(t, filepath.Join(install, name)); got != version+" "+name {
+				t.Errorf("%s holds %.40q, want the %s version", name, got, version)
+			}
+		}
+		if got := readFile(t, filepath.Join(install, "notes.txt")); got != "the user's own" {
+			t.Errorf("notes.txt holds %q", got)
+		}
 	}
-	install, report = attempt("bad", true)
-	if report.OK || !regexp.MustCompile(`installer failed`).MatchString(report.Error) {
-		t.Errorf("bad: %+v", report)
+
+	install, report := update(func(string) {})
+	if !report.OK {
+		t.Errorf("plain update: %+v", report)
 	}
-	if readFile(t, filepath.Join(install, "marker.txt")) != "old" || readFile(t, filepath.Join(install, "Rubban.exe")) != "exe-old" {
-		t.Error("previous version was not restored")
+	check(install, "new")
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(install), "Rubban*", ".update-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
+
+	// An AI tool keeps rubban-cli.exe running as its MCP bridge: a running program cannot be deleted or
+	// overwritten, but it can be renamed.
+	install, report = update(func(install string) {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bridge := filepath.Join(install, "rubban-cli.exe")
+		if err := os.WriteFile(bridge, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bridge, "-test.run=^TestRunsFromTheInstallFolder$")
+		cmd.Env = append(os.Environ(), "RUBBAN_TEST_RUN_FROM_INSTALL=1")
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	})
+	if !report.OK {
+		t.Errorf("with the bridge running: %+v", report)
+	}
+	check(install, "new")
+
+	// A file that another program holds open cannot be renamed either: then nothing changes.
+	install, report = update(func(install string) {
+		held, err := os.Open(filepath.Join(install, "VERSION"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+	})
+	if report.OK || !strings.Contains(report.Error, "VERSION could not be moved") || !strings.Contains(report.Error, "Nothing was changed.") {
+		t.Errorf("with VERSION held open: %+v", report)
+	}
+	check(install, "old")
 }
 
 func TestInstalledBuildUpdatesFromTheSetupAndPortableFromTheZip(t *testing.T) {

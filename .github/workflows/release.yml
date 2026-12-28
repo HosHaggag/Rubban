@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
+      - name: Test the update helper (a PowerShell script, so its test only runs on Windows)
+        run: go test ./internal/updater -run Ps1 -v
       - run: go run ./cmd/buildtool fetch-tools win32 x64 tools-dl
       - run: go run ./cmd/buildtool package --os windows
         env:
