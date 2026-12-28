@@ -8,11 +8,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/version"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
+// releaseBuild makes this binary one that the release tool built; a test binary is a development build.
+func releaseBuild(t *testing.T) {
+	t.Helper()
+	version.Version = "0.12.0"
+	t.Cleanup(func() { version.Version = version.Development })
+}
+
 func TestDataDir(t *testing.T) {
+	releaseBuild(t)
 	root := t.TempDir()
 	win := filepath.Join(root, "Rubban", "Rubban-Windows")
 	_ = os.MkdirAll(win, 0o755)
@@ -36,6 +46,33 @@ func TestDataDir(t *testing.T) {
 	}
 	if got := AppRoot(filepath.Join(app, "Rubban"), "darwin"); !strings.HasSuffix(filepath.Clean(got), filepath.Join("Contents", "Resources")) {
 		t.Fatalf("mac root %s", got)
+	}
+}
+
+// `go build ./cmd/rubban` leaves the binary in the repository root, beside the repository's own VERSION.
+// It counted as a release: its settings went elsewhere than ./data, and an update would have taken the
+// checkout for the install folder.
+func TestABuildFromSourceIsNotARelease(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "VERSION")); err != nil {
+		t.Fatal("the repository root has a VERSION file")
+	}
+	for goos, name := range map[string]string{"windows": "rubban.exe", "darwin": "rubban"} {
+		exe := filepath.Join(root, name)
+		if Packaged(exe) {
+			t.Errorf("%s: a build in the repository root is taken for a release", goos)
+		}
+		if got := DataDir(exe, goos, "/Users/me", root, env(nil)); got != filepath.Join(root, "data") {
+			t.Errorf("%s: settings go to %s, not to ./data", goos, got)
+		}
+	}
+	// The release tool compiles the version in: the same file beside such a binary is a release.
+	releaseBuild(t)
+	if !Packaged(filepath.Join(root, "rubban.exe")) {
+		t.Error("a release build with VERSION beside it is a release")
 	}
 }
 
@@ -112,6 +149,7 @@ func installedLayout(t *testing.T, root, marker string) string {
 }
 
 func TestDataDirOfAnInstalledBuild(t *testing.T) {
+	releaseBuild(t)
 	root := t.TempDir()
 	exe := installedLayout(t, root, `{"installer":"inno","version":"0.13.0"}`)
 	local := filepath.Join(root, "Local")

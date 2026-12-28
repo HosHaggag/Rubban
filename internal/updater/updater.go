@@ -545,6 +545,18 @@ func underDir(path, dir string) bool {
 	return strings.HasPrefix(path, dir+string(filepath.Separator))
 }
 
+// appBundle is the application bundle an executable belongs to (Rubban.app for
+// Rubban.app/Contents/MacOS/Rubban), or "" when it is not in one.
+func appBundle(exe string) string {
+	macOS := filepath.Dir(exe)
+	contents := filepath.Dir(macOS)
+	bundle := filepath.Dir(contents)
+	if filepath.Base(macOS) != "MacOS" || filepath.Base(contents) != "Contents" || filepath.Ext(bundle) != ".app" {
+		return ""
+	}
+	return bundle
+}
+
 // Install hands over to the detached helper script and asks the shell to quit.
 func (u *Updater) Install() (State, error) {
 	if u.disabled {
@@ -565,6 +577,11 @@ func (u *Updater) Install() (State, error) {
 	if strings.HasPrefix(filepath.ToSlash(exe), "/Volumes/") || underDir(exe, resolvePath(u.cfg.TempDir)) {
 		return State{}, errors.New("Rubban is running from a mounted disk or a temporary folder. Install it first, then update.")
 	}
+	windows := u.cfg.Platform == "win32"
+	bundle := appBundle(u.cfg.ExecPath)
+	if !windows && bundle == "" {
+		return State{}, errors.New("Rubban is not running from Rubban.app, so there is nothing to replace. Install it first, then update.")
+	}
 	zip := filepath.Join(u.updates, asset.Name)
 	if _, err := os.Stat(zip); err != nil {
 		return State{}, errors.New("The downloaded update is missing; download it again")
@@ -575,7 +592,6 @@ func (u *Updater) Install() (State, error) {
 		u.update(func(s *State) { s.Status = StatusAvailable; s.Progress = 0 })
 		return State{}, errors.New("The downloaded update failed verification; download it again")
 	}
-	windows := u.cfg.Platform == "win32"
 	name, data := Script(u.cfg.Platform)
 	script := filepath.Join(u.updates, name)
 	mode := os.FileMode(0o644)
@@ -604,7 +620,6 @@ func (u *Updater) Install() (State, error) {
 		}
 		args = []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script, kind, zip, "-Install", filepath.Dir(u.cfg.ExecPath), "-ProcessId", pid, "-Exe", u.cfg.ExecPath, "-ResultFile", u.resultPath, "-Version", version}
 	} else {
-		bundle := filepath.Dir(filepath.Dir(filepath.Dir(u.cfg.ExecPath))) // Rubban.app/Contents/MacOS/Rubban
 		command = "/bin/bash"
 		args = []string{script, zip, bundle, pid, u.resultPath, version}
 	}

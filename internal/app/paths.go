@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/version"
 )
 
 // installedMarker is written next to Rubban.exe by the Windows installer.
@@ -41,9 +43,13 @@ func Installed(exe string) bool {
 	return ok
 }
 
-// Packaged reports whether the executable sits in a release layout: a VERSION file next to it
-// (Windows) or in Contents/Resources (macOS).
+// Packaged reports whether the executable is a release: built by the release tool, which compiles the
+// version in, and with a VERSION file next to it (Windows) or in Contents/Resources (macOS). The file
+// alone is not enough: a build from source in the repository root has the repository's own beside it.
 func Packaged(exe string) bool {
+	if version.Version == version.Development {
+		return false
+	}
 	dir := filepath.Dir(exe)
 	if _, err := os.Stat(filepath.Join(dir, "VERSION")); err == nil {
 		return true

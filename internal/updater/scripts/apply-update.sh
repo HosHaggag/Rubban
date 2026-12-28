@@ -24,6 +24,8 @@ finish() {
 
 for _ in $(seq 1 240); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
 if kill -0 "$pid" 2>/dev/null; then finish false "Rubban did not close in time."; fi
+# What is replaced below is moved aside and then deleted, so it has to be an application bundle.
+case "$bundle" in *.app) ;; *) finish false "$bundle is not Rubban.app, so nothing was replaced." ;; esac
 
 rm -rf "$extract"; mkdir -p "$extract"
 if command -v ditto >/dev/null 2>&1; then ditto -x -k "$zip" "$extract" || finish false "The update could not be unpacked."

@@ -472,6 +472,21 @@ func TestInstallOnMacRunsBashWithBundleRoot(t *testing.T) {
 	}
 }
 
+// The helper moves the bundle aside and deletes it afterwards, so it must be one: for a binary in
+// ~/src/github.com/Rubban the folder three levels up is ~/src.
+func TestInstallOnMacRefusesAnythingButAnApplicationBundle(t *testing.T) {
+	for _, exe := range []string{"/Users/me/src/github.com/Rubban/rubban", "/Users/me/bin/Rubban", "/Users/me/my.app/src/Rubban/rubban"} {
+		h := setup(t, opts{platform: "darwin", exec: exe})
+		h.readyUpdate()
+		if _, err := h.u.Install(); err == nil || !strings.Contains(err.Error(), "Rubban.app") {
+			t.Errorf("%s: %v", exe, err)
+		}
+		if len(h.spawned) != 0 || h.quit != 0 || h.u.State().Status != StatusReady {
+			t.Errorf("%s: helper %v, quit %d, status %s", exe, h.spawned, h.quit, h.u.State().Status)
+		}
+	}
+}
+
 func TestInstallRefusesVolumesAndTempAndStartFailureKeepsReady(t *testing.T) {
 	vol := setup(t, opts{platform: "darwin", exec: "/Volumes/Rubban/Rubban.app/Contents/MacOS/Rubban"})
 	vol.readyUpdate()
@@ -520,7 +535,7 @@ func TestInstallComparesResolvedPathsA4(t *testing.T) {
 		}
 	}
 	// A sibling whose name merely starts with the temp folder's name is not "inside" it.
-	h := setup(t, opts{platform: "linux", exec: filepath.Join(root, "real-sibling", "a", "b", "Rubban"), tempDir: real})
+	h := setup(t, opts{platform: "linux", exec: filepath.Join(root, "real-sibling", "Rubban.app", "Contents", "MacOS", "Rubban"), tempDir: real})
 	h.readyUpdate()
 	if _, err := h.u.Install(); err != nil {
 		t.Errorf("sibling folder refused: %v", err)
@@ -846,6 +861,29 @@ func TestApplyUpdateShEscapesInstalledToA5(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(readFile(t, result)), &report); err != nil || report.OK || report.InstalledTo != bundle {
 		t.Errorf("failure report %+v err=%v", report, err)
+	}
+}
+
+// The last guard before a folder is moved aside and deleted: whatever it was started with, the helper
+// only ever replaces an application bundle.
+func TestApplyUpdateShReplacesOnlyAnApplicationBundle(t *testing.T) {
+	needShell(t)
+	work, home := t.TempDir(), t.TempDir()
+	src := filepath.Join(home, "src")
+	fakeBuild(t, filepath.Join(src, "github.com", "other-project"), "months of work")
+	updates := filepath.Join(work, "updates")
+	_ = os.MkdirAll(updates, 0o755)
+	zipPath, result := filepath.Join(updates, "Rubban-0.11.0-macOS-arm64.zip"), filepath.Join(updates, "result.json")
+	writeZip(t, zipPath, map[string]string{"Rubban.app/marker.txt": "new"})
+	if out, err := runSh(t, writeScript(t, "darwin"), home, zipPath, src, "999999", result, "0.11.0"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got := readFile(t, filepath.Join(src, "github.com", "other-project", "marker.txt")); got != "months of work" {
+		t.Errorf("marker %q", got)
+	}
+	var report Result
+	if err := json.Unmarshal([]byte(readFile(t, result)), &report); err != nil || report.OK || !strings.Contains(report.Error, "Rubban.app") {
+		t.Errorf("report %+v %v", report, err)
 	}
 }
 
