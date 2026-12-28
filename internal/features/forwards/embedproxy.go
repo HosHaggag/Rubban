@@ -14,12 +14,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/HosHaggag/rubban/internal/server"
 )
 
 // A loopback reverse proxy in front of a port forward, so a web console (the RabbitMQ management
@@ -34,6 +33,11 @@ import (
 //     Rubban (127.0.0.1), where the session cookie it sets without SameSite keeps working;
 //     another host would make it a third-party frame, and that cookie is refused there;
 //   - only Rubban's window may frame it (frame-ancestors), and X-Frame-Options is dropped;
+//   - no other page may use it: every console is on 127.0.0.1, one site for the browser, so what a
+//     page of another console sends is refused like what a page of another site sends;
+//   - its cookies are its own: 127.0.0.1 has one cookie jar for all ports, so each console's cookies
+//     carry its port in their name there, and it neither sees nor overwrites another console's;
+//   - a console without a sign-in passes on only what the catalog says is safe (ReadOnly, Paths);
 //   - a small bridge script is added to the console's HTML page. It accepts one message from the
 //     Rubban window (checked by origin) carrying the login, and fills the console's own login form,
 //     so credentials never appear in a URL;
@@ -152,6 +156,84 @@ var (
 	embedTokenRE          = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
+// embedCookiePrefix is put in front of the name of every cookie of the console on this port.
+func embedCookiePrefix(port int) string { return fmt.Sprintf("rbn%d_", port) }
+
+// embedRequestCookies leaves only this console's cookies in a request, under the names the console
+// gave them.
+func embedRequestCookies(header http.Header, prefix string) {
+	var kept []string
+	for _, line := range header.Values("Cookie") {
+		for _, pair := range strings.Split(line, ";") {
+			if own, ok := strings.CutPrefix(strings.TrimSpace(pair), prefix); ok {
+				kept = append(kept, own)
+			}
+		}
+	}
+	header.Del("Cookie")
+	if len(kept) > 0 {
+		header.Set("Cookie", strings.Join(kept, "; "))
+	}
+}
+
+// embedResponseCookies renames the cookies a console sets and drops what does not hold in front of
+// it: its domain, and what needs HTTPS (the browser talks to the proxy over loopback HTTP).
+func embedResponseCookies(header http.Header, prefix string) {
+	values := header.Values("Set-Cookie")
+	header.Del("Set-Cookie")
+	for _, value := range values {
+		parts := strings.Split(value, ";")
+		kept := []string{prefix + strings.TrimSpace(parts[0])}
+		for _, attribute := range parts[1:] {
+			attribute = strings.TrimSpace(attribute)
+			name, val, _ := strings.Cut(strings.ToLower(attribute), "=")
+			switch strings.TrimSpace(name) {
+			case "domain", "secure", "partitioned":
+				continue
+			case "samesite":
+				if strings.TrimSpace(val) == "none" { // refused without Secure
+					attribute = "SameSite=Lax"
+				}
+			}
+			kept = append(kept, attribute)
+		}
+		header.Add("Set-Cookie", strings.Join(kept, "; "))
+	}
+}
+
+// embedForeign reports a request that some other page makes to the console: of another site, or of
+// another console, which is on the same site (127.0.0.1) with another port. Loading the console into
+// a frame is not one: Rubban's window does that, and frame-ancestors admits only that window.
+// Browsers that send no Sec-Fetch-Site are let through, as in server.CrossSite.
+func embedForeign(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "cross-site" && site != "same-site" {
+		return false
+	}
+	dest := r.Header.Get("Sec-Fetch-Dest")
+	return r.Method != http.MethodGet || (dest != "document" && dest != "iframe")
+}
+
+// embedRefusal says why a console's rules do not let a request through, "" when they do. The path is
+// compared as the console will read it, and one that only leads to an allowed place through "..",
+// an empty segment or a backslash is refused.
+func embedRefusal(r *http.Request, readOnly bool, paths []string) string {
+	if readOnly && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return "Rubban shows this console for reading only and does not pass on a " + r.Method + "."
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	at := r.URL.Path
+	tidy := at == "/" || (path.Clean(at) == strings.TrimSuffix(at, "/") && !strings.Contains(at, `\`))
+	for _, allowed := range paths {
+		exact, whole := strings.CutSuffix(allowed, "$")
+		if tidy && (at == exact || !whole && strings.HasPrefix(at, allowed)) {
+			return ""
+		}
+	}
+	return "Rubban does not open this part of the console: " + at
+}
+
 func embedInjectBridge(html []byte) []byte {
 	tag := []byte(`<script src="` + embedBridgePath + `"></script>`)
 	splice := func(at int) []byte {
@@ -180,6 +262,9 @@ type embedProxyOptions struct {
 	responseTimeout time.Duration
 	// credentials, when set, enables /__rubban/login for the page's bridge.
 	credentials func(ctx context.Context) (any, error)
+	// readOnly and paths bound what is passed on (ConsoleSpec).
+	readOnly bool
+	paths    []string
 	// log receives one line per failed request.
 	log func(message string)
 }
@@ -276,14 +361,12 @@ func (p *embedProxy) serve(rw http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("Invalid Host header"))
 		return
 	}
-	// A page of another site may not use the console through this proxy: not by including the bridge
-	// script (it carries the login token), not by sending requests to the console's API. Loading the
-	// console into a frame stays possible (Rubban opened as localhost frames 127.0.0.1, another site),
-	// and frame-ancestors admits only Rubban's window.
-	if server.CrossSite(r) {
+	// Another page may not use the console through this proxy: not by including the bridge script (it
+	// carries the login token), not by sending requests to the console's API.
+	if embedForeign(r) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.WriteHeader(403)
-		_, _ = w.Write([]byte("Cross-site request refused"))
+		_, _ = w.Write([]byte("Request from another site refused"))
 		return
 	}
 	switch r.RequestURI {
@@ -297,6 +380,12 @@ func (p *embedProxy) serve(rw http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		w.WriteHeader(200)
 		_, _ = w.Write([]byte(body))
+		return
+	}
+	if why := embedRefusal(r, p.opts.readOnly, p.opts.paths); why != "" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte(why))
 		return
 	}
 	p.forward(w, r)
@@ -357,6 +446,7 @@ func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 		header.Del(name)
 	}
 	header.Set("Accept-Encoding", "identity")
+	embedRequestCookies(header, embedCookiePrefix(p.port))
 	scheme := "http"
 	if p.opts.upstreamTLS {
 		scheme = "https"
@@ -397,6 +487,7 @@ func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 func (p *embedProxy) respond(w *embedWriter, r *http.Request, resp *http.Response) {
 	defer resp.Body.Close()
 	out := embedFrameHeaders(resp.Header, p.opts.parentOrigins)
+	embedResponseCookies(out, embedCookiePrefix(p.port))
 	for _, name := range embedHopHeaders {
 		out.Del(name)
 	}

@@ -1,11 +1,13 @@
 package forwards
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -147,16 +149,32 @@ func TestEmbedProxyHeadersBridgeRawPathsAndHost(t *testing.T) {
 		t.Fatalf("bridge %v", bridge.Header)
 	}
 
-	for _, path := range []string{"/__rubban/bridge.js", "/api/queues", "/"} {
-		res, text := embedTestGet(t, base+path, map[string]string{"Sec-Fetch-Site": "cross-site"})
-		if res.StatusCode != 403 || strings.Contains(text, "rubban:login") {
-			t.Fatalf("cross-site %s got %d %q", path, res.StatusCode, text)
+	// Another console is the same site (127.0.0.1) with another port: it is as foreign as another site.
+	for _, site := range []string{"cross-site", "same-site"} {
+		for _, path := range []string{"/__rubban/bridge.js", "/__rubban/login", "/api/queues", "/"} {
+			for _, dest := range []string{"", "empty", "script", "image"} {
+				res, text := embedTestGet(t, base+path, map[string]string{"Sec-Fetch-Site": site, "Sec-Fetch-Dest": dest})
+				if res.StatusCode != 403 || strings.Contains(text, "rubban:login") {
+					t.Fatalf("%s %s as %q got %d %q", site, path, dest, res.StatusCode, text)
+				}
+			}
+		}
+		if res, _ := embedTestGet(t, base+"/", map[string]string{"Sec-Fetch-Site": site, "Sec-Fetch-Dest": "iframe"}); res.StatusCode != 200 {
+			t.Fatalf("the console in Rubban's own frame (%s) got %d", site, res.StatusCode)
+		}
+		post, _ := http.NewRequest("POST", base+"/api/queues", strings.NewReader("a=1"))
+		post.Header.Set("Sec-Fetch-Site", site)
+		post.Header.Set("Sec-Fetch-Dest", "iframe")
+		res, err := http.DefaultClient.Do(post)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 403 {
+			t.Fatalf("a form another page posts into a frame (%s) got %d", site, res.StatusCode)
 		}
 	}
-	if res, _ := embedTestGet(t, base+"/", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "iframe"}); res.StatusCode != 200 {
-		t.Fatalf("the console in a frame of Rubban opened as localhost got %d", res.StatusCode)
-	}
-	for _, site := range []string{"same-origin", "same-site", "none"} {
+	for _, site := range []string{"same-origin", "none"} {
 		if res, _ := embedTestGet(t, base+"/__rubban/bridge.js", map[string]string{"Sec-Fetch-Site": site}); res.StatusCode != 200 {
 			t.Fatalf("%s bridge got %d", site, res.StatusCode)
 		}
@@ -440,5 +458,89 @@ func TestEmbedProxyTargetFailureIs502(t *testing.T) {
 	defer mu.Unlock()
 	if len(logged) != 1 || logged[0] != "Console request GET /x failed: forward did not start" {
 		t.Fatalf("log %v", logged)
+	}
+}
+
+// 127.0.0.1 has one cookie jar for every port, so each console's cookies are renamed there: two
+// consoles neither see nor overwrite each other's, and what a cookie needs HTTPS for is dropped.
+func TestEmbedProxyKeepsTheCookiesOfConsolesApart(t *testing.T) {
+	var mu sync.Mutex
+	saw := map[string]string{}
+	serve := func(name string) string {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			saw[name] = strings.Join(r.Header.Values("Cookie"), " + ")
+			mu.Unlock()
+			w.Header().Add("Set-Cookie", "session="+name+"; Path=/admin; HttpOnly; Max-Age=60; SameSite=Strict")
+			w.Header().Add("Set-Cookie", "__Host-id=a=b; path=/; Secure; SameSite=None; Domain=storage.example; Partitioned")
+		}))
+		t.Cleanup(upstream.Close)
+		_, base := embedTestProxy(t, embedProxyOptions{targetPort: embedPortOf(t, upstream.URL)})
+		return base
+	}
+	one, two := serve("one"), serve("two")
+	prefix := fmt.Sprintf("rbn%d_", embedPortOf(t, one))
+	res, _ := embedTestGet(t, one+"/admin", nil)
+	want := []string{prefix + "session=one; Path=/admin; HttpOnly; Max-Age=60; SameSite=Strict", prefix + "__Host-id=a=b; path=/; SameSite=Lax"}
+	if got := res.Header.Values("Set-Cookie"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("cookies %q", got)
+	}
+	// The browser sends every cookie of 127.0.0.1 to each of them, Rubban's own and other programs' too.
+	jar := fmt.Sprintf("%ssession=one; rbn%d_session=two; other=1; %s__Host-id=a=b", prefix, embedPortOf(t, two), prefix)
+	embedTestGet(t, one+"/admin", map[string]string{"Cookie": jar})
+	embedTestGet(t, two+"/admin", map[string]string{"Cookie": jar})
+	mu.Lock()
+	defer mu.Unlock()
+	if saw["one"] != "session=one; __Host-id=a=b" || saw["two"] != "session=two" {
+		t.Fatalf("the consoles saw %q", saw)
+	}
+}
+
+func TestEmbedProxyPassesOnOnlyWhatAConsoleAllows(t *testing.T) {
+	var mu sync.Mutex
+	var reached []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		reached = append(reached, r.Method+" "+r.RequestURI)
+	}))
+	t.Cleanup(upstream.Close)
+	_, base := embedTestProxy(t, embedProxyOptions{targetPort: embedPortOf(t, upstream.URL), readOnly: true, paths: []string{"/ui/", "/cluster/status", "/$"}})
+	ask := func(method, uri string) (int, string) {
+		t.Helper()
+		conn, err := net.Dial("tcp", strings.TrimPrefix(base, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		// Written by hand: the stock client would tidy the path up first.
+		fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", method, uri, strings.TrimPrefix(base, "http://"))
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	for _, c := range []struct {
+		method, uri string
+		want        int
+	}{
+		{"GET", "/", 200}, {"HEAD", "/", 200}, {"GET", "/?x=/col/delete", 200}, {"GET", "/ui/index.html", 200}, {"GET", "/ui/a%2Fb", 200},
+		{"GET", "/cluster/status?pretty=y", 200}, {"GET", "/__rubban/bridge.js", 200},
+		{"POST", "/ui/index.html", 403}, {"DELETE", "/", 403}, {"GET", "/col/delete?collection=x", 403}, {"GET", "/ui", 403},
+		{"GET", "/ui/../col/delete", 403}, {"GET", "/ui/%2e%2e/col/delete", 403}, {"GET", "/ui/..%2Fcol%2Fdelete", 403}, {"GET", "/ui//col/delete", 403},
+		{"GET", "/ui/..%5Ccol%5Cdelete", 403}, {"GET", "//col/delete", 403},
+	} {
+		status, body := ask(c.method, c.uri)
+		if status != c.want || (c.want == 403 && !strings.HasPrefix(body, "Rubban ")) {
+			t.Errorf("%s %s: %d %q", c.method, c.uri, status, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reached) != 6 {
+		t.Fatalf("the console was asked for %q", reached)
 	}
 }
