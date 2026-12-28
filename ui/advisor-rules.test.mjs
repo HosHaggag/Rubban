@@ -255,6 +255,21 @@ test('services, ingresses, CronJobs, Jobs and namespaces', () => {
   assert.deepEqual(findingOf(loose, 'privilege-escalation').patch, { spec: { jobTemplate: { spec: { template: { spec: { containers: [{ name: 'x', securityContext: { allowPrivilegeEscalation: false } }] } } } } } });
 });
 
+// A LimitRange works on every container created after it: what the container leaves out gets the default.
+// A default limit below what a container uses kills it, and one below what it requests refuses its pod.
+const withDefaults = (container, range) => ({ requests: { ...range.defaultRequest, ...container.resources?.requests }, limits: { ...range.default, ...container.resources?.limits } });
+test('the suggested LimitRange gives no container a limit it did not ask for', () => {
+  const pod = goodPod({ containers: [goodContainer('prometheus', { resources: { requests: { cpu: '500m', memory: '2Gi' } } }), goodContainer('exporter', { resources: {} })] });
+  const finding = findingOf(analyze(baseObjects({ deployments: [deployment('prometheus', { ns: 'monitoring', pod })], namespaces: [{ metadata: { name: 'monitoring' } }] })), 'namespace-no-limitrange');
+  assert.equal(finding.manifest.metadata.namespace, 'monitoring');
+  const [range] = finding.manifest.spec.limits;
+  assert.equal(range.type, 'Container');
+  const [prometheus, exporter] = pod.containers.map(c => withDefaults(c, range));
+  assert.deepEqual(prometheus, { requests: { cpu: '500m', memory: '2Gi' }, limits: {} });
+  assert.deepEqual(exporter, { requests: { cpu: '100m', memory: '128Mi' }, limits: {} }, 'a container without requests gets them');
+  assert.match(finding.fix, /no default memory limit/, 'the fix says why there is none');
+});
+
 test('scope: namespace filter, system namespaces, bare pods', () => {
   const objects = baseObjects({
     deployments: [deployment('a', { replicas: 1, ns: 'shop', pod: { containers: [{ name: 'x', image: 'x:1' }] } }), deployment('dns', { replicas: 1, ns: 'kube-system', pod: { containers: [{ name: 'x', image: 'x:1' }] } })],

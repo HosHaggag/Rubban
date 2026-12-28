@@ -561,10 +561,10 @@ export const RULES = [
     applies: () => true,
     check: (ns, ctx) => (ctx.quotaNamespaces.has(meta(ns).name) ? null : { detail: 'No ResourceQuota' }) },
   { id: 'namespace-no-limitrange', category: 'Efficiency', severity: 'info', title: 'Namespace has no LimitRange', scope: 'namespace', needs: ['limitranges'],
-    why: 'A LimitRange gives containers that forget their requests and limits sensible defaults, so they are scheduled and capped like the others.',
-    fix: 'Create a LimitRange with default requests and limits for containers.',
+    why: 'A LimitRange gives containers that forget their requests a default one, so the scheduler reserves room for them as it does for the others.',
+    fix: 'Create a LimitRange with default requests for containers that set none; the suggested one uses 100m CPU and 128Mi memory as a starting point. It works on pods created from then on, not on the running ones. It has no default memory limit on purpose: every new container without a limit would get it, and one that uses more is killed for running out of memory, while one that requests more is refused. Set limits per workload, above what each uses.',
     applies: () => true,
-    check: (ns, ctx) => (ctx.limitNamespaces.has(meta(ns).name) ? null : { detail: 'No LimitRange', manifest: { apiVersion: 'v1', kind: 'LimitRange', metadata: { name: 'defaults', namespace: meta(ns).name }, spec: { limits: [{ type: 'Container', defaultRequest: { cpu: '100m', memory: '128Mi' }, default: { memory: '256Mi' } }] } } }) },
+    check: (ns, ctx) => (ctx.limitNamespaces.has(meta(ns).name) ? null : { detail: 'No LimitRange', manifest: { apiVersion: 'v1', kind: 'LimitRange', metadata: { name: 'defaults', namespace: meta(ns).name }, spec: { limits: [{ type: 'Container', defaultRequest: { cpu: '100m', memory: '128Mi' } }] } } }) },
 
   // Hygiene
   { id: 'hpa-target-missing', category: 'Hygiene', severity: 'warning', title: 'Autoscaler targets a missing workload', scope: 'hpa', needs: ['deployments', 'statefulsets'],
