@@ -28,6 +28,7 @@ function details(resource, object) {
   cluster.write = patch => { merge(cluster.object, patch); cluster.object.metadata.resourceVersion = String(Number(cluster.object.metadata.resourceVersion) + 1); };
   browser.respondWith(({ path, body }) => {
     if (path === '/api/resource') { const answer = copy(cluster.object); cluster.between?.(); return answer; }
+    if (path === '/api/secret-data') return { data: copy(cluster.object.data) };
     if (path === '/api/patch') {
       const { metadata = {}, ...rest } = copy(body.patch);
       if (metadata.resourceVersion && metadata.resourceVersion !== cluster.object.metadata.resourceVersion) throw Object.assign(new Error('the object has been modified; please apply your changes to the latest version and try again'), { status: 502 });
@@ -39,7 +40,7 @@ function details(resource, object) {
   const selected = { context: 'dev', namespace: object.metadata.namespace, resource, name: object.metadata.name, item: copy(cluster.object) };
   const view = { root: kindOverview(selected) };
   // What app.js does: the object read again and drawn again.
-  selected.reload = async () => { selected.item = copy(cluster.object); view.root = kindOverview(selected); };
+  selected.reload = async ({ draw = true } = {}) => { selected.item = copy(cluster.object); if (draw) view.root = kindOverview(selected); };
   const click = async (label, root = view.root) => { [...root.walk()].find(node => node.tagName === 'BUTTON' && textOf(node) === label).dispatch('click'); await settle(); };
   return { cluster, view, click };
 }
@@ -90,4 +91,67 @@ test('a change that lands between the read and the write refuses the write inste
   await page.click('Add subject');
   assert.match(await page.add('bob'), /has been modified/);
   assert.deepEqual(page.subjects(), ['alice', 'mallory', 'dave']);
+});
+
+// The rows of a data editor: a key (written in the row, or typed into it) and its text.
+function editor(resource, object) {
+  const page = details(resource, object);
+  const nodes = () => [...page.view.root.walk()].filter(node => node.className === 'data-row');
+  const keyOf = row => { const node = [...row.walk()].find(part => /^data-key/.test(part.className)); return node.tagName === 'INPUT' ? node.value : textOf(node); };
+  const row = key => nodes().find(node => keyOf(node) === key);
+  const area = node => [...node.walk()].find(part => part.tagName === 'TEXTAREA');
+  return { ...page,
+    data: () => page.cluster.object.data,
+    type: (key, value) => { area(row(key)).value = value; },
+    remove: key => page.click('Remove', row(key)),
+    add: async (key, value) => { await page.click('Add key'); const fresh = nodes().at(-1); [...fresh.walk()].find(part => part.tagName === 'INPUT').value = key; area(fresh).value = value; },
+    rows: () => Object.fromEntries(nodes().map(node => [keyOf(node), area(node).value])),
+  };
+}
+const configMap = data => editor('configmaps', { kind: 'ConfigMap', metadata: { name: 'settings', namespace: 'shop' }, data });
+const said = () => [...$('#toast-region').children].map(node => node.dataset.message);
+
+test('a ConfigMap value typed back to what it was before the last save is saved', async () => {
+  const page = configMap({ LOG_LEVEL: 'info', MODE: 'fast' });
+  page.type('LOG_LEVEL', 'debug'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'debug', MODE: 'fast' });
+  page.type('LOG_LEVEL', 'info'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'info', MODE: 'fast' });
+  assert.deepEqual(page.rows(), page.data(), 'the editor shows what the cluster has');
+});
+
+test('a ConfigMap key removed and added again keeps its new value, and one added can be removed', async () => {
+  const page = configMap({ LOG_LEVEL: 'info' });
+  await page.remove('LOG_LEVEL'); await page.add('LOG_LEVEL', 'debug'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'debug' });
+  await page.add('TEMP_FLAG', 'on'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'debug', TEMP_FLAG: 'on' });
+  await page.remove('TEMP_FLAG'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'debug' });
+});
+
+test('text typed for a new ConfigMap key without a name is not dropped by a save', async () => {
+  const page = configMap({ LOG_LEVEL: 'info' });
+  page.type('LOG_LEVEL', 'debug'); await page.add('', 'on'); await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'info' }, 'nothing is saved until the key has a name');
+  assert.match(said().at(-1), /name/);
+  assert.equal(page.rows()[''], 'on');
+});
+
+test('a Secret value rolled back to what it was before the last save is saved', async () => {
+  const page = editor('secrets', { kind: 'Secret', metadata: { name: 'login', namespace: 'shop' }, dataKeys: ['password'], data: { password: btoa('old') } });
+  await page.click('Reveal values');
+  page.type('password', 'new'); await page.click('Save changes');
+  assert.equal(atob(page.data().password), 'new');
+  assert.equal(page.rows().password, 'new', 'the values stay revealed');
+  page.type('password', 'old'); await page.click('Save changes');
+  assert.equal(atob(page.data().password), 'old');
+});
+
+test('revealing a Secret again reads it again, so an edit starts from what somebody else saved', async () => {
+  const page = editor('secrets', { kind: 'Secret', metadata: { name: 'login', namespace: 'shop' }, dataKeys: ['password'], data: { password: btoa('old') } });
+  await page.click('Reveal values'); await page.click('Hide values');
+  page.cluster.write({ data: { password: btoa('rotated') } });
+  await page.click('Reveal values');
+  assert.equal(page.rows().password, 'rotated');
 });

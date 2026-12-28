@@ -523,12 +523,26 @@ function configMapOverview(selected) {
   for (const [key, value] of Object.entries(cm.data || {})) addRow(key, value);
   const save = button('Save changes', task(async () => {
     const data = {};
-    for (const { key, area, original } of editors.values()) { const k = key(); if (!k) continue; if (!/^[-._a-zA-Z0-9]+$/.test(k)) throw new Error(`Invalid key “${k}”: use letters, digits, '-', '_' or '.'`); if (area.value !== original) data[k] = area.value; }
-    for (const key of removed) data[key] = null;
+    for (const { key, area, original } of editors.values()) {
+      const k = key();
+      if (!k && area.value) throw new Error('Give the new key a name before saving, or remove its row.');
+      if (!k) continue;
+      if (!/^[-._a-zA-Z0-9]+$/.test(k)) throw new Error(`Invalid key “${k}”: use letters, digits, '-', '_' or '.'`);
+      if (area.value !== original) data[k] = area.value;
+    }
+    // A key that was removed and added again has a new value; it is not removed.
+    for (const key of removed) if (!Object.hasOwn(data, key)) data[key] = null;
     if (!Object.keys(data).length) { toast('No changes to save.'); return; }
     if (!await confirmAction(`Update ${Object.keys(data).length} key(s) in ConfigMap ${cm.metadata.name}. Pods read new values only after a restart unless they watch the mounted files.`, cm.metadata.name, { context: selected.context })) return;
-    const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data } });
-    toast(result.output || 'ConfigMap updated.'); hooks.afterMutation?.();
+    // The editor is drawn again from what the cluster has once it is saved, so that the next save compares
+    // with that; what would be typed until then would be lost, so the fields wait.
+    const fields = [...rows.querySelectorAll('input, textarea')];
+    for (const field of fields) field.readOnly = true;
+    try {
+      const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data } });
+      toast(result.output || 'ConfigMap updated.'); hooks.afterMutation?.();
+      await selected.reload?.();
+    } finally { for (const field of fields) field.readOnly = false; }
   }), 'primary compact');
   const binary = Object.entries(cm.binaryData || {});
   return [
@@ -566,20 +580,35 @@ function secretOverview(selected) {
       const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, text.split('\n').length + 1)), spellcheck: 'false', value: binary ? value : text, readonly: binary ? 'readonly' : undefined });
       if (!binary) editors.set(key, { area, original: text });
       return el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, el('span', { class: 'data-key mono', text: key }), el('span', { class: 'muted', text: binary ? 'binary (base64 shown)' : formatBytes(atob(value || '').length) }), el('span', { class: 'spacer' }), copyButton(() => area.value)), area);
-    }), el('div', { class: 'form-actions' }, button('Hide values', () => { data = null; renderMasked(); certHost.replaceChildren(); revealButton.hidden = false; }, 'compact'), button('Save changes', task(async () => {
+    }), el('div', { class: 'form-actions' }, button('Hide values', hide, 'compact'), button('Save changes', task(async () => {
       const patch = {};
       for (const [key, { area, original }] of editors) if (area.value !== original) patch[key] = encode(area.value);
       if (!Object.keys(patch).length) { toast('No changes to save.'); return; }
       if (!await confirmAction(`Update ${Object.keys(patch).length} value(s) in Secret ${secret.metadata.name}.`, secret.metadata.name, { context: selected.context })) return;
-      const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data: patch } });
-      forgetSecret(selected.context, selected.namespace, secret.metadata.name);
-      toast(result.output || 'Secret updated.'); hooks.afterMutation?.();
+      // As in the ConfigMap editor: the saved values are read and drawn again, and the fields wait for them.
+      const keyboard = body.contains(document.activeElement);
+      for (const { area } of editors.values()) area.readOnly = true;
+      try {
+        const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data: patch } });
+        toast(result.output || 'Secret updated.'); hooks.afterMutation?.();
+        await selected.reload?.({ draw: false });
+        if (data) await reveal().catch(error => { hide(); throw error; });
+        if (keyboard) body.querySelector('button.primary')?.focus({ preventScroll: true });
+      } finally { for (const { area } of editors.values()) area.readOnly = false; }
     }), 'primary compact')));
     const certs = ['tls.crt', 'ca.crt'].flatMap(key => (data.data[key] ? certificateRows(decode(data.data[key])).map(cert => ({ key, ...cert })) : []));
     certHost.replaceChildren(certs.length ? section('Certificates', simpleTable(certs, [['Key', c => c.key], ['Subject', c => c.subject || '—'], ['Issuer', c => c.issuer || '—'], ['Valid from', c => c.notBefore?.toLocaleDateString()], ['Expires', c => { const days = Math.floor((c.notAfter - Date.now()) / 86400000); return el('span', { class: days < 0 ? 'bad-text' : days < 30 ? 'warn-text' : '' }, `${c.notAfter?.toLocaleDateString()} (${days < 0 ? `expired ${-days}d ago` : `in ${days}d`})`); }]])) : '');
     if (data.data['.dockerconfigjson']) { try { const auths = JSON.parse(decode(data.data['.dockerconfigjson'])).auths || {}; certHost.append(section('Registries', simpleTable(Object.entries(auths), [['Registry', ([host]) => host], ['User', ([, auth]) => auth.username || (auth.auth ? decode(auth.auth).split(':')[0] : '—')]]))); } catch { /* Not JSON. */ } }
   };
-  const revealButton = button('Reveal values', task(async () => { data = await secretData(selected.context, selected.namespace, secret.metadata.name); revealButton.hidden = true; renderRevealed(); }), 'compact');
+  // Always the values the cluster has now: an edited value is compared with what was read here.
+  const reveal = async () => {
+    forgetSecret(selected.context, selected.namespace, secret.metadata.name);
+    const shown = data; const read = await secretData(selected.context, selected.namespace, secret.metadata.name);
+    if (data !== shown) return; // hidden while they were read
+    data = read; revealButton.hidden = true; renderRevealed();
+  };
+  const hide = () => { data = null; renderMasked(); certHost.replaceChildren(); revealButton.hidden = false; };
+  const revealButton = button('Reveal values', task(reveal), 'compact');
   return [
     secret.tlsCertificate ? section('Certificate', dl([['Expires', el('span', {}, certCell(secret.tlsCertificate), ` · ${new Date(secret.tlsCertificate.notAfter).toLocaleString()}`)], ['Valid from', dateText(secret.tlsCertificate.notBefore)], ['Names', (secret.tlsCertificate.dnsNames || []).join(', ')], ['Subject', secret.tlsCertificate.subject || ''], ['Issuer', `${secret.tlsCertificate.issuer || ''}${secret.tlsCertificate.selfSigned ? ' (self-signed)' : ''}`], ['Note', secret.tlsCertificate.error || '']])) : '',
     section('Secret', dl([['Type', secret.type || 'Opaque'], ['Service account', secret.metadata?.annotations?.['kubernetes.io/service-account.name'] ? refLink('ServiceAccount', secret.metadata.annotations['kubernetes.io/service-account.name'], selected.namespace) : ''], ['Immutable', secret.immutable ? 'Yes' : '']])),

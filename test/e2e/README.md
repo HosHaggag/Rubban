@@ -51,7 +51,8 @@ dark theme:
   back by itself on the same local port. The fake server speaks exec and attach over WebSocket
   (`v5.channel.k8s.io`) and port-forward as SPDY/3.1 inside a WebSocket, as kubectl 1.31 and later do;
 - the editors in the details (`editors`): a RoleBinding's subjects removed and added one after the other,
-  with somebody else's change in between, read back from the fake API server after every step;
+  with somebody else's change in between, and the data of a ConfigMap and a Secret changed, changed back,
+  removed and added again, read back from the fake API server after every step;
 - the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
   while the rest of the list arrives, the count says it is still loading, health counts and
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
@@ -111,7 +112,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `sessions.mjs` | A pod shell from the dock and a port forward that comes back after the connection drops. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
-| `scenarios/editors.mjs` | A RoleBinding's subjects removed and added, one change after the other. |
+| `scenarios/editors.mjs` | A RoleBinding's subjects and the data of a ConfigMap and a Secret, changed several times in a row in their details. |
 | `scenarios/rightsizing.mjs` | Apply… changes the resources and leaves the image and the replicas as they are. |
 | `drive.mjs` | For the scenarios: find by text, open a view or an object's details, wait, read and write the fake cluster. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

@@ -1649,14 +1649,15 @@ function resourceDetails(selected) {
     if (only && alike().length === 1) alike()[0].focus({ preventScroll: true });
     $('#drawer').scrollTop = scroll; root.firstChild.replaceWith(actionBar());
   };
-  // For an editor in the details, after it wrote: what the cluster has now is read and drawn, so that the
-  // next change starts from it. When it cannot be read, the error takes the place of the old values.
-  selected.reload = async () => {
+  // For an editor in the details, after it wrote: what the cluster has now is read and drawn (draw: false
+  // leaves the drawing to the editor), so that the next change starts from it. When it cannot be read, the
+  // error takes the place of the old values.
+  selected.reload = async ({ draw = true } = {}) => {
     try {
       const item = await get('/api/resource', targetOf(selected), { signal: AbortSignal.timeout(30000) });
       if (state.selected !== selected) return;
       selected.item = item; notice.replaceChildren();
-      if (selected.detailTab === 'overview') redraw();
+      if (draw && selected.detailTab === 'overview') redraw();
     } catch (error) { if (state.selected === selected) root.replaceChildren(displayError(error, 'Could not load this resource')); }
   };
   // Called by live list views when this object changes or disappears in the cluster.
