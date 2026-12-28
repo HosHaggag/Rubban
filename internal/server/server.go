@@ -242,9 +242,10 @@ func (b *Backend) Helm(ctx context.Context, args []string, opts RunOptions) (Res
 }
 
 // HelmListArgs is `helm list` for every release in every state, as JSON. Helm 3 calls that
-// --all, which Helm 4 removed; the six state flags select the same releases on both.
+// --all, which Helm 4 removed; the six state flags select the same releases on both. --max=0 is no
+// limit: without it Helm returns the first 256 by name and does not say that there are more.
 func HelmListArgs(kubeContext string, nsArgs []string) []string {
-	args := []string{"list", "--deployed", "--failed", "--pending", "--superseded", "--uninstalled", "--uninstalling", "--output=json", "--kube-context=" + kubeContext}
+	args := []string{"list", "--deployed", "--failed", "--pending", "--superseded", "--uninstalled", "--uninstalling", "--max=0", "--output=json", "--kube-context=" + kubeContext}
 	return append(args, nsArgs...)
 }
 

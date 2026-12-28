@@ -1,6 +1,7 @@
 package helm_test
 
 import (
+	"fmt"
 	"net/url"
 	"reflect"
 	"slices"
@@ -46,6 +47,24 @@ func TestHelmListUsesAllNamespacesAndToleratesAnEmptyRepositoryList(t *testing.T
 	one := x.Get("/api/helm?context=dev&namespace=apps")
 	if one.Status != 200 || !servertest.HasArg(helmCalls(x, "list")[1].Args, "--namespace=apps") {
 		t.Fatalf("namespace list %d %v", one.Status, helmCalls(x, "list"))
+	}
+}
+
+// `helm list` returns the first 256 releases by name unless --max says otherwise, without a word about
+// the rest: a cluster with more would look as if the others were not installed.
+func TestHelmListReturnsEveryReleaseOfALargeCluster(t *testing.T) {
+	releases := make([]any, 300)
+	for i := range releases {
+		releases[i] = map[string]any{"name": fmt.Sprintf("release-%03d", i)}
+	}
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		if c.Args[0] == "list" && !servertest.HasArg(c.Args, "--max=0") {
+			return servertest.Out(releases[:256], 0)
+		}
+		return servertest.Out(releases, 0)
+	})
+	if got := x.Get("/api/helm?context=dev&namespace=*").Value["releases"].([]any); len(got) != len(releases) {
+		t.Fatalf("%d of %d releases listed: %v", len(got), len(releases), helmCalls(x, "list")[0].Args)
 	}
 }
 
