@@ -318,6 +318,7 @@ function openView(section, resource, title, { newTab = false } = {}) {
   $('#navigation .nav-item.selected')?.scrollIntoView({ block: 'nearest' });
   renderTabs();
   render();
+  saveTabs();
 }
 // Brings a tab to the front, switching cluster and namespace to the tab's own.
 async function activateTab(id) {
