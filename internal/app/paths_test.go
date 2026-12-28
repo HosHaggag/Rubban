@@ -149,6 +149,8 @@ func writeSettings(t *testing.T, dir string) {
 	}
 	for name, content := range map[string]string{
 		"preferences.json":           `{"theme":"dark"}`,
+		"ui-state.json":              `{"savedAt":1,"values":{"rubban.sidebarCollapsed":true}}`,
+		"window.json":                `{"version":1}`,
 		"port":                       "54321\n",
 		"kubeconfigs/index.json":     `[]`,
 		"kubeconfigs/abc.kubeconfig": "apiVersion: v1\n",
@@ -175,12 +177,12 @@ func TestMigrateDataCopiesSettingsOnceAndLeavesTheSource(t *testing.T) {
 	if err != nil || from != old {
 		t.Fatalf("from %q, %v", from, err)
 	}
-	for _, name := range []string{"preferences.json", "port", "kubeconfigs/index.json", "kubeconfigs/abc.kubeconfig", "migrated-from.txt"} {
+	for _, name := range []string{"preferences.json", "ui-state.json", "port", "kubeconfigs/index.json", "kubeconfigs/abc.kubeconfig", "migrated-from.txt"} {
 		if _, err := os.Stat(filepath.Join(data, filepath.FromSlash(name))); err != nil {
 			t.Errorf("%s was not copied: %v", name, err)
 		}
 	}
-	for _, name := range []string{"updates", "logs"} {
+	for _, name := range []string{"updates", "logs", "window.json"} {
 		if _, err := os.Stat(filepath.Join(data, name)); err == nil {
 			t.Errorf("%s must not be copied", name)
 		}

@@ -109,7 +109,9 @@ func ReadPort(dataDir string) int {
 	return n
 }
 
-// WritePort remembers the port so the page keeps one origin (and its localStorage) across launches.
+// WritePort remembers the port so the page keeps one origin across launches. What the page remembers
+// is in ui-state.json; its copy in the web view, which holds changes the file does not have yet and
+// the theme for the first paint, belongs to the origin.
 func WritePort(dataDir string, port int) {
 	_ = os.MkdirAll(dataDir, 0o700)
 	_ = os.WriteFile(filepath.Join(dataDir, "port"), []byte(strconv.Itoa(port)+"\n"), 0o600)
@@ -247,8 +249,8 @@ func hasSettings(dir string) bool {
 
 // MigrateData copies settings from an earlier data folder into the data folder of a build put in
 // place by the installer. It does nothing when the build was not installed or the new folder already
-// has settings, never moves or deletes anything, skips the updates folder, and returns the folder it
-// copied from ("" when it copied nothing).
+// has settings, never moves or deletes anything, skips the updates folder and the window's size and
+// position (window.json), and returns the folder it copied from ("" when it copied nothing).
 func MigrateData(exe, dataDir, home string) (string, error) {
 	if !Installed(exe) || hasSettings(dataDir) {
 		return "", nil
@@ -260,7 +262,7 @@ func MigrateData(exe, dataDir, home string) (string, error) {
 		if err := os.MkdirAll(dataDir, 0o700); err != nil {
 			return "", err
 		}
-		for _, name := range []string{"preferences.json", "forwards.json", "port"} {
+		for _, name := range []string{"preferences.json", "ui-state.json", "forwards.json", "port"} {
 			if err := copyIfPresent(filepath.Join(source, name), filepath.Join(dataDir, name)); err != nil {
 				return "", err
 			}

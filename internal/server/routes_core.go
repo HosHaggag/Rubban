@@ -76,6 +76,10 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 	case method == "PUT" && route == "/api/preferences":
 		v, err := b.writePreferences(q.Body)
 		return v, 200, err
+	case method == "GET" && route == "/api/ui-state":
+		return b.routeUIStateGet()
+	case method == "PUT" && route == "/api/ui-state":
+		return b.routeUIStatePut(q)
 	}
 	return b.dispatchMore(q)
 }

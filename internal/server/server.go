@@ -100,6 +100,8 @@ type Backend struct {
 	runMu   sync.Mutex
 	runs    map[int]context.CancelFunc
 	nextRun int
+
+	uiStateMu sync.Mutex // held while ui-state.json is read, changed and written
 }
 
 // New creates a Backend. Call Start to listen.
