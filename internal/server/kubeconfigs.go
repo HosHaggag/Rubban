@@ -134,6 +134,54 @@ type kubeconfigNames struct {
 	FileRef                   string // set when a user reads its credentials from a local file
 }
 
+// yamlBooleanRE matches the bare words that kubectl's YAML reads as true or false and Rubban's as text.
+var yamlBooleanRE = regexp.MustCompile(`^(?i:y|n|yes|no|on|off)$`)
+
+// plainYAML refuses YAML that Rubban and kubectl read differently. The import rules below judge what
+// a context, a user or a sign-in program says; kubectl acts on what it reads. With a merge key,
+// "cluster: decoy" beside "<<: {cluster: yours}" is decoy here and yours in kubectl, and one key
+// that is not text hides a user's whole entry from the checks. A kubeconfig that a tool wrote has
+// none of this. named says that n is the value of a name, cluster or user key: there a bare "on"
+// is a boolean to kubectl, which then loads no kubeconfig at all.
+func plainYAML(n *yaml.Node, named bool) error {
+	switch {
+	case n.Kind == yaml.AliasNode, n.Anchor != "":
+		return ambiguousYAML(n, "a YAML anchor or alias (& or *)", "Write the value out in full")
+	case n.Style&yaml.TaggedStyle != 0:
+		return ambiguousYAML(n, fmt.Sprintf("the YAML type tag %s", visibleLine(clip(n.Tag, 60))), "Remove the tag")
+	case named && n.Kind == yaml.ScalarNode && n.Style == 0 && yamlBooleanRE.MatchString(n.Value):
+		return ambiguousYAML(n, fmt.Sprintf("the name %s without quotes", n.Value), "Put it in quotes")
+	}
+	if n.Kind != yaml.MappingNode {
+		for _, child := range n.Content {
+			if err := plainYAML(child, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		if key.ShortTag() == "!!merge" {
+			return ambiguousYAML(key, "a YAML merge key (<<)", "Write the merged values out in full")
+		}
+		if err := plainYAML(key, false); err != nil {
+			return err
+		}
+		if key.Kind != yaml.ScalarNode || key.ShortTag() != "!!str" {
+			return ambiguousYAML(key, "a key that is not text", "Remove it or put it in quotes")
+		}
+		if err := plainYAML(value, key.Value == "name" || key.Value == "cluster" || key.Value == "user"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ambiguousYAML(n *yaml.Node, what, instead string) error {
+	return apierr.Bad(fmt.Sprintf("Line %d of the kubeconfig has %s, which kubectl can read as something else than it shows. %s, then import it again.", n.Line, what, instead))
+}
+
 // parseKubeconfig validates a kubeconfig document and returns its context, cluster and user names.
 func parseKubeconfig(content string) (kubeconfigNames, error) {
 	var names kubeconfigNames
@@ -143,8 +191,16 @@ func parseKubeconfig(content string) (kubeconfigNames, error) {
 	if len(content) > maxKubeconfigBytes {
 		return names, apierr.New("The kubeconfig is larger than 1 MB", 413)
 	}
+	var tree yaml.Node
 	var doc any
-	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+	err := yaml.Unmarshal([]byte(content), &tree)
+	if err == nil {
+		if err := plainYAML(&tree, false); err != nil {
+			return names, err
+		}
+		err = tree.Decode(&doc)
+	}
+	if err != nil {
 		return names, apierr.Bad("The kubeconfig is not valid YAML: " + apierr.FirstLine(err.Error()))
 	}
 	m, ok := doc.(map[string]any)
