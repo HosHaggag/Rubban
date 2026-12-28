@@ -1,7 +1,8 @@
 ﻿# Regression test for the whole Windows release cycle, run on a Windows machine:
-#   zip starts -> portable update (apply-update.ps1 -Zip) -> installer compiles -> silent install into a
-#   scratch profile -> installed build keeps its data in %LOCALAPPDATA%\Rubban and copies old settings ->
-#   in-app update (apply-update.ps1 -Setup) -> settings survive -> uninstall keeps settings.
+#   zip starts -> its window opens inside the screen whatever window.json says -> portable update
+#   (apply-update.ps1 -Zip) -> installer compiles -> silent install into a scratch profile -> installed
+#   build keeps its data in %LOCALAPPDATA%\Rubban and copies old settings -> in-app update
+#   (apply-update.ps1 -Setup) -> settings survive -> uninstall keeps settings.
 #
 #   pwsh scripts/regression.ps1 [-Release <folder with the zip>] [-SkipInstaller] [-KeepWork] [-Force]
 #
@@ -73,6 +74,9 @@ function Invoke-Smoke([string]$Exe, [hashtable]$Env, [string]$OutDir) {
     throw "Rubban --smoke-test exited with $code; renderer errors: $errors"
   }
 }
+function Assert-WindowInside($Report) {
+  Assert ($Report.window.insideWorkArea -eq $true) "the window is not inside the screen: $($Report.window | ConvertTo-Json -Compress), screen $($Report.screen | ConvertTo-Json -Compress)"
+}
 function Dead-ProcessId { $p = Start-Process cmd -ArgumentList '/c exit 0' -PassThru -WindowStyle Hidden; [void]$p.WaitForExit(); return $p.Id }
 function Invoke-ApplyUpdate([hashtable]$Params) {
   $resultFile = Join-Path $Work ("result-" + [guid]::NewGuid() + ".json")
@@ -132,6 +136,17 @@ try {
     $report = Invoke-Smoke $portableExe @{ RUBBAN_DATA_DIR = (Join-Path $Work 'portable-data') } (Join-Path $out 'portable')
     Assert ($report.bodyLength -gt 500) "the page is nearly empty ($($report.bodyLength) characters, ready=$($report.ready))"
     Assert (Test-Path (Join-Path $Work 'portable-data\port')) 'RUBBAN_DATA_DIR was not used'
+    Assert-WindowInside $report
+  }
+
+  Step 'A window remembered off the screen opens inside it' {
+    # Larger than any screen, with its title bar and buttons above all of them.
+    $data = Join-Path $Work 'window-data'; New-Item -ItemType Directory -Force -Path $data | Out-Null
+    $seed = '{"version":1,"bounds":{"x":-3000,"y":-3000,"width":9000,"height":9000},"maximised":false}'
+    Set-Content -Path (Join-Path $data 'window.json') -Value $seed -NoNewline -Encoding ascii
+    $report = Invoke-Smoke $portableExe @{ RUBBAN_DATA_DIR = $data } (Join-Path $out 'window')
+    Assert-WindowInside $report
+    Assert ((Get-Content (Join-Path $data 'window.json') -Raw) -eq $seed) 'the smoke test changed window.json'
   }
 
   Step 'Portable update through the zip helper' {

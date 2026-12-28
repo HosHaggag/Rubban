@@ -12,9 +12,11 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	_ "github.com/HosHaggag/rubban/internal/features" // registers every feature's routes
 	"github.com/HosHaggag/rubban/internal/logging"
@@ -37,9 +39,13 @@ type shell struct {
 	backend  *server.Backend
 	conn     server.Connection
 	app      *application.App
-	window   *application.WebviewWindow
 	updates  Updates
 	connFile string
+
+	// The window exists once the app has started (openWindow): until then both are nil.
+	window        atomic.Pointer[application.WebviewWindow]
+	keeper        atomic.Pointer[windowKeeper]
+	windowWarning sync.Once // window.json that cannot be written is logged once
 
 	mu             sync.Mutex
 	rendererErrors []string
@@ -75,6 +81,9 @@ func (s *shell) cleanup() {
 	}
 	s.closed = true
 	s.mu.Unlock()
+	if keeper := s.keeper.Load(); keeper != nil {
+		keeper.flush()
+	}
 	if s.updates != nil {
 		s.updates.Stop()
 	}
@@ -159,7 +168,7 @@ func (s *shell) run() int {
 	}
 
 	s.buildMenu()
-	s.createWindow()
+	s.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { s.openWindow() })
 	s.updates.Start()
 	if s.smoke {
 		go s.watchSmoke()
@@ -209,48 +218,6 @@ func (s *shell) backgroundFor(theme string) application.RGBA {
 	return application.NewRGBA(0xff, 0xff, 0xff, 255)
 }
 
-func (s *shell) createWindow() {
-	theme := s.storedTheme()
-	winTheme, macAppearance := application.SystemDefault, application.DefaultAppearance
-	switch theme {
-	case "dark":
-		winTheme, macAppearance = application.Dark, application.NSAppearanceNameDarkAqua
-	case "light":
-		winTheme, macAppearance = application.Light, application.NSAppearanceNameAqua
-	}
-	deny := application.PermissionDeny
-	s.window = s.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             "main",
-		Title:            "Rubban · رُبّان",
-		Width:            1540,
-		Height:           970,
-		MinWidth:         1050,
-		MinHeight:        700,
-		URL:              s.conn.URL,
-		Hidden:           s.smoke,
-		BackgroundColour: s.backgroundFor(theme),
-		DevToolsEnabled:  true,
-		// Nothing the page asks for is granted: no camera, microphone or similar.
-		Permissions: map[application.PermissionType]application.Permission{
-			application.PermissionCamera:     deny,
-			application.PermissionMicrophone: deny,
-		},
-		Windows: application.WindowsWindow{Theme: winTheme},
-		Mac:     application.MacWindow{Appearance: macAppearance},
-	})
-}
-
-func (s *shell) focus() {
-	if s.window == nil {
-		return
-	}
-	if s.window.IsMinimised() {
-		s.window.Restore()
-	}
-	s.window.Show()
-	s.window.Focus()
-}
-
 // panicked logs a recovered panic and shows the unexpected-error dialog once.
 func (s *shell) panicked(details *application.PanicDetails) {
 	msg := "panic"
@@ -298,7 +265,11 @@ func (s *shell) finishSmoke(report map[string]any, extraError string) {
 	if extraError != "" {
 		errs = append(errs, extraError)
 	}
-	result := map[string]any{"title": report["title"], "ready": report["ready"], "bodyLength": report["bodyLength"], "body": report["body"], "rendererErrors": errs}
+	window, screen, problem := s.measureWindow()
+	if problem != "" {
+		errs = append(errs, problem)
+	}
+	result := map[string]any{"title": report["title"], "ready": report["ready"], "bodyLength": report["bodyLength"], "body": report["body"], "rendererErrors": errs, "window": window, "screen": screen}
 	if dir := os.Getenv("RUBBAN_SMOKE_DIR"); dir != "" {
 		if os.MkdirAll(dir, 0o755) == nil {
 			data, _ := json.MarshalIndent(result, "", "  ")
@@ -323,12 +294,18 @@ func (h *hooks) OpenExternal(url string) error { return h.s.app.Browser.OpenURL(
 
 func (h *hooks) SetTheme(theme string) error {
 	// The page themes itself; the window background follows so resizing never shows the old colour.
-	h.s.window.SetBackgroundColour(h.s.backgroundFor(theme))
+	if win := h.s.window.Load(); win != nil {
+		win.SetBackgroundColour(h.s.backgroundFor(theme))
+	}
 	return nil
 }
 
 func (h *hooks) SaveFile(name, text string) (bool, error) {
-	path, err := h.s.app.Dialog.SaveFile().AttachToWindow(h.s.window).SetFilename(name).PromptForSingleSelection()
+	dialog := h.s.app.Dialog.SaveFile().SetFilename(name)
+	if win := h.s.window.Load(); win != nil {
+		dialog.AttachToWindow(win)
+	}
+	path, err := dialog.PromptForSingleSelection()
 	if err != nil || path == "" {
 		return false, nil // cancelled
 	}

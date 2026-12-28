@@ -442,6 +442,7 @@ This folder holds:
 - `forwards.json`: the port forwards you created, restored (on the same local ports) the next time Rubban starts;
 - `port`: the loopback port Rubban reuses on each launch, so settings the page keeps in the browser (column widths, dock height, log options) survive restarts;
 - `update-state.json` and `updates/`: the last update check and downloaded updates;
+- `window.json`: the size and place of the desktop window, and whether it was maximized;
 - `connection.json`: the local API address and token, written while Rubban runs, for the MCP bridge;
 - `kubeconfigs/`: private copies of kubeconfigs you imported (mode 0600), one file each plus `index.json`;
 - `logs/rubban.log`: errors and start-up problems as JSON lines (rotated at 5 MB, three old files kept). Open it from **Help › Open log folder**.
@@ -454,6 +455,7 @@ Rubban never writes to your own kubeconfig; imported kubeconfigs are separate co
 
 | Symptom | What to do |
 |---|---|
+| The window's buttons (minimize, maximize, close) are off the screen, or it opens in a place you do not want | Up to version 0.14.1 the window opened larger than a small screen: press **Win+↑** (macOS: **Window › Zoom**) and update Rubban. Later versions open where the window was last time, always inside the screen. To start over, quit Rubban and delete `window.json` in its data folder ([section 7](#7-where-rubban-keeps-its-data)). |
 | No contexts in the cluster selector | Run `kubectl config get-contexts` in a terminal. On macOS, if Terminal shows contexts but Rubban does not, check where `KUBECONFIG` is set (see [3.3](#33-how-rubban-finds-your-tools-on-macos)) and restart Rubban. |
 | A banner says "Credentials for … expired" | Choose **Sign in again** and finish the login in the browser window it opens. Rubban needs `gcloud`, `az` or `aws` on your PATH for that; without it, sign in from your own terminal and press **Retry**. |
 | A port forward shows `error: local port … is in use` | Another program holds that port after Rubban restarted. Stop the forward and create it again on a free port, or close the other program and press **Restart**. |

@@ -31,7 +31,11 @@ func (s *shell) buildMenu() {
 		app.Add("About Rubban").OnClick(func(*application.Context) { s.about() })
 		app.AddSeparator()
 	}
-	app.Add("Reload").SetAccelerator("CmdOrCtrl+R").OnClick(func(*application.Context) { s.window.Reload() })
+	app.Add("Reload").SetAccelerator("CmdOrCtrl+R").OnClick(func(*application.Context) {
+		if win := s.window.Load(); win != nil {
+			win.Reload()
+		}
+	})
 	if mac {
 		app.AddSeparator()
 		app.AddRole(application.Hide)
@@ -56,7 +60,11 @@ func (s *shell) buildMenu() {
 	view.AddRole(application.ZoomOut)
 	view.AddSeparator()
 	view.AddRole(application.ToggleFullscreen)
-	view.Add("Developer tools").SetAccelerator("CmdOrCtrl+Shift+I").OnClick(func(*application.Context) { s.window.OpenDevTools() })
+	view.Add("Developer tools").SetAccelerator("CmdOrCtrl+Shift+I").OnClick(func(*application.Context) {
+		if win := s.window.Load(); win != nil {
+			win.OpenDevTools()
+		}
+	})
 
 	if mac {
 		menu.AddRole(application.WindowMenu)
