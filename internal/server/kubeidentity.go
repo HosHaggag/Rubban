@@ -239,14 +239,16 @@ func (b *Backend) ServerAt(kubeContext string) (string, <-chan struct{}) {
 	return server, ch
 }
 
-// ServerNow is ServerAt's digest after making sure the kubeconfig has been read once: forwards
-// restored at start need an answer before the first contexts list makes that reading.
+// ServerNow is ServerAt's digest as the kubeconfig says it at this moment: it reads the kubeconfig
+// when it was never read (forwards restored at start come before the first contexts list) or when
+// its files changed since the last reading. A kubectl about to be started by a context's name reads
+// the new files, so the answer of the last look at the old ones is not good enough there.
 func (b *Backend) ServerNow(ctx context.Context, kubeContext string) string {
 	book := &b.identities
-	book.movedMu.Lock()
-	read := book.servers != nil
-	book.movedMu.Unlock()
-	if !read {
+	book.mu.Lock()
+	stale := book.prints == nil || fileStamp(b.kubeconfigPaths()) != book.stamp
+	book.mu.Unlock()
+	if stale {
 		b.checkIdentities(ctx, true)
 	}
 	server, _ := b.ServerAt(kubeContext)

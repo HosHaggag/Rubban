@@ -292,6 +292,39 @@ func TestIdentityPollReadsAChangeOnceTheFilesHoldStill(t *testing.T) {
 	}
 }
 
+// What starts by a context's name right after the kubeconfig was rewritten must not be told the
+// server of the last reading: ServerNow reads the files again when they changed, and only then.
+func TestServerNowReadsAChangedKubeconfigAtOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(file, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", file)
+	var url atomic.Value
+	url.Store("https://a")
+	var reads atomic.Int32
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", IdentityPoll: time.Hour, Runner: func(context.Context, string, []string, RunOptions) (Result, error) {
+		reads.Add(1)
+		return Result{Stdout: fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":%q}}]}`, url.Load())}, nil
+	}})
+	defer b.Close()
+	ctx := context.Background()
+	first := b.ServerNow(ctx, "dev")
+	if first == "" || first == "gone" || b.ServerNow(ctx, "dev") != first || reads.Load() != 1 {
+		t.Fatalf("first answer %q after %d readings", first, reads.Load())
+	}
+	url.Store("https://b")
+	if err := os.WriteFile(file, []byte("b, later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if before, _ := b.ServerAt("dev"); before != first {
+		t.Fatal("ServerAt answers from the last reading")
+	}
+	if now := b.ServerNow(ctx, "dev"); now == first || now == "gone" || reads.Load() != 2 {
+		t.Fatalf("after the change %q (first %q), %d readings", now, first, reads.Load())
+	}
+}
+
 // K1: sessions that stay connected learn when their context name comes to mean another server, and
 // only then: not on the first reading, not on new credentials for the same server; and they learn
 // when the name points back at the server they were opened against.
