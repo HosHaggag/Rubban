@@ -49,6 +49,15 @@ var (
 	rabbitTagRE      = regexp.MustCompile(`:([^:@/]+)(?:@.*)?$`)
 )
 
+// rabbitLogin is the console's sign-in page. The page's own script handles the form: a native submit
+// would put the password into the address.
+var rabbitLogin = forwards.LoginForm{
+	User: `input[name="username"]`, Password: `input[name="password"]`,
+	SignedIn: `#logout, a[href="#/logout"]`,
+	Failed:   `#login-status`, FailedText: `[Ff]ailed|[Nn]ot authorized|[Ii]nvalid`,
+	Script: true,
+}
+
 // rabbitMgmtPort is a Service port that serves the management console.
 type rabbitMgmtPort struct {
 	Port   int
@@ -337,8 +346,10 @@ func init() {
 				return nil, 0, true, err
 			}
 			opened, err := forwards.OpenEmbedded(b, q.Ctx, forwards.ConsoleSpec{
-				Spec:   forwards.Spec{Context: kubeContext, Namespace: namespace, Resource: "services", Name: instance.Service, RemotePort: instance.Port},
-				Scheme: instance.Scheme,
+				Spec:       forwards.Spec{Context: kubeContext, Namespace: namespace, Resource: "services", Name: instance.Service, RemotePort: instance.Port},
+				Scheme:     instance.Scheme,
+				Login:      &rabbitLogin,
+				PageScript: "rabbitmq",
 				Credentials: func(ctx context.Context) (any, error) {
 					return rabbitCredentialsOf(b, ctx, kubeContext, namespace, instance.Service)
 				},
