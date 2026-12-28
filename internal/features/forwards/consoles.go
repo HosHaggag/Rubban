@@ -125,6 +125,8 @@ func OpenEmbedded(b Backend, ctx context.Context, c ConsoleSpec) (Opened, error)
 				parentOrigins: origins,
 				upstreamTLS:   c.Scheme == "https",
 				credentials:   c.Credentials,
+				login:         c.Login,
+				pageScript:    c.PageScript,
 				readOnly:      c.ReadOnly,
 				paths:         c.Paths,
 				log:           func(message string) { b.Logger().Warn(message, nil) },

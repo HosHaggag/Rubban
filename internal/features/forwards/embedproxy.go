@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	_ "embed" // bridge.js
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,8 +17,10 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,67 +41,18 @@ import (
 //   - its cookies are its own: 127.0.0.1 has one cookie jar for all ports, so each console's cookies
 //     carry its port in their name there, and it neither sees nor overwrites another console's;
 //   - a console without a sign-in passes on only what the catalog says is safe (ReadOnly, Paths);
-//   - a small bridge script is added to the console's HTML page. It accepts one message from the
-//     Rubban window (checked by origin) carrying the login, and fills the console's own login form,
-//     so credentials never appear in a URL;
+//   - a small bridge script (bridge.js) runs in the console's page before the page's own scripts. When
+//     the console shows its sign-in form it asks the proxy for the login, with a token only that
+//     page is given, and fills the form, so credentials never appear in an address;
 //   - request paths are forwarded byte for byte (RabbitMQ encodes the default vhost as %2F);
 //   - the Host header must name this proxy, which blocks DNS-rebinding pages.
 
 const embedBridgePath = "/__rubban/bridge.js"
 
-// embedBridgeTemplate is the page-side bridge script injected into the console; only the
-// two placeholders are filled in.
-const embedBridgeTemplate = `(() => {
-  const PARENTS = @PARENTS@;
-  const LOGIN_TOKEN = @TOKEN@;
-  if (window.parent === window) return;
-  let used = false;
-  let parent = null;
-  const tell = type => { for (const origin of parent ? [parent] : PARENTS) window.parent.postMessage({ type }, origin); };
-  const signIn = data => {
-    if (used) return;
-    used = true;
-    const until = Date.now() + 20000;
-
-    const attempt = () => {
-      const user = document.querySelector('input[name="username"]');
-      const pass = document.querySelector('input[name="password"]');
-      if (user && pass && user.form) {
-        user.value = String(data.username ?? '');
-        pass.value = String(data.password ?? '');
-        const submit = user.form.querySelector('input[type="submit"], button[type="submit"], button:not([type])');
-        if (submit) submit.click(); else if (user.form.requestSubmit) user.form.requestSubmit();
-        tell('rubban:login-sent');
-        const verify = () => {
-          const failure = document.querySelector('#login-status');
-          if (failure && /failed|not authorized|invalid/i.test(failure.textContent)) { tell('rubban:login-failed'); return; }
-          if (!document.querySelector('input[name="password"]') && document.querySelector('#logout, a[href="#/logout"]')) { tell('rubban:authenticated'); return; }
-          if (Date.now() < until) setTimeout(verify, 150); else tell('rubban:login-timeout');
-        };
-        setTimeout(verify, 150);
-        return;
-      }
-      // Loading text is not evidence of an authenticated session. RabbitMQ may take
-      // several seconds to load its templates, especially over a cluster tunnel.
-      if (document.querySelector('#logout, a[href="#/logout"]')) { tell('rubban:authenticated'); return; }
-      if (Date.now() < until) setTimeout(attempt, 150);
-      else tell('rubban:login-timeout');
-    };
-    attempt();
-  };
-  window.addEventListener('message', event => {
-    if (event.source !== window.parent || !PARENTS.includes(event.origin)) return;
-    parent = event.origin;
-    const data = event.data || {};
-    if (data.type === 'rubban:connect') { tell('rubban:ready'); return; }
-    if (!LOGIN_TOKEN && data.type === 'rubban:login') signIn(data);
-  });
-  if (LOGIN_TOKEN) fetch('/__rubban/login', { headers: { 'X-Rubban-Embed-Token': LOGIN_TOKEN }, cache: 'no-store' })
-    .then(response => { if (!response.ok) throw new Error('Secret could not be read'); return response.json(); })
-    .then(signIn).catch(() => tell('rubban:credentials-unavailable'));
-  tell('rubban:ready');
-})();
-`
+// embedBridgeSource is a function; the proxy serves it called with this console's settings.
+//
+//go:embed bridge.js
+var embedBridgeSource string
 
 func embedJSON(v any) string {
 	var buf bytes.Buffer
@@ -108,11 +62,14 @@ func embedJSON(v any) string {
 	return strings.TrimRight(buf.String(), "\n")
 }
 
-func embedBridgeScript(parentOrigins []string, loginToken string) string {
-	if parentOrigins == nil {
-		parentOrigins = []string{}
+// embedBridge is the bridge script for the console on this port. Its login field is null for a
+// console Rubban does not sign in to.
+func embedBridge(opts embedProxyOptions, loginToken string, port int) string {
+	settings := map[string]any{"parents": append([]string{}, opts.parentOrigins...), "token": loginToken, "cookies": embedCookiePrefix(port), "login": nil, "pageScript": opts.pageScript}
+	if l := opts.login; l != nil {
+		settings["login"] = map[string]any{"user": l.User, "password": l.Password, "submit": l.Submit, "signedIn": l.SignedIn, "failed": l.Failed, "failedText": l.FailedText, "script": l.Script}
 	}
-	return strings.NewReplacer("@PARENTS@", embedJSON(parentOrigins), "@TOKEN@", embedJSON(loginToken)).Replace(embedBridgeTemplate)
+	return strings.TrimRight(embedBridgeSource, "\n") + "(" + embedJSON(settings) + ");\n"
 }
 
 var embedHopHeaders = []string{"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Proxy-Connection", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
@@ -150,8 +107,7 @@ func embedFrameHeaders(headers http.Header, parentOrigins []string) http.Header 
 
 var (
 	embedFrameAncestorsRE = regexp.MustCompile(`(?i)^frame-ancestors\b`)
-	embedHeadCloseRE      = regexp.MustCompile(`(?i)</head>`)
-	embedBodyOpenRE       = regexp.MustCompile(`(?i)<body[^>]*>`)
+	embedPageStartREs     = []*regexp.Regexp{regexp.MustCompile(`(?i)<head(\s[^>]*)?>`), regexp.MustCompile(`(?i)<html(\s[^>]*)?>`), regexp.MustCompile(`(?i)<!doctype[^>]*>`)}
 	embedHTMLTypeRE       = regexp.MustCompile(`(?i)^text/html`)
 	embedTokenRE          = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
@@ -234,19 +190,25 @@ func embedRefusal(r *http.Request, readOnly bool, paths []string) string {
 	return "Rubban does not open this part of the console: " + at
 }
 
+// embedInjectBridge puts the bridge in front of every script of the page: it has to be there before
+// the first of them reads a cookie.
 func embedInjectBridge(html []byte) []byte {
-	tag := []byte(`<script src="` + embedBridgePath + `"></script>`)
-	splice := func(at int) []byte {
-		out := make([]byte, 0, len(html)+len(tag))
-		return append(append(append(out, html[:at]...), tag...), html[at:]...)
+	at := 0
+	for _, start := range embedPageStartREs {
+		if loc := start.FindIndex(html); loc != nil {
+			at = loc[1]
+			break
+		}
 	}
-	if loc := embedHeadCloseRE.FindIndex(html); loc != nil {
-		return splice(loc[0])
-	}
-	if loc := embedBodyOpenRE.FindIndex(html); loc != nil {
-		return splice(loc[1])
-	}
-	return append(append([]byte{}, tag...), html...)
+	tag := `<script src="` + embedBridgePath + `"></script>`
+	return slices.Concat(html[:at], []byte(tag), html[at:])
+}
+
+// embedIsPage reports whether the browser loads the response as a page of its own (as far as it says
+// so), and not as something a page's script asked for: a piece of HTML gets no bridge.
+func embedIsPage(r *http.Request) bool {
+	dest := r.Header.Get("Sec-Fetch-Dest")
+	return dest == "" || dest == "document" || dest == "iframe"
 }
 
 type embedProxyOptions struct {
@@ -260,8 +222,13 @@ type embedProxyOptions struct {
 	// responseTimeout bounds the wait for the console's response headers (default 30 s). A stream
 	// of the port forward can stall without closing; a request on it would otherwise wait forever.
 	responseTimeout time.Duration
-	// credentials, when set, enables /__rubban/login for the page's bridge.
+	// probeTimeout bounds the question whether the console answers at all (default 5 s).
+	probeTimeout time.Duration
+	// credentials, when set, enables /__rubban/login for the page's bridge; login is the form the
+	// bridge fills with them, and pageScript what else it does there (ConsoleSpec).
 	credentials func(ctx context.Context) (any, error)
+	login       *LoginForm
+	pageScript  string
 	// readOnly and paths bound what is passed on (ConsoleSpec).
 	readOnly bool
 	paths    []string
@@ -275,6 +242,7 @@ type embedProxy struct {
 	loginToken string
 	srv        *http.Server
 	transport  *http.Transport
+	lostAt     atomic.Int64 // when the tunnel last failed a request (Unix milliseconds), 0 for never
 }
 
 func newEmbedProxy(opts embedProxyOptions) (*embedProxy, error) {
@@ -287,6 +255,9 @@ func newEmbedProxy(opts embedProxyOptions) (*embedProxy, error) {
 	}
 	if opts.responseTimeout <= 0 {
 		opts.responseTimeout = 30 * time.Second
+	}
+	if opts.probeTimeout <= 0 {
+		opts.probeTimeout = 5 * time.Second
 	}
 	p := &embedProxy{opts: opts}
 	if opts.credentials != nil {
@@ -373,8 +344,11 @@ func (p *embedProxy) serve(rw http.ResponseWriter, r *http.Request) {
 	case "/__rubban/login":
 		p.serveLogin(w, r)
 		return
+	case "/__rubban/alive":
+		p.serveAlive(w, r)
+		return
 	case embedBridgePath:
-		body := embedBridgeScript(p.opts.parentOrigins, p.loginToken)
+		body := embedBridge(p.opts, p.loginToken, p.port)
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -415,7 +389,52 @@ func (p *embedProxy) serveLogin(w *embedWriter, r *http.Request) {
 	_, _ = w.Write([]byte(embedJSON(value)))
 }
 
+// serveAlive says whether the console answers through the tunnel now (200, else 503) and how many
+// milliseconds ago a request last did not get through (-1: never). A page cannot tell a refused
+// login from one that never arrived; the bridge asks here before it says "refused".
+func (p *embedProxy) serveAlive(w *embedWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	port, err := p.opts.target(r.Context())
+	if err == nil {
+		err = p.probe(r.Context(), port)
+	}
+	lost := int64(-1)
+	if at := p.lostAt.Load(); at != 0 {
+		lost = time.Now().UnixMilli() - at
+	}
+	if err != nil {
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_, _ = w.Write([]byte(embedJSON(map[string]any{"ok": err == nil, "lost": lost})))
+}
+
+// probe asks the console for anything at all on a connection of its own. Every answer counts.
+func (p *embedProxy) probe(ctx context.Context, port int) error {
+	ctx, cancel := context.WithTimeout(ctx, p.opts.probeTimeout)
+	defer cancel()
+	scheme := "http"
+	if p.opts.upstreamTLS {
+		scheme = "https"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fmt.Sprintf("%s://127.0.0.1:%d/", scheme, port), nil)
+	if err != nil {
+		return err
+	}
+	req.Host = fmt.Sprintf("127.0.0.1:%d", p.port)
+	req.Close = true
+	res, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
+}
+
 func (p *embedProxy) fail(w *embedWriter, r *http.Request, err error) {
+	if r.Context().Err() == nil {
+		p.lostAt.Store(time.Now().UnixMilli())
+	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
@@ -495,7 +514,7 @@ func (p *embedProxy) respond(w *embedWriter, r *http.Request, resp *http.Respons
 	for k, v := range out {
 		dst[k] = v
 	}
-	if !embedHTMLTypeRE.MatchString(resp.Header.Get("Content-Type")) || r.Method == http.MethodHead || resp.StatusCode == http.StatusNotModified {
+	if !embedHTMLTypeRE.MatchString(resp.Header.Get("Content-Type")) || !embedIsPage(r) || r.Method == http.MethodHead || resp.StatusCode == http.StatusNotModified {
 		w.WriteHeader(resp.StatusCode)
 		p.stream(w, resp.Body)
 		return

@@ -63,20 +63,27 @@ func embedTestProxy(t *testing.T, opts embedProxyOptions) (*embedProxy, string) 
 	return p, fmt.Sprintf("http://127.0.0.1:%d", p.port)
 }
 
-func TestEmbedBridgeScript(t *testing.T) {
-	script := embedBridgeScript([]string{"http://127.0.0.1:9"}, "")
-	if !strings.Contains(script, `const PARENTS = ["http://127.0.0.1:9"];`) || !strings.Contains(script, `const LOGIN_TOKEN = "";`) {
-		t.Fatalf("placeholders: %s", script[:120])
+// embedTokenOf reads the login token out of a console's bridge script, as its page could.
+func embedTokenOf(t *testing.T, base string) string {
+	t.Helper()
+	_, script := embedTestGet(t, base+embedBridgePath, nil)
+	m := regexp.MustCompile(`"token":"([a-f0-9]{64})"`).FindStringSubmatch(script)
+	if m == nil {
+		t.Fatal("no login token in the bridge")
 	}
-	// The postMessage protocol and its timings are part of the contract with ui/.
-	for _, token := range []string{"rubban:connect", "rubban:ready", "rubban:login", "rubban:login-sent", "rubban:authenticated", "rubban:login-failed", "rubban:login-timeout", "rubban:credentials-unavailable", "Date.now() + 20000", "setTimeout(verify, 150)", "setTimeout(attempt, 150)"} {
-		if !strings.Contains(script, token) {
-			t.Fatalf("bridge lost %q", token)
-		}
+	return m[1]
+}
+
+func TestEmbedBridgeIsCalledWithTheConsolesSettings(t *testing.T) {
+	script := embedBridge(embedProxyOptions{}, "", 4567)
+	if !strings.HasSuffix(script, `})({"cookies":"rbn4567_","login":null,"pageScript":"","parents":[],"token":""});`+"\n") {
+		t.Fatalf("a console without a sign-in: %s", script[len(script)-200:])
 	}
-	tokened := embedBridgeScript([]string{"http://a", "http://b"}, strings.Repeat("ab", 32))
-	if !strings.Contains(tokened, `["http://a","http://b"]`) || !strings.Contains(tokened, `"`+strings.Repeat("ab", 32)+`"`) {
-		t.Fatal("token or origins not substituted")
+	login := &LoginForm{User: "#u", Password: `input[name="p"]`, Submit: "#go", SignedIn: "#out", Failed: ".error", FailedText: "no|bad", Script: true}
+	script = embedBridge(embedProxyOptions{parentOrigins: []string{"http://a", "http://b"}, login: login, pageScript: "rabbitmq"}, "t0", 1)
+	want := `{"cookies":"rbn1_","login":{"failed":".error","failedText":"no|bad","password":"input[name=\"p\"]","script":true,"signedIn":"#out","submit":"#go","user":"#u"},"pageScript":"rabbitmq","parents":["http://a","http://b"],"token":"t0"}`
+	if !strings.HasSuffix(script, "})("+want+");\n") {
+		t.Fatalf("settings: %s", script[len(script)-300:])
 	}
 }
 
@@ -90,10 +97,13 @@ func TestEmbedFrameHeadersAndInjection(t *testing.T) {
 		t.Fatalf("no csp: %v", got)
 	}
 	tag := `<script src="/__rubban/bridge.js"></script>`
+	// The bridge comes before every script of the page, and never in front of the doctype.
 	for in, want := range map[string]string{
-		"<html><head><title>x</title></head><body></body></html>": "<html><head><title>x</title>" + tag + "</head><body></body></html>",
-		"<HTML><BODY class=a>hi</BODY></HTML>":                    "<HTML><BODY class=a>" + tag + "hi</BODY></HTML>",
-		"plain":                                                   tag + "plain",
+		`<!doctype html><html lang="en"><head><script src="a.js"></script></head></html>`: `<!doctype html><html lang="en"><head>` + tag + `<script src="a.js"></script></head></html>`,
+		"<HTML>\n<HEAD data-x='1'>\n<title>x</title></HEAD></HTML>":                       "<HTML>\n<HEAD data-x='1'>" + tag + "\n<title>x</title></HEAD></HTML>",
+		"<html><header>no head</header></html>":                                           "<html>" + tag + "<header>no head</header></html>",
+		"<!DOCTYPE html><body class=a>hi</body>":                                          "<!DOCTYPE html>" + tag + "<body class=a>hi</body>",
+		"plain":                                                                           tag + "plain",
 	} {
 		if got := string(embedInjectBridge([]byte(in))); got != want {
 			t.Fatalf("inject %q -> %q", in, got)
@@ -129,8 +139,13 @@ func TestEmbedProxyHeadersBridgeRawPathsAndHost(t *testing.T) {
 	if !regexp.MustCompile(`frame-ancestors http://127\.0\.0\.1:4000$`).MatchString(page.Header.Get("Content-Security-Policy")) {
 		t.Fatalf("csp %q", page.Header.Get("Content-Security-Policy"))
 	}
-	if !strings.Contains(body, `<script src="/__rubban/bridge.js"></script></head>`) || page.ContentLength != int64(len(body)) {
+	if !strings.Contains(body, `<head><script src="/__rubban/bridge.js"></script>`) || page.ContentLength != int64(len(body)) {
 		t.Fatalf("body %q length %d", body, page.ContentLength)
+	}
+
+	// What a script of the page asks for stays as the console sent it, HTML or not.
+	if part, body := embedTestGet(t, base+"/", map[string]string{"Sec-Fetch-Dest": "empty"}); strings.Contains(body, "bridge.js") || part.Header.Get("Etag") != `"x"` {
+		t.Fatalf("a piece of HTML got the bridge: %q", body)
 	}
 
 	_, api := embedTestGet(t, base+"/api/queues/%2F/orders?x=1&y", map[string]string{"Authorization": "Basic eDp5"})
@@ -230,13 +245,9 @@ func TestEmbedProxyLoginEndpointNeedsCapabilityAndSameOrigin(t *testing.T) {
 	if res, _ := embedTestGet(t, base+"/__rubban/login", nil); res.StatusCode != 403 {
 		t.Fatalf("no token %d", res.StatusCode)
 	}
-	_, script := embedTestGet(t, base+"/__rubban/bridge.js", nil)
-	m := regexp.MustCompile(`const LOGIN_TOKEN = "([a-f0-9]+)"`).FindStringSubmatch(script)
-	if m == nil {
-		t.Fatal("no login token in bridge")
-	}
-	headers := map[string]string{"X-Rubban-Embed-Token": m[1]}
-	if res, _ := embedTestGet(t, base+"/__rubban/login", map[string]string{"X-Rubban-Embed-Token": m[1], "Origin": "http://untrusted.example"}); res.StatusCode != 403 {
+	token := embedTokenOf(t, base)
+	headers := map[string]string{"X-Rubban-Embed-Token": token}
+	if res, _ := embedTestGet(t, base+"/__rubban/login", map[string]string{"X-Rubban-Embed-Token": token, "Origin": "http://untrusted.example"}); res.StatusCode != 403 {
 		t.Fatalf("foreign origin %d", res.StatusCode)
 	}
 	if res, _ := embedTestGet(t, base+"/__rubban/login", map[string]string{"X-Rubban-Embed-Token": strings.Repeat("0", 64)}); res.StatusCode != 403 {
@@ -254,9 +265,7 @@ func TestEmbedProxyLoginEndpointNeedsCapabilityAndSameOrigin(t *testing.T) {
 
 	// A failing Secret read is a 502, never the credentials.
 	_, failing := embedTestProxy(t, embedProxyOptions{targetPort: 1, parentOrigins: []string{"http://127.0.0.1:4000"}, credentials: func(context.Context) (any, error) { return nil, errors.New("nope") }})
-	_, script = embedTestGet(t, failing+"/__rubban/bridge.js", nil)
-	token := regexp.MustCompile(`const LOGIN_TOKEN = "([a-f0-9]+)"`).FindStringSubmatch(script)[1]
-	if res, _ := embedTestGet(t, failing+"/__rubban/login", map[string]string{"X-Rubban-Embed-Token": token}); res.StatusCode != 502 {
+	if res, _ := embedTestGet(t, failing+"/__rubban/login", map[string]string{"X-Rubban-Embed-Token": embedTokenOf(t, failing)}); res.StatusCode != 502 {
 		t.Fatalf("failing credentials %d", res.StatusCode)
 	}
 	// Without credentials there is no token and the endpoint stays closed.
@@ -542,5 +551,65 @@ func TestEmbedProxyPassesOnOnlyWhatAConsoleAllows(t *testing.T) {
 	defer mu.Unlock()
 	if len(reached) != 6 {
 		t.Fatalf("the console was asked for %q", reached)
+	}
+}
+
+// The bridge asks whether the console answers, and since when a request did not get through.
+func TestEmbedProxySaysWhetherTheConsoleAnswers(t *testing.T) {
+	var mu sync.Mutex
+	stalled := false
+	probes := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		wait := stalled
+		if r.Method == http.MethodHead {
+			probes++
+		}
+		mu.Unlock()
+		if wait {
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(404) // any answer says the console is there
+	}))
+	t.Cleanup(upstream.Close)
+	port := embedPortOf(t, upstream.URL)
+	var broken error
+	_, base := embedTestProxy(t, embedProxyOptions{probeTimeout: 100 * time.Millisecond, target: func(context.Context) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return port, broken
+	}})
+	ask := func() (int, float64) {
+		t.Helper()
+		res, body := embedTestGet(t, base+"/__rubban/alive", nil)
+		var v map[string]any
+		if err := json.Unmarshal([]byte(body), &v); err != nil || v["ok"] != (res.StatusCode == 200) || res.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("alive %d %q", res.StatusCode, body)
+		}
+		return res.StatusCode, v["lost"].(float64)
+	}
+	if status, lost := ask(); status != 200 || lost != -1 || probes != 1 {
+		t.Fatalf("a console that answers: %d, lost %v, %d probes", status, lost, probes)
+	}
+	mu.Lock()
+	stalled = true
+	mu.Unlock()
+	if status, _ := ask(); status != 503 {
+		t.Fatalf("a console that answers nothing: %d", status)
+	}
+	mu.Lock()
+	stalled, broken = false, errors.New("forward did not start")
+	mu.Unlock()
+	embedTestGet(t, base+"/api/overview", nil)
+	time.Sleep(20 * time.Millisecond)
+	if status, lost := ask(); status != 503 || lost < 20 || lost > 5000 {
+		t.Fatalf("without a tunnel: %d, lost %v", status, lost)
+	}
+	mu.Lock()
+	broken = nil
+	mu.Unlock()
+	if status, lost := ask(); status != 200 || lost < 20 {
+		t.Fatalf("back again: %d, lost %v", status, lost)
 	}
 }
