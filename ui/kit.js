@@ -3,6 +3,7 @@
 import { windowRange, covers, planColumns, rowTarget } from './virtual.js';
 import { explainError } from './errors.js';
 import { loadingText } from './feed-staging.js';
+import { readStore, writeStore } from './store.js';
 export const $ = (selector, root = document) => root.querySelector(selector);
 const TOKEN = document.querySelector('meta[name="rubban-token"]')?.content || '';
 
@@ -71,9 +72,9 @@ export function socketURL(path, query) {
   return url;
 }
 
-// Per-viewer conveniences only (sorting, hidden columns, dock height); failures are ignored.
-export function readStore(key, fallback) { try { const value = JSON.parse(localStorage.getItem(key)); return value ?? fallback; } catch { return fallback; } }
-export function writeStore(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Storage may be unavailable. */ } }
+// What the page remembers (tabs, sorting, hidden columns, dock height …) lives in store.js; re-exported
+// here because every feature module reads it from the kit.
+export { readStore, writeStore };
 
 export function age(timestamp) {
   if (!timestamp) return '—';

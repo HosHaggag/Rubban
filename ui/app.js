@@ -34,7 +34,7 @@ import {
   MOD,
 } from './kit.js';
 import { createUsage, topBy } from './usage.js';
-import { applyTheme, storedTheme, THEMES } from './theme.js';
+import { applyTheme, THEMES } from './theme.js';
 import { renderCluster, openSwitcher, clustersPage, importPanels, infoFor, labelFor, envFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
 import { startTour } from './tour.js';
@@ -231,9 +231,10 @@ function navChildren(node) {
   const children = node.dynamic === 'custom' ? customChildren() : node.children || [];
   return children.filter(child => !child.requires || state.discovery.some(r => r.name === child.requires.name && r.group === child.requires.group));
 }
-function readNavOpen() { try { return new Set(JSON.parse(localStorage.getItem('rubban.nav.open') || '[]')); } catch { return new Set(); } }
-function saveNavOpen() { try { localStorage.setItem('rubban.nav.open', JSON.stringify([...state.navOpen])); } catch { /* Per-window convenience only. */ } }
-state.navOpen = readNavOpen();
+const NAV_OPEN_STORE = 'rubban.nav.open';
+const saveNavOpen = () => writeStore(NAV_OPEN_STORE, [...state.navOpen]);
+const savedNavOpen = readStore(NAV_OPEN_STORE, []);
+state.navOpen = new Set(Array.isArray(savedNavOpen) ? savedNavOpen : []);
 const sameView = (node, tab) => node.section === tab.section && (node.resource || '') === (tab.resource || '');
 // Path of group ids leading to the view, so the sidebar can open it.
 function navPath(tab, nodes = NAV, trail = []) {
@@ -1959,7 +1960,6 @@ function restoreTabs() {
   if (active.context) selectContext(active.context, { namespace: active.namespace, fromTab: true });
   else { navigation(); renderTabs(); render(); }
 }
-applyTheme(storedTheme());
 async function init() {
   document.querySelectorAll('[data-icon]').forEach(node => {
     const svgIcon = icon(node.dataset.icon, node.classList.contains('rail-button') ? 'rail-svg' : 'ui-svg');

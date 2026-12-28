@@ -1,7 +1,7 @@
 // Incident snapshot dialog: collects everything about a pod, workload or namespace in parallel (each
 // part with its own timeout, failures noted rather than fatal), shows the redacted Markdown report,
 // and copies, saves or sends it to the configured AI CLI. The report itself is built in snapshot-core.js.
-import { state, hooks, el, button, get, post, toast, modal, download } from './kit.js';
+import { state, hooks, el, button, get, post, toast, modal, download, readStore, writeStore } from './kit.js';
 import { renderMarkdown } from './markdown.js';
 import { labelFor, envFor } from './clusterui.js';
 import { resourceForKind } from './kinds.js';
@@ -16,12 +16,10 @@ const LOG_LINE_CHOICES = [50, 100, 200, 500];
 export const canSnapshot = resource => SNAPSHOT_RESOURCES.has(resource);
 
 function readOptions() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}');
-    return { logLines: LOG_LINE_CHOICES.includes(saved.logLines) ? saved.logLines : 100, previous: saved.previous !== false, yaml: saved.yaml !== false };
-  } catch { return { logLines: 100, previous: true, yaml: true }; }
+  const saved = readStore(OPTIONS_KEY, {});
+  return { logLines: LOG_LINE_CHOICES.includes(saved.logLines) ? saved.logLines : 100, previous: saved.previous !== false, yaml: saved.yaml !== false };
 }
-function saveOptions(options) { try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(options)); } catch { /* Per-viewer convenience only. */ } }
+const saveOptions = options => writeStore(OPTIONS_KEY, options);
 
 // ---- Entry points -------------------------------------------------------------------------------
 export function snapshotButton(selected) {
