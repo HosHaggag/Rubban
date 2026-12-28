@@ -87,6 +87,22 @@ func (s *shell) cleanup() {
 }
 
 func (s *shell) run() int {
+	// The app comes first: when Rubban is open already, application.New brings that window to the
+	// front and ends this process. The open one is using the data folder, so nothing may touch the
+	// folder before this line. A second start used to delete the kubeconfigs of its open terminals and
+	// to write another port and a connection.json that was dead a moment later.
+	s.app = application.New(application.Options{
+		Name:        "Rubban",
+		Description: "Rubban Kubernetes Workbench",
+		Icon:        s.cfg.Icon,
+		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:               "dev.rubban.desktop",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) { s.focus() },
+		},
+		PanicHandler: s.panicked,
+		OnShutdown:   s.cleanup,
+	})
 	importShellEnv()
 	exe, err := os.Executable()
 	if err != nil {
@@ -142,18 +158,6 @@ func (s *shell) run() int {
 		return s.fatal(err)
 	}
 
-	s.app = application.New(application.Options{
-		Name:        "Rubban",
-		Description: "Rubban Kubernetes Workbench",
-		Icon:        s.cfg.Icon,
-		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
-		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID:               "dev.rubban.desktop",
-			OnSecondInstanceLaunch: func(application.SecondInstanceData) { s.focus() },
-		},
-		PanicHandler: s.panicked,
-		OnShutdown:   s.cleanup,
-	})
 	s.buildMenu()
 	s.createWindow()
 	s.updates.Start()
@@ -263,7 +267,10 @@ func (s *shell) panicked(details *application.PanicDetails) {
 	s.crashShown = true
 	s.mu.Unlock()
 	if show {
-		go showFatal("Rubban hit an unexpected error", msg+"\n\nDetails are in "+s.logger.File)
+		if s.logger != nil {
+			msg += "\n\nDetails are in " + s.logger.File
+		}
+		go showFatal("Rubban hit an unexpected error", msg)
 	}
 }
 
