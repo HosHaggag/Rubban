@@ -709,23 +709,34 @@ function roleOverview(selected) {
   const role = selected.item;
   return [section(`Rules (${(role.rules || []).length})`, rulesTable(role.rules)), role.aggregationRule ? section('Aggregation', el('div', {}, (role.aggregationRule.clusterRoleSelectors || []).map(s => el('div', { text: selectorText(s) || 'all' })))) : ''];
 }
+const sameSubject = (a, b) => a.kind === b.kind && a.name === b.name && (a.namespace || '') === (b.namespace || '');
 function bindingOverview(selected) {
   const binding = selected.item; const subjects = binding.subjects || [];
   const checks = new Map();
-  const patchSubjects = async (next, message) => {
+  // The patch replaces the whole list, so it is made from the subjects the binding has at this moment, not
+  // from the ones drawn here (`change` turns the one into the other). It names the version it was made
+  // from: when somebody else's change lands in between, the cluster refuses it.
+  const patchSubjects = async (change, message) => {
     if (!await confirmAction(message, binding.metadata.name, { context: selected.context })) return;
-    const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { subjects: next } });
+    const now = await get('/api/resource', targetOf(selected), { signal: AbortSignal.timeout(30000) });
+    const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { metadata: { resourceVersion: now.metadata.resourceVersion }, subjects: change(now.subjects || []) } });
     toast(result.output || 'Bindings updated.'); hooks.afterMutation?.();
+    await selected.reload?.();
   };
-  const removeSelected = button('Remove selected', task(async () => { const keep = subjects.filter((_, i) => !checks.get(i)?.checked); if (keep.length === subjects.length) { toast('Select bindings to remove.'); return; } await patchSubjects(keep, `Remove ${subjects.length - keep.length} subject(s) from ${binding.metadata.name}.`); }), 'danger compact');
+  const removeSelected = button('Remove selected', task(async () => {
+    const gone = subjects.filter((_, i) => checks.get(i)?.checked);
+    if (!gone.length) { toast('Select bindings to remove.'); return; }
+    await patchSubjects(now => now.filter(subject => !gone.some(other => sameSubject(subject, other))), `Remove ${gone.length} subject(s) from ${binding.metadata.name}.`);
+  }), 'danger compact');
   const addForm = () => modal('Add binding subject', `${binding.kind} ${binding.metadata.name}`, makeForm([
     { name: 'kind', label: 'Kind', options: ['ServiceAccount', 'User', 'Group'] },
     { name: 'name', label: 'Name', required: true },
     { name: 'namespace', label: 'Namespace (service accounts)', value: selected.namespace || 'default' },
   ], 'Add subject', async values => {
     const subject = values.kind === 'ServiceAccount' ? { kind: 'ServiceAccount', name: values.name, namespace: values.namespace || 'default' } : { kind: values.kind, name: values.name, apiGroup: 'rbac.authorization.k8s.io' };
-    await patchSubjects([...subjects, subject], `Grant ${binding.roleRef?.kind} ${binding.roleRef?.name} to ${values.kind} ${values.name}.`);
-    return 'Subject added.';
+    let there = false;
+    await patchSubjects(now => { there = now.some(other => sameSubject(subject, other)); return there ? now : [...now, subject]; }, `Grant ${binding.roleRef?.kind} ${binding.roleRef?.name} to ${values.kind} ${values.name}.`);
+    return there ? `${values.kind} ${values.name} is already in this binding.` : 'Subject added.';
   }));
   return [
     section('Reference', dl([['Role', kindRef({ kind: binding.roleRef?.kind, name: binding.roleRef?.name, namespace: binding.roleRef?.kind === 'Role' ? selected.namespace : '' })], ['API group', binding.roleRef?.apiGroup]])),

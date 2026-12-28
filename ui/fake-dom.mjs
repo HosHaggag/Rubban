@@ -76,14 +76,25 @@ export function installFakeBrowser() {
   globalThis.window = { addEventListener() {}, removeEventListener() {}, innerWidth: 1440, innerHeight: 900 };
   globalThis.location = { origin: 'http://127.0.0.1:1', protocol: 'http:' };
   globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
+  // The page's long timers (a toast's end, a cache's) do not keep a finished test waiting.
+  const setTimer = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => { const timer = setTimer(fn, ms, ...args); if (ms >= 1000) timer.unref(); return timer; };
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.fetch = async (url, init = {}) => {
     const parsed = new URL(url);
     const request = { method: init.method || 'GET', path: parsed.pathname, query: Object.fromEntries(parsed.searchParams), body: init.body ? JSON.parse(init.body) : undefined };
     requests.push(request);
-    const answer = respond(request) ?? {};
-    return { ok: true, status: 200, json: async () => answer };
+    try {
+      const answer = respond(request) ?? {};
+      return { ok: true, status: 200, json: async () => answer };
+    } catch (error) {
+      // An answer thrown with a status is what the server refuses with.
+      if (!error.status) throw error;
+      return { ok: false, status: error.status, json: async () => ({ error: error.message, code: error.code }) };
+    }
   };
+  // The named fields of a form, as makeForm reads them.
+  globalThis.FormData = class extends Map { constructor(form) { super([...form.walk()].filter(node => node.attributes.name).map(node => [node.attributes.name, node.value])); } };
   return {
     requests, body,
     respondWith(fn) { respond = fn; },

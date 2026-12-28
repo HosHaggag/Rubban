@@ -1637,6 +1637,28 @@ function resourceDetails(selected) {
   const actionBar = () => (isArgoApplication(selected.item) ? el('div') : detailActions(selected));
   root.replaceChildren(actionBar(), tabs, notice, body);
   show(selected.initialTab && tabDefs.some(([id]) => id === selected.initialTab) ? selected.initialTab : 'overview');
+  // Draws the overview again in place: the scroll position, the folded sections and the keyboard's place
+  // (on a button or link of which there is one) stay.
+  const redraw = () => {
+    const scroll = $('#drawer').scrollTop; const open = [...body.querySelectorAll('details.detail-section')].map(node => node.open);
+    const focused = document.activeElement !== body && body.contains(document.activeElement) ? document.activeElement : null;
+    const alike = () => (focused ? [...body.querySelectorAll(focused.tagName)].filter(node => node.textContent === focused.textContent) : []);
+    const only = alike().length === 1;
+    body.replaceChildren(overviewContent(selected));
+    [...body.querySelectorAll('details.detail-section')].forEach((node, i) => { if (open[i] !== undefined) node.open = open[i]; });
+    if (only && alike().length === 1) alike()[0].focus({ preventScroll: true });
+    $('#drawer').scrollTop = scroll; root.firstChild.replaceWith(actionBar());
+  };
+  // For an editor in the details, after it wrote: what the cluster has now is read and drawn, so that the
+  // next change starts from it. When it cannot be read, the error takes the place of the old values.
+  selected.reload = async () => {
+    try {
+      const item = await get('/api/resource', targetOf(selected), { signal: AbortSignal.timeout(30000) });
+      if (state.selected !== selected) return;
+      selected.item = item; notice.replaceChildren();
+      if (selected.detailTab === 'overview') redraw();
+    } catch (error) { if (state.selected === selected) root.replaceChildren(displayError(error, 'Could not load this resource')); }
+  };
   // Called by live list views when this object changes or disappears in the cluster.
   let rerender = null;
   selected.liveUpdate = (item, deleted) => {
@@ -1647,9 +1669,14 @@ function resourceDetails(selected) {
     if (selected.detailTab === 'overview' && !EDITABLE_DETAILS.has(selected.resource)) {
       selected.item = merged;
       clearTimeout(rerender);
-      rerender = setTimeout(() => { if (state.selected !== selected || selected.detailTab !== 'overview') return; const scroll = $('#drawer').scrollTop; const open = [...body.querySelectorAll('details.detail-section')].map(node => node.open); body.replaceChildren(overviewContent(selected)); [...body.querySelectorAll('details.detail-section')].forEach((node, i) => { if (open[i] !== undefined) node.open = open[i]; }); $('#drawer').scrollTop = scroll; root.firstChild.replaceWith(actionBar()); }, 800);
+      rerender = setTimeout(() => { if (state.selected === selected && selected.detailTab === 'overview') redraw(); }, 800);
     } else if (selected.detailTab === 'yaml' || (selected.detailTab === 'overview' && EDITABLE_DETAILS.has(selected.resource))) {
-      notice.replaceChildren(el('div', { class: 'callout info live-notice' }, el('span', { text: `Changed in the cluster since this view was loaded (resourceVersion ${liveStamp(item)}).` }), button('Reload', task(async () => { notice.replaceChildren(); selected.item = merged; if (selected.detailTab === 'yaml') await yamlDetail(selected, body, Boolean(selected.yamlRevealed), () => state.selected === selected && selected.detailTab === 'yaml'); else body.replaceChildren(overviewContent(selected)); }), 'compact')));
+      // Said a moment later: a change made in these details has been read again by then (reload).
+      clearTimeout(rerender);
+      rerender = setTimeout(() => {
+        if (state.selected !== selected || liveStamp(item) === liveStamp(selected.item)) return;
+        notice.replaceChildren(el('div', { class: 'callout info live-notice' }, el('span', { text: `Changed in the cluster since this view was loaded (resourceVersion ${liveStamp(item)}).` }), button('Reload', task(async () => { notice.replaceChildren(); selected.item = merged; if (selected.detailTab === 'yaml') await yamlDetail(selected, body, Boolean(selected.yamlRevealed), () => state.selected === selected && selected.detailTab === 'yaml'); else body.replaceChildren(overviewContent(selected)); }), 'compact')));
+      }, 800);
     } else selected.item = merged;
   };
 }
