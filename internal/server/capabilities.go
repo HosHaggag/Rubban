@@ -85,6 +85,14 @@ type ArgoCDPresence interface {
 	HasArgoCD(ctx context.Context, kubeContext string) bool
 }
 
+// Served answers which kinds a cluster serves, from its discovery (kept for a few minutes;
+// ForgetServed drops it).
+type Served interface {
+	ServedResources(ctx context.Context, kubeContext string) (map[string]bool, error)
+	ServedNamespaced(ctx context.Context, kubeContext, resource string) (bool, error)
+	ForgetServed(kubeContext string)
+}
+
 // LiveAPI sends one request through the live layer (the kubectl-proxy transport), for features
 // that need a verb other than GET or the HTTP status of the answer. LiveReady reports whether
 // the layer is on; without it LiveSend answers 503.
@@ -130,6 +138,7 @@ var (
 	_ WebSockets     = (*Backend)(nil)
 	_ Lifecycle      = (*Backend)(nil)
 	_ ArgoCDPresence = (*Backend)(nil)
+	_ Served         = (*Backend)(nil)
 	_ Discovery      = (*Backend)(nil)
 	_ LiveAPI        = (*Backend)(nil)
 )

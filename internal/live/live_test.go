@@ -653,6 +653,79 @@ func TestLegacyDiscoveryFallback(t *testing.T) {
 	}
 }
 
+// A group's kinds can be spread over its versions: the Prometheus Operator prefers v1 and serves
+// ScrapeConfig in v1alpha1 only. Both forms of discovery list every kind once, in the first version
+// that has it.
+func TestDiscoveryListsTheKindsOfEveryServedVersion(t *testing.T) {
+	verbs := []any{"get", "list"}
+	aggregated := func(version string, kinds ...[2]string) Object {
+		resources := []any{}
+		for _, k := range kinds {
+			resources = append(resources, Object{"resource": k[0], "responseKind": Object{"kind": k[1]}, "scope": "Namespaced", "verbs": verbs})
+		}
+		return Object{"version": version, "resources": resources}
+	}
+	legacy := func(kinds ...[2]string) Object {
+		resources := []any{}
+		for _, k := range kinds {
+			resources = append(resources, Object{"name": k[0], "kind": k[1], "namespaced": true, "verbs": verbs})
+		}
+		return Object{"kind": "APIResourceList", "resources": resources}
+	}
+	prometheuses, scrapeConfigs := [2]string{"prometheuses", "Prometheus"}, [2]string{"scrapeconfigs", "ScrapeConfig"}
+	version := func(v string) Object { return Object{"groupVersion": "monitoring.coreos.com/" + v, "version": v} }
+	for form, answers := range map[string]map[string]Object{
+		"aggregated": {
+			"/api": {"kind": "APIGroupDiscoveryList", "items": []any{Object{"metadata": Object{}, "versions": []any{aggregated("v1", [2]string{"pods", "Pod"})}}}},
+			"/apis": {"kind": "APIGroupDiscoveryList", "items": []any{Object{"metadata": Object{"name": "monitoring.coreos.com"},
+				"versions": []any{aggregated("v1", prometheuses), aggregated("v1alpha1", scrapeConfigs, prometheuses)}}}},
+		},
+		// Legacy discovery names the preferred version apart; the list may start with another one.
+		"legacy": {
+			"/api":    {"kind": "APIVersions", "versions": []any{"v1"}},
+			"/api/v1": legacy([2]string{"pods", "Pod"}, [2]string{"pods/log", "Pod"}),
+			"/apis": {"kind": "APIGroupList", "groups": []any{Object{"name": "monitoring.coreos.com", "preferredVersion": version("v1"),
+				"versions": []any{version("v1alpha1"), version("v1"), version("v1beta1")}}}},
+			"/apis/monitoring.coreos.com/v1":       legacy(prometheuses),
+			"/apis/monitoring.coreos.com/v1alpha1": legacy(scrapeConfigs, prometheuses),
+		},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, ok := answers[r.URL.Path]
+			if !ok {
+				w.WriteHeader(503)
+				body = Object{"kind": "Status", "message": "not ready"}
+			}
+			_ = json.NewEncoder(w).Encode(body)
+		}))
+		l := New(Config{Starter: StarterFunc(func(context.Context, string) (Proxy, error) { return newFakeProxy(srv.URL), nil })})
+		d, err := l.Discover(context.Background(), "c", false)
+		if err != nil {
+			t.Fatalf("%s: %v", form, err)
+		}
+		var got []string
+		for _, r := range d.Resources {
+			got = append(got, r.Name+" "+r.Kind+" "+r.Version)
+		}
+		if strings.Join(got, ", ") != "pods Pod v1, prometheuses Prometheus v1, scrapeconfigs ScrapeConfig v1alpha1" {
+			t.Errorf("%s: %v", form, got)
+		}
+		if a, b := ResolveResource(d.Resources, "prometheuses"), ResolveResource(d.Resources, "scrapeconfigs"); a == nil || b == nil || a.Priority != b.Priority {
+			t.Errorf("%s: a kind of a later version has its group's priority: %+v %+v", form, a, b)
+		}
+		// A version that does not answer is named and costs only its own kinds.
+		wantWarnings := map[string]string{"aggregated": "", "legacy": "monitoring.coreos.com/v1beta1: not ready"}[form]
+		if strings.Join(d.Warnings, "; ") != wantWarnings {
+			t.Errorf("%s: warnings %q", form, d.Warnings)
+		}
+		if _, err := l.List(context.Background(), "c", "scrapeconfigs.monitoring.coreos.com", "*", ListOptions{}); err == nil || strings.Contains(err.Error(), "does not serve") {
+			t.Errorf("%s: a kind of a later version can be asked for: %v", form, err)
+		}
+		l.Close()
+		srv.Close()
+	}
+}
+
 func TestDiscoveryFailureIsReportedAndNotCached(t *testing.T) {
 	h := newHarness(t, nil)
 	dead := livetest.New()

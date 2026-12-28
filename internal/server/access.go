@@ -204,31 +204,82 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // pathEscape escapes one URL path segment like encodeURIComponent.
 func pathEscape(s string) string { return strings.ReplaceAll(url.PathEscape(s), "+", "%2B") }
 
-// HasArgoCD reports whether discovery knows applications.argoproj.io. A discovery failure counts as no.
-func (b *Backend) HasArgoCD(ctx context.Context, kubeContext string) bool {
-	found := func(group, name string) bool { return group == "argoproj.io" && name == "applications" }
-	has, err := viaLive(b, func(l *live.Live) (bool, error) {
+// servedKind is one kind from a cluster's discovery.
+type servedKind struct {
+	id         string // plural.group, or the bare plural in the core group
+	namespaced bool
+}
+
+// servedKinds lists what the cluster serves: the live layer's discovery, which it keeps for a few
+// minutes, or kubectl's.
+func (b *Backend) servedKinds(ctx context.Context, kubeContext string) ([]servedKind, error) {
+	kind := func(name, group string, namespaced bool) servedKind {
+		if group != "" {
+			name += "." + group
+		}
+		return servedKind{name, namespaced}
+	}
+	return viaLive(b, func(l *live.Live) ([]servedKind, error) {
 		d, err := l.Discover(ctx, kubeContext, false)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
+		out := make([]servedKind, 0, len(d.Resources))
 		for _, r := range d.Resources {
-			if found(r.Group, r.Name) {
-				return true, nil
-			}
+			out = append(out, kind(r.Name, r.Group, r.Namespaced))
 		}
-		return false, nil
-	}, func() (bool, error) {
+		return out, nil
+	}, func() ([]servedKind, error) {
 		v, _, err := b.DiscoverViaKubectl(ctx, []string{"--context=" + kubeContext})
 		if err != nil {
-			return false, err
+			return nil, err
 		}
+		if ctx.Err() != nil { // half a discovery is not an answer
+			return nil, apierr.New("Kubernetes discovery was not finished in time", 504)
+		}
+		var out []servedKind
 		for _, r := range kobj.ObjOf(v)["resources"].([]discoveredResource) {
-			if found(r.Group, r.Name) {
-				return true, nil
-			}
+			out = append(out, kind(r.Name, r.Group, r.Namespaced))
 		}
-		return false, nil
+		return out, nil
 	})
-	return err == nil && has
+}
+
+// ServedResources is the set of kinds the cluster serves, in any version, each as plural.group
+// ("certificates.cert-manager.io"; the bare plural in the core group).
+func (b *Backend) ServedResources(ctx context.Context, kubeContext string) (map[string]bool, error) {
+	kinds, err := b.servedKinds(ctx, kubeContext)
+	if err != nil {
+		return nil, err
+	}
+	served := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		served[k.id] = true
+	}
+	return served, nil
+}
+
+// ServedNamespaced reports whether objects of a served kind (plural.group) live in namespaces. A kind
+// the cluster does not serve is a 404.
+func (b *Backend) ServedNamespaced(ctx context.Context, kubeContext, resource string) (bool, error) {
+	kinds, err := b.servedKinds(ctx, kubeContext)
+	if err != nil {
+		return false, err
+	}
+	for _, k := range kinds {
+		if k.id == resource {
+			return k.namespaced, nil
+		}
+	}
+	return false, apierr.New(`This cluster does not serve the resource type "`+resource+`"`, 404)
+}
+
+// ForgetServed drops the discovery kept for a context, so the next read asks the cluster what it
+// serves now. Watches and the connection stay.
+func (b *Backend) ForgetServed(kubeContext string) { b.live.ForgetDiscovery(kubeContext) }
+
+// HasArgoCD reports whether discovery knows applications.argoproj.io. A discovery failure counts as no.
+func (b *Backend) HasArgoCD(ctx context.Context, kubeContext string) bool {
+	served, err := b.ServedResources(ctx, kubeContext)
+	return err == nil && served["applications.argoproj.io"]
 }

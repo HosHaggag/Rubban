@@ -408,6 +408,14 @@ func (l *Live) Forget(kubeContext string) {
 	}
 }
 
+// ForgetDiscovery drops a context's cached discovery, so the next reader asks the cluster again.
+func (l *Live) ForgetDiscovery(kubeContext string) {
+	if l == nil {
+		return
+	}
+	l.discovery.forget(kubeContext)
+}
+
 // Close stops every watch and proxy.
 func (l *Live) Close() {
 	if l == nil {

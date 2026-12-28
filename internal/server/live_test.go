@@ -808,6 +808,83 @@ func TestLiveHelpersWithoutLiveLayerUseKubectl(t *testing.T) {
 	}
 }
 
+// ServedResources is what features ask instead of listing a kind to see whether it exists.
+func TestServedResourcesComeFromDiscovery(t *testing.T) {
+	h := newLVHarness(t, nil)
+	ctx := context.Background()
+	h.api.Register("clusterissuers", "ClusterIssuer", "cert-manager.io", "v1", "Cluster", nil)
+	served, err := h.b.ServedResources(ctx, "fake")
+	if err != nil || !served["clusterissuers.cert-manager.io"] || !served["deployments.apps"] || !served["pods"] || served["applications.argoproj.io"] || h.b.HasArgoCD(ctx, "fake") {
+		t.Fatalf("served %v %v", served, err)
+	}
+	for resource, want := range map[string]bool{"clusterissuers.cert-manager.io": false, "deployments.apps": true, "pods": true} {
+		if namespaced, err := h.b.ServedNamespaced(ctx, "fake", resource); err != nil || namespaced != want {
+			t.Errorf("%s: namespaced %v %v", resource, namespaced, err)
+		}
+	}
+	if _, err := h.b.ServedNamespaced(ctx, "fake", "applications.argoproj.io"); apierr.StatusOf(err) != 404 {
+		t.Fatalf("a kind that is not served: %v", err)
+	}
+	discoveries := func() int { return h.api.Count(func(r string) bool { return r == "/apis" }) }
+	if discoveries() != 1 {
+		t.Fatalf("discovery is kept: read %d times", discoveries())
+	}
+	h.api.Register("applications", "Application", "argoproj.io", "v1alpha1", "Namespaced", nil)
+	if h.b.HasArgoCD(ctx, "fake") {
+		t.Fatal("discovery was read again without being asked")
+	}
+	h.b.ForgetServed("fake")
+	if !h.b.HasArgoCD(ctx, "fake") || discoveries() != 2 {
+		t.Fatalf("after ForgetServed the cluster is asked again: %d", discoveries())
+	}
+}
+
+func TestServedResourcesThroughKubectl(t *testing.T) {
+	version := func(gv string) map[string]any { return map[string]any{"groupVersion": gv} }
+	kinds := func(names ...string) map[string]any {
+		list := []any{}
+		for _, n := range names {
+			list = append(list, map[string]any{"name": n, "kind": n, "namespaced": n != "clusterissuers", "verbs": []any{"list"}})
+		}
+		return map[string]any{"resources": list}
+	}
+	f := newFixture(t, func(args []string, _ RunOptions) Result {
+		switch rawPath(args) {
+		case "/api/v1":
+			return out(kinds("pods", "pods/log"), 0)
+		case "/apis":
+			return out(map[string]any{"groups": []any{
+				map[string]any{"name": "cert-manager.io", "preferredVersion": version("cert-manager.io/v1")},
+				map[string]any{"name": "monitoring.coreos.com", "preferredVersion": version("monitoring.coreos.com/v1"), "versions": []any{version("monitoring.coreos.com/v1alpha1"), version("monitoring.coreos.com/v1")}},
+			}}, 0)
+		case "/apis/cert-manager.io/v1":
+			return out(kinds("clusterissuers"), 0)
+		case "/apis/monitoring.coreos.com/v1":
+			return out(kinds("prometheuses"), 0)
+		case "/apis/monitoring.coreos.com/v1alpha1":
+			return out(kinds("prometheuses", "scrapeconfigs"), 0)
+		}
+		return Result{Stderr: "unexpected " + strings.Join(args, " "), Code: 1}
+	})
+	served, err := f.b.ServedResources(context.Background(), "dev")
+	if err != nil || fmt.Sprint(served) != "map[clusterissuers.cert-manager.io:true pods:true prometheuses.monitoring.coreos.com:true scrapeconfigs.monitoring.coreos.com:true]" {
+		t.Fatalf("served %v %v", served, err)
+	}
+	if namespaced, err := f.b.ServedNamespaced(context.Background(), "dev", "clusterissuers.cert-manager.io"); err != nil || namespaced {
+		t.Fatalf("cluster scoped %v %v", namespaced, err)
+	}
+	// Each kind is listed once, in the version its group prefers.
+	versions := map[string]string{}
+	res := f.get("/api/discovery?context=dev")
+	for _, r := range res.Value["resources"].([]any) {
+		m := r.(map[string]any)
+		versions[m["name"].(string)] += m["version"].(string) + " "
+	}
+	if versions["prometheuses"] != "v1 " || versions["scrapeconfigs"] != "v1alpha1 " {
+		t.Fatalf("versions %v", versions)
+	}
+}
+
 func TestDisableLiveOption(t *testing.T) {
 	b := New(Options{DataDir: t.TempDir(), DisableLive: true})
 	defer b.Close()

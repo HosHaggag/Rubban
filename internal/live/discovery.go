@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,9 @@ func stringList(v any) []string {
 	return out
 }
 
+// discoveryFromAggregated adds every kind a group serves once. The API server lists a group's versions
+// with the preferred one first; a later version adds only the kinds no earlier one had, such as
+// ScrapeConfig, which monitoring.coreos.com serves in v1alpha1 beside its preferred v1.
 func discoveryFromAggregated(list Object, resources *[]Resource, nextPriority func() int) {
 	for _, g := range listOf(list["items"]) {
 		group := objOf(g)
@@ -59,36 +63,54 @@ func discoveryFromAggregated(list Object, resources *[]Resource, nextPriority fu
 		if len(versions) == 0 {
 			continue
 		}
-		version := objOf(versions[0])
 		priority := nextPriority()
-		for _, rr := range listOf(version["resources"]) {
-			r := objOf(rr)
-			resource := strOf(r["resource"])
-			if resource == "" || strings.Contains(resource, "/") {
-				continue
+		had := map[string]bool{}
+		for _, v := range versions {
+			version := objOf(v)
+			for _, rr := range listOf(version["resources"]) {
+				r := objOf(rr)
+				resource := strOf(r["resource"])
+				if resource == "" || strings.Contains(resource, "/") || had[resource] {
+					continue
+				}
+				had[resource] = true
+				*resources = append(*resources, Resource{
+					Name: resource, Kind: strOf(objOf(r["responseKind"])["kind"]), Namespaced: strOf(r["scope"]) == "Namespaced",
+					Group: name, Version: strOf(version["version"]), Verbs: stringList(r["verbs"]), ShortNames: stringList(r["shortNames"]),
+					Singular: strOf(r["singularResource"]), Priority: priority,
+				})
 			}
-			*resources = append(*resources, Resource{
-				Name: resource, Kind: strOf(objOf(r["responseKind"])["kind"]), Namespaced: strOf(r["scope"]) == "Namespaced",
-				Group: name, Version: strOf(version["version"]), Verbs: stringList(r["verbs"]), ShortNames: stringList(r["shortNames"]),
-				Singular: strOf(r["singularResource"]), Priority: priority,
-			})
 		}
 	}
 }
 
-func discoveryFromLegacy(document Object, group, version string, priority int, resources *[]Resource) {
+// discoveryFromLegacy adds the kinds of one group version that had does not name yet, and names them there.
+func discoveryFromLegacy(document Object, group, version string, priority int, had map[string]bool, resources *[]Resource) {
 	for _, rr := range listOf(document["resources"]) {
 		r := objOf(rr)
 		name := strOf(r["name"])
-		if name == "" || strings.Contains(name, "/") {
+		if name == "" || strings.Contains(name, "/") || had[name] {
 			continue
 		}
+		had[name] = true
 		namespaced, _ := r["namespaced"].(bool)
 		*resources = append(*resources, Resource{
 			Name: name, Kind: strOf(r["kind"]), Namespaced: namespaced, Group: group, Version: version,
 			Verbs: stringList(r["verbs"]), ShortNames: stringList(r["shortNames"]), Singular: strOf(r["singularName"]), Priority: priority,
 		})
 	}
+}
+
+// GroupVersions lists what an APIGroup (an entry of /apis without aggregated discovery) serves as
+// "group/version", the preferred version first.
+func GroupVersions(group Object) []string {
+	var out []string
+	for _, v := range append([]any{group["preferredVersion"]}, listOf(group["versions"])...) {
+		if gv := strOf(objOf(v)["groupVersion"]); gv != "" && !slices.Contains(out, gv) {
+			out = append(out, gv)
+		}
+	}
+	return out
 }
 
 type jsonResult struct {
@@ -129,7 +151,7 @@ func fetchDiscovery(ctx context.Context, t *transport, baseURL string) (*Discove
 		if legacy.err != nil {
 			warnings = append(warnings, "Core discovery: "+errText(legacy.err))
 		} else {
-			discoveryFromLegacy(legacy.value, "", "v1", nextPriority(), &resources)
+			discoveryFromLegacy(legacy.value, "", "v1", nextPriority(), map[string]bool{}, &resources)
 		}
 	}
 
@@ -142,21 +164,27 @@ func fetchDiscovery(ctx context.Context, t *transport, baseURL string) (*Discove
 		type groupVersion struct {
 			gv       string
 			priority int
+			res      jsonResult
 		}
-		var versions []groupVersion
+		var versions []*groupVersion
 		for _, g := range listOf(groups.value["groups"]) {
-			if gv := strOf(objOf(objOf(g)["preferredVersion"])["groupVersion"]); gv != "" {
-				versions = append(versions, groupVersion{gv, nextPriority()})
+			served := GroupVersions(objOf(g))
+			if len(served) == 0 {
+				continue
+			}
+			priority := nextPriority()
+			for _, gv := range served {
+				if !groupVersionRE.MatchString(gv) {
+					warnings = append(warnings, "Skipped malformed API group version")
+					continue
+				}
+				versions = append(versions, &groupVersion{gv: gv, priority: priority})
 			}
 		}
 		var mu sync.Mutex
 		next := 0
-		workers := 8
-		if len(versions) < workers {
-			workers = len(versions)
-		}
 		var group sync.WaitGroup
-		for i := 0; i < workers; i++ {
+		for range min(8, len(versions)) {
 			group.Add(1)
 			go func() {
 				defer group.Done()
@@ -169,25 +197,24 @@ func fetchDiscovery(ctx context.Context, t *transport, baseURL string) (*Discove
 					item := versions[next]
 					next++
 					mu.Unlock()
-					if !groupVersionRE.MatchString(item.gv) {
-						mu.Lock()
-						warnings = append(warnings, "Skipped malformed API group version")
-						mu.Unlock()
-						continue
-					}
-					res := t.requestObject(ctx, baseURL, "/apis/"+item.gv, nil)
-					mu.Lock()
-					if res.err != nil {
-						warnings = append(warnings, fmt.Sprintf("%s: %s", item.gv, errText(res.err)))
-					} else {
-						parts := strings.SplitN(item.gv, "/", 2)
-						discoveryFromLegacy(res.value, parts[0], parts[1], item.priority, &resources)
-					}
-					mu.Unlock()
+					item.res = t.requestObject(ctx, baseURL, "/apis/"+item.gv, nil)
 				}
 			}()
 		}
 		group.Wait()
+		// Read in the order listed, not in the order answered: the preferred version comes first.
+		had := map[string]map[string]bool{}
+		for _, item := range versions {
+			if item.res.err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %s", item.gv, errText(item.res.err)))
+				continue
+			}
+			name, version, _ := strings.Cut(item.gv, "/")
+			if had[name] == nil {
+				had[name] = map[string]bool{}
+			}
+			discoveryFromLegacy(item.res.value, name, version, item.priority, had[name], &resources)
+		}
 	}
 
 	if len(resources) == 0 && len(warnings) > 0 {

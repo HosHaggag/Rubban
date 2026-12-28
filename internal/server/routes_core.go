@@ -410,7 +410,8 @@ func stringsOf(v any) []string {
 }
 
 // DiscoverViaKubectl runs api-resources through kubectl (base is the context arguments) for a
-// cluster the live layer cannot reach. It returns the discovery list, the HTTP status, or an error.
+// cluster the live layer cannot reach. Like the live layer it lists a kind once, in the version its
+// group prefers of those that have it. It returns the discovery list, the HTTP status, or an error.
 func (b *Backend) DiscoverViaKubectl(ctx context.Context, base []string) (any, int, error) {
 	type outcome struct {
 		res Result
@@ -429,13 +430,15 @@ func (b *Backend) DiscoverViaKubectl(ctx context.Context, base []string) (any, i
 	wg.Wait()
 	resources := []discoveredResource{}
 	warnings := []string{}
+	had := map[string]bool{} // "group/plural" added already, from an earlier version
 	add := func(doc kobj.Obj, group, version string) {
 		for _, it := range kobj.ListOf(doc["resources"]) {
 			r := kobj.ObjOf(it)
 			name := kobj.StrOf(r["name"])
-			if name == "" || strings.Contains(name, "/") {
+			if name == "" || strings.Contains(name, "/") || had[group+"/"+name] {
 				continue
 			}
+			had[group+"/"+name] = true
 			verbs := stringsOf(r["verbs"])
 			short := stringsOf(r["shortNames"])
 			ns, _ := r["namespaced"].(bool)
@@ -451,52 +454,54 @@ func (b *Backend) DiscoverViaKubectl(ctx context.Context, base []string) (any, i
 	} else {
 		warnings = append(warnings, "Core discovery: "+apierr.ShortError(results[0].err))
 	}
-	var versions []string
+	var versions []string // every group's versions, the preferred one first
 	if results[1].err == nil {
 		doc, err := parseObject(results[1].res, "Kubernetes discovery")
 		if err != nil {
 			return nil, 0, err
 		}
 		for _, g := range kobj.ListOf(doc["groups"]) {
-			if gv := kobj.StrOf(kobj.ObjOf(kobj.ObjOf(g)["preferredVersion"])["groupVersion"]); gv != "" {
+			for _, gv := range live.GroupVersions(kobj.ObjOf(g)) {
+				if !groupVersionRE.MatchString(gv) {
+					warnings = append(warnings, "Skipped malformed API group version")
+					continue
+				}
 				versions = append(versions, gv)
 			}
 		}
 	} else {
 		warnings = append(warnings, "API group discovery: "+apierr.ShortError(results[1].err))
 	}
-	var mu sync.Mutex
+	groups := make([]outcome, len(versions))
 	sem := make(chan struct{}, 6)
-	for _, gv := range versions {
-		if !groupVersionRE.MatchString(gv) {
-			warnings = append(warnings, "Skipped malformed API group version")
-			continue
-		}
+	for i, gv := range versions {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
 			if ctx.Err() != nil {
+				groups[i].err = ctx.Err()
 				return
 			}
 			res, err := b.Kube(ctx, append(append([]string{}, base...), "get", "--raw=/apis/"+gv), RunOptions{})
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				warnings = append(warnings, gv+": "+apierr.ShortError(err))
-				return
-			}
-			doc, err := parseObject(res, "Kubernetes discovery")
-			if err != nil {
-				warnings = append(warnings, gv+": "+apierr.ShortError(err))
-				return
-			}
-			parts := strings.SplitN(gv, "/", 2)
-			add(doc, parts[0], parts[1])
+			groups[i] = outcome{res, err}
 		}()
 	}
 	wg.Wait()
+	// Read in the order listed, so a kind keeps its preferred version whichever answer came first.
+	for i, gv := range versions {
+		doc, err := kobj.Obj(nil), groups[i].err
+		if err == nil {
+			doc, err = parseObject(groups[i].res, "Kubernetes discovery")
+		}
+		if err != nil {
+			warnings = append(warnings, gv+": "+apierr.ShortError(err))
+			continue
+		}
+		group, version, _ := strings.Cut(gv, "/")
+		add(doc, group, version)
+	}
 	if len(resources) == 0 && len(warnings) > 0 {
 		return nil, 0, apierr.New("Kubernetes discovery unavailable: "+strings.Join(warnings, "; "), 502)
 	}
