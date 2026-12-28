@@ -92,7 +92,17 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5, cluste
     const names = (contexts.contexts || []).map(c => c.name).sort();
     const expected = clusters.map(c => c.name).sort();
     if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`Refusing to run: Rubban sees contexts ${JSON.stringify(names)}, expected only ${JSON.stringify(expected)}. Nothing was opened.`);
-    return { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
+    // What the page remembers (tabs, columns, filters) lives in the data folder, so the next browser of
+    // the run would start where the last one stopped: forget it, for a browser that has to start new.
+    const headers = { 'X-Rubban-Token': token, 'Content-Type': 'application/json' };
+    const clearUiState = async () => {
+      const res = await fetch(url + 'api/ui-state', { headers });
+      if (!res.ok) return; // a build that keeps it in the browser only
+      const { values = {} } = await res.json();
+      const set = Object.fromEntries(Object.keys(values).map(key => [key, null]));
+      if (Object.keys(set).length) await fetch(url + 'api/ui-state', { method: 'PUT', headers, body: JSON.stringify({ set }) });
+    };
+    return { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, clearUiState, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
   } catch (error) {
     stop();
     throw error;

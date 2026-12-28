@@ -50,10 +50,20 @@ dark theme:
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
 
 ```bash
-npm run test:e2e                      # about ten minutes
-npm run test:e2e -- --themes dark     # one theme
-npm run test:e2e -- --shots /tmp/e2e  # keep a screenshot of every view and incident
+npm run test:e2e                          # about ten minutes
+npm run test:e2e -- --themes dark         # one theme
+npm run test:e2e -- --shots /tmp/e2e      # keep a screenshot of every view and incident
+npm run test:e2e -- --only sessions,faults  # only these phases (the header of run.mjs lists them)
+npm run test:e2e -- --no-firstload        # every phase but that one
 ```
+
+Each phase stands alone, so the whole test finishes in about half the time as four runs side by side,
+each with ports of its own (`RUBBAN_E2E_PORT_BASE`): `--only themes`, `--only
+timeline,rollout,prometheus,sessions,faults`, `--only firstload` and `--only clusters`.
+
+A new scenario is a new file in `scenarios/`: it exports `scenarios`, a list of
+`{ name, clusters, launch, run(page, tools) }`, runs in a browser of its own and is a phase by its
+name.
 
 It is not part of `go test ./...` or `npm run test:ui`, and it adds no dependency: the browser
 driver (`cdp.mjs`) speaks the Chrome DevTools Protocol over Node's built-in WebSocket.
@@ -81,7 +91,7 @@ interrupted) it stops the processes it started, with their children, and removes
 
 | File | What it does |
 |---|---|
-| `run.mjs` | Entry point: starts the stack, runs both checks per theme, prints failures. |
+| `run.mjs` | Entry point: starts the stack, runs the phases, prints failures. |
 | `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus`) and `rubban web`, isolated. |
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
