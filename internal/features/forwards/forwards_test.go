@@ -739,3 +739,71 @@ func TestHeldForwardResumesWhenItsContextPointsBack(t *testing.T) {
 	g.Get("/api/contexts")
 	fwdWaitFor(t, "the restored forward on its own server", func() bool { return spawner2.count() == 1 })
 }
+
+// fwdContexts answers `kubectl config view` with the context "dev" on the server in url: "" is a
+// kubeconfig without the name, "unreadable" one kubectl cannot load.
+func fwdContexts(url *atomic.Value) func([]string, server.RunOptions) server.Result {
+	return func(args []string, _ server.RunOptions) server.Result {
+		if len(args) < 2 || args[0] != "config" || args[1] != "view" {
+			return servertest.Out("", 0)
+		}
+		switch at := url.Load(); at {
+		case "unreadable":
+			return servertest.Fail("error: error loading config file: yaml: line 3: mapping values are not allowed in this context")
+		case "":
+			return servertest.Out(`{"contexts":[],"clusters":[],"users":[]}`, 0)
+		default:
+			return servertest.Out(fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[]}`, at), 0)
+		}
+	}
+}
+
+// fwdRestored starts Rubban on a data folder that already holds a forwards.json.
+func fwdRestored(t *testing.T, saved []byte, handler func([]string, server.RunOptions) server.Result) (*servertest.Fixture, *fwdFakeSpawner) {
+	t.Helper()
+	f, spawner := fwdFixture(t, handler)
+	fwdFast(f)
+	_ = os.MkdirAll(f.B.DataDir(), 0o700)
+	if err := os.WriteFile(filepath.Join(f.B.DataDir(), "forwards.json"), saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateOf(f.B).restore()
+	return f, spawner
+}
+
+// When the kubeconfig cannot be read at start, nobody knows where the name leads: a saved forward
+// waits and starts by itself once its name is known to mean its own server. A forward saved before
+// Rubban kept the server is started as it always was.
+func TestRestoreHoldsAForwardWhoseServerCannotBeRead(t *testing.T) {
+	var url atomic.Value
+	url.Store("https://a")
+	f, _ := fwdFixture(t, fwdContexts(&url))
+	fwdFast(f)
+	f.Get("/api/contexts")
+	id := f.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "apps", "resource": "services", "name": "web", "localPort": 18084, "remotePort": 80}).Value["id"].(string)
+	saved, _ := os.ReadFile(filepath.Join(f.B.DataDir(), "forwards.json"))
+
+	url.Store("unreadable")
+	g, spawner := fwdRestored(t, saved, fwdContexts(&url))
+	v := fwdItem(t, g, id)
+	if spawner.count() != 0 || v["status"] != "error" || v["serverChanged"] != nil || !strings.Contains(fmt.Sprint(v["error"]), "The kubeconfig could not be read") {
+		t.Fatalf("unknown server: %d kubectl runs, %v", spawner.count(), v)
+	}
+	url.Store("https://b")
+	g.Get("/api/contexts")
+	fwdWaitFor(t, "the message for the other cluster", func() bool {
+		return strings.Contains(fmt.Sprint(fwdItem(t, g, id)["error"]), "now points at another cluster")
+	})
+	if spawner.count() != 0 {
+		t.Fatalf("started on the other cluster: %d kubectl runs", spawner.count())
+	}
+	url.Store("https://a")
+	g.Get("/api/contexts")
+	fwdWaitFor(t, "the forward on its own cluster", func() bool { return spawner.count() == 1 })
+
+	url.Store("unreadable")
+	old := `[{"id":"aaaa","context":"dev","namespace":"apps","resource":"services","name":"web","localPort":18085,"remotePort":80}]`
+	if _, spawner := fwdRestored(t, []byte(old), fwdContexts(&url)); spawner.count() != 1 {
+		t.Fatalf("a forward saved without its server: %d kubectl runs", spawner.count())
+	}
+}

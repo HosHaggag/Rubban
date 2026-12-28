@@ -218,7 +218,7 @@ func (s *fwdState) viewLocked(f *portForward) fwdView {
 		if now, _ := s.b.ServerAt(f.spec.Context); f.server == "" {
 			f.server = now // launched before the first reading of the kubeconfig
 		} else {
-			v.ServerChanged = now != f.server
+			v.ServerChanged = now != "" && now != f.server
 		}
 	}
 	for _, c := range s.console {
@@ -459,20 +459,24 @@ func (s *fwdState) autoRestart(f *portForward, gen int) {
 }
 
 // holdIfMovedLocked puts f in an error state that says its context now points at another cluster
-// (or is no longer in the kubeconfig), when it does, and reports whether it did (requires s.mu). The
-// local port stays closed until the user restarts it or the name points at its own server again.
+// (or is no longer in the kubeconfig, or that the kubeconfig cannot be read), when it does, and
+// reports whether it did (requires s.mu). The local port stays closed until the user restarts it or
+// the name is known to point at its own server again.
 func (s *fwdState) holdIfMovedLocked(f *portForward) bool {
 	now, changed := s.b.ServerAt(f.spec.Context)
 	if f.server == "" {
 		f.server = now // started before the first reading of the kubeconfig
 	}
-	if now == "" || now == f.server {
+	if now == f.server {
 		return false
 	}
 	f.held, f.retrying, f.status = true, false, "error"
-	if now == "gone" {
+	switch now {
+	case "":
+		f.err = fmt.Sprintf("The kubeconfig could not be read, so Rubban does not know whether “%[1]s” still points at the cluster this forward was started on. It starts by itself once that is known. Restart to connect to wherever “%[1]s” points now.", f.spec.Context)
+	case "gone":
 		f.err = fmt.Sprintf("“%s” is no longer in the kubeconfig, so this forward was not restarted. It starts again by itself if the name comes back for the same cluster.", f.spec.Context)
-	} else {
+	default:
 		f.err = fmt.Sprintf("“%s” now points at another cluster than the one this forward was started on, so it was not restarted by itself. Restart to connect to that cluster.", f.spec.Context)
 	}
 	f.lastError = lastLine(f.err)
@@ -693,9 +697,8 @@ func (s *fwdState) restore() {
 		}
 		f := &portForward{id: item.ID, spec: spec, localPort: item.LocalPort, createdAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), keep: true, probe: true, server: item.Server}
 		s.list = append(s.list, f)
-		if now := servers[item.Context]; item.Server != "" && now != "" && now != item.Server {
-			s.holdIfMovedLocked(f) // restored only onto the server it was started against
-			continue
+		if item.Server != "" && servers[item.Context] != item.Server && s.holdIfMovedLocked(f) {
+			continue // restored only onto the server it was started against
 		}
 		if f.server == "" {
 			f.server, _ = s.b.ServerAt(spec.Context)
