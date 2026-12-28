@@ -2,6 +2,19 @@
 // modules built on it, drive their action functions, and record every request they send.
 // Not a DOM: elements keep children, listeners, attributes and a dialog's open state, nothing else.
 class FakeNode {}
+// One plain selector: a tag, #id, .class and [name="value"], alone or together. Any other matches nothing.
+const SIMPLE = /^([a-z][\w-]*)?((?:#[\w-]+|\.[\w-]+|\[[\w-]+="[^"]*"\])*)$/i;
+function matches(node, selector) {
+  const [, tag, rest] = SIMPLE.exec(selector) || [];
+  if (!tag && !rest) return false;
+  if (tag && node.tagName !== tag.toUpperCase()) return false;
+  return (rest.match(/#[\w-]+|\.[\w-]+|\[[^\]]*\]/g) || []).every(part => {
+    if (part[0] === '#') return node.attributes.id === part.slice(1);
+    if (part[0] === '.') return node.classList.contains(part.slice(1)) || node.className.split(/\s+/).includes(part.slice(1));
+    const [, name, value] = /^\[([\w-]+)="(.*)"\]$/.exec(part);
+    return node.attributes[name] === value;
+  });
+}
 class FakeElement extends FakeNode {
   constructor(tag) {
     super();
@@ -27,8 +40,8 @@ class FakeElement extends FakeNode {
   blur() {}
   contains(node) { for (let at = node; at; at = at.parent) if (at === this) return true; return false; }
   closest() { return null; }
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelectorAll(selector) { return [...this.walk()].filter(node => matches(node, selector)); }
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   get isConnected() { return Boolean(this.parent); }
   get firstElementChild() { return this.children[0] || null; }
@@ -40,10 +53,14 @@ class FakeElement extends FakeNode {
 export function installFakeBrowser() {
   const body = new FakeElement('body');
   const byId = new Map();
+  // The page's elements appear when they are asked for by id; "#id rest" looks inside one.
+  const INSIDE = { '#action-content': '#action-dialog' };
   const elementFor = selector => {
     if (!selector.startsWith('#')) return null;
-    if (!byId.has(selector)) { const node = new FakeElement('div'); body.append(node); byId.set(selector, node); }
-    return byId.get(selector);
+    const [id, ...inside] = selector.split(' ');
+    if (inside.length) return elementFor(id).querySelector(inside.join(' '));
+    if (!byId.has(id)) { const node = new FakeElement('div'); (INSIDE[id] ? elementFor(INSIDE[id]) : body).append(node); byId.set(id, node); }
+    return byId.get(id);
   };
   const requests = [];
   let respond = () => ({});

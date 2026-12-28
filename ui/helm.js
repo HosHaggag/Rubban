@@ -117,17 +117,20 @@ const isClusterScoped = kind => CLUSTER_KINDS.has(kind);
 export function upgradeDialog(release, values = '') {
   release = inCluster(release);
   const chartName = String(release.chart || '').replace(/-v?\d+\.\d+.*$/, '');
-  modal('Upgrade release', `${release.name} · ${release.namespace} · currently ${release.chart}`, makeForm([
+  const form = makeForm([
     { name: 'name', label: 'Release', value: release.name, required: true },
     { name: 'namespace', label: 'Namespace', value: release.namespace, required: true },
     { name: 'chart', label: 'Chart reference', value: release.chartRef || '', placeholder: `repository/${chartName}`, required: true, help: 'Helm needs the repository-qualified chart (for example bitnami/nginx) or an OCI reference.' },
     { name: 'version', label: 'Version', value: '', placeholder: 'Latest' },
     { name: 'values', label: 'Values (YAML)', type: 'textarea', full: true, rows: 16, editor: true, value: values || '', help: 'These values replace the release’s user-supplied values.' },
-  ], 'Upgrade', async form => { const result = await post('/api/helm', { context: release.context, ...form, action: 'upgrade' }); toast('Release upgraded.'); hooks.render?.(); return result; }, { confirm: 'Upgrade this release. Its resources will be updated to the new chart version and values.', target: release.name, context: release.context }));
+  ], 'Upgrade', async form => { const result = await post('/api/helm', { context: release.context, ...form, action: 'upgrade' }); toast('Release upgraded.'); hooks.render?.(); return result; }, { confirm: 'Upgrade this release. Its resources will be updated to the new chart version and values.', target: release.name, context: release.context });
+  modal('Upgrade release', `${release.name} · ${release.namespace} · currently ${release.chart}`, form);
+  // What is read below fills this form and no other: every dialog is drawn in the same place, and the
+  // one open when an answer arrives may be another release's.
+  const [chart, version, area] = ['chart', 'version', 'values'].map(name => form.querySelector(`[name="${name}"]`));
   // Suggest the repository chart with the same name from the local Helm repositories.
-  const input = document.querySelector('#action-dialog input[name="chart"]');
-  if (input && !input.value) get('/api/helm/charts').then(data => { const match = (data.charts || []).find(chart => chart.name.split('/').pop() === chartName); if (match && !input.value) { input.value = match.name; const version = document.querySelector('#action-dialog input[name="version"]'); if (version) version.placeholder = `Latest (${match.version})`; } }).catch(() => {});
-  if (!values) get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(data => { const area = document.querySelector('#action-dialog textarea[name="values"]'); if (area && !area.value) area.value = data.values || ''; }).catch(() => {});
+  if (!chart.value) get('/api/helm/charts').then(data => { const match = (data.charts || []).find(entry => entry.name.split('/').pop() === chartName); if (match && !chart.value) { chart.value = match.name; version.placeholder = `Latest (${match.version})`; } }).catch(() => {});
+  if (!values) get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(data => { if (!area.value) area.value = data.values || ''; }).catch(() => {});
 }
 export function rollbackDialog(release, history = []) {
   release = inCluster(release);

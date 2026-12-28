@@ -74,6 +74,28 @@ test('a production Helm release asks the guard before uninstalling while a stagi
   assert.equal(browser.writes().length, 0);
 });
 
+test('what is read for an Upgrade dialog fills that dialog, not the one open when it arrives', { timeout: 2000 }, async t => {
+  reset('staging');
+  t.after(() => browser.respondWith(() => ({})));
+  const answers = {};
+  browser.respondWith(request => new Promise(resolve => { (answers[request.query.name || request.path] ||= []).push(resolve); }));
+  const field = name => document.querySelector(`#action-dialog [name="${name}"]`);
+  helm.upgradeDialog({ name: 'ingress', namespace: 'platform', chart: 'ingress-nginx-4.11.3' });
+  helm.upgradeDialog({ name: 'payments', namespace: 'platform', chart: 'payments-api-2.4.0' });
+  await tick();
+  answers.ingress[0]({ values: 'owner: ingress\n' });
+  answers['/api/helm/charts'][0]({ charts: [{ name: 'fake/ingress-nginx', version: '4.12.0' }] });
+  await tick();
+  assert.equal(field('name').value, 'payments');
+  assert.equal(field('values').value, '', 'the values of ingress stay out of the dialog of payments');
+  assert.equal(field('version').placeholder, undefined, 'and so does the latest version of its chart');
+  answers.payments[0]({ values: 'owner: payments\n' });
+  answers['/api/helm/charts'][1]({ charts: [{ name: 'fake/payments-api', version: '2.4.1' }] });
+  await tick();
+  assert.equal(field('values').value, 'owner: payments\n');
+  assert.deepEqual([field('chart').value, field('version').placeholder], ['fake/payments-api', 'Latest (2.4.1)']);
+});
+
 test('an Argo CD application menu opened on staging refreshes on staging after the tab in front moved', async () => {
   reset('staging');
   const app = { metadata: { name: 'shop', namespace: 'argocd' }, spec: {}, status: {} };
