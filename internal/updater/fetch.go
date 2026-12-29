@@ -118,7 +118,7 @@ type Manifest struct {
 
 var (
 	assetNameRE = regexp.MustCompile(`^Rubban-[0-9A-Za-z.+-]+\.zip$`)
-	setupNameRE = regexp.MustCompile(`^Rubban-[0-9A-Za-z.+]+-Setup\.exe$`)
+	setupNameRE = regexp.MustCompile(`^Rubban-[0-9A-Za-z.+-]+-Setup\.exe$`)
 	sha256RE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 

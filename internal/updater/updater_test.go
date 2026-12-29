@@ -1169,6 +1169,22 @@ func TestSetupAssetNamesAreValidatedPerKey(t *testing.T) {
 	}
 }
 
+// The release tool takes a VERSION like 0.15.0-rc.1 and names the installer after it. An installed build
+// refused that name, and with it the whole manifest, while a portable one read the same release.
+func TestAPreReleaseIsReadByInstalledAndPortableBuildsAlike(t *testing.T) {
+	for _, version := range []string{"0.15.0-rc.1", "1.0.0-beta"} {
+		for _, installed := range []bool{true, false} {
+			h := setup(t, opts{latest: version, installed: installed, withSetup: true})
+			if st := h.u.Check(context.Background()); st.Status != StatusAvailable || st.Latest != version {
+				t.Errorf("%s, installed %v: %+v", version, installed, st)
+			}
+			if a := h.u.currentAsset(); a == nil || isSetupAsset(a.Name) != installed {
+				t.Errorf("%s, installed %v: asset %+v", version, installed, a)
+			}
+		}
+	}
+}
+
 // The release manifest keys Windows as "win32"; a "windows-x64" key finds no download.
 func TestNodePlatformMatchesManifestKeys(t *testing.T) {
 	for goos, want := range map[string]string{"windows": "win32", "darwin": "darwin", "linux": "linux"} {
