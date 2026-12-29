@@ -130,12 +130,16 @@ export function renderLines(lines, options, styles = [], view = null) {
   }
   return { text, marks, colours };
 }
-// The sentence for the status line from the pods the server reported.
+// The sentence for the status line from the pods the server reported. A pod's `unread` names its
+// containers that are not followed: over the limit of readers, or because kubectl keeps failing.
 export function podsStatus(pods) {
   if (!pods?.length) return 'Waiting for pods…';
   const running = pods.filter(pod => pod.phase === 'Running').length;
-  return `${pods.length} pod${pods.length === 1 ? '' : 's'}${running === pods.length ? '' : ` · ${running} running`}`;
+  const unread = pods.reduce((total, pod) => total + (pod.unread?.length || 0), 0);
+  return `${pods.length} pod${pods.length === 1 ? '' : 's'}${running === pods.length ? '' : ` · ${running} running`}${unread ? ` · ${unread} container${unread === 1 ? '' : 's'} not followed` : ''}`;
 }
+// Whether nothing of a pod is followed, with the container picked in the dock ('' or '*': all of them).
+export const podUnread = (pod, container = '') => Boolean(pod?.unread?.length) && (container && container !== '*' ? pod.unread.includes(container) : pod.unread.length >= (pod.containers || []).length);
 
 // Containers across pods, in first-seen order.
 export const containersOfPods = pods => [...new Set((pods || []).flatMap(pod => pod.containers || []))];

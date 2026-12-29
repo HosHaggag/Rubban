@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { podOf, parseFilter, passes, createPodColors, splitLines, renderLines, shownText, readableJson, podsStatus, containersOfPods } from './logs-util.js';
+import { podOf, parseFilter, passes, createPodColors, splitLines, renderLines, shownText, readableJson, podsStatus, podUnread, containersOfPods } from './logs-util.js';
 
 test('the pod prefix is parsed, other lines have none', () => {
   assert.deepEqual(podOf('[web-1/app] GET /healthz 200\n'), { pod: 'web-1', container: 'app', prefix: 11 });
@@ -72,6 +72,11 @@ test('status line and container list from the pods the server reported', () => {
   assert.equal(podsStatus([{ phase: 'Running' }, { phase: 'Running' }, { phase: 'Running' }]), '3 pods');
   assert.equal(podsStatus([{ phase: 'Running' }]), '1 pod');
   assert.equal(podsStatus([{ phase: 'Running' }, { phase: 'Pending' }]), '2 pods · 1 running');
+  assert.equal(podsStatus([{ phase: 'Running', unread: ['istio-proxy'] }, { phase: 'Running', unread: ['app', 'istio-proxy'] }, { phase: 'Failed' }]), '3 pods · 2 running · 3 containers not followed');
+  assert.equal(podsStatus([{ phase: 'Running', unread: ['app'] }]), '1 pod · 1 container not followed');
+  // A pod is marked when nothing of what the dock asks for is followed.
+  const pod = { containers: ['app', 'istio-proxy'], unread: ['istio-proxy'] };
+  assert.deepEqual([podUnread(pod), podUnread(pod, '*'), podUnread(pod, 'istio-proxy'), podUnread(pod, 'app'), podUnread({ ...pod, unread: pod.containers }), podUnread({ containers: [] }), podUnread(undefined)], [false, false, true, false, true, false, false]);
   assert.deepEqual(containersOfPods([{ containers: ['app', 'sidecar'] }, { containers: ['app'] }, {}]), ['app', 'sidecar']);
 });
 

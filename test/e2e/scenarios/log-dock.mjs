@@ -23,7 +23,7 @@ async function takeOver(page) {
   await page.waitForFunction(`/Stream ended/.test(document.querySelector('#dock-status').textContent)`, { timeout: 10000 });
 }
 
-async function run(page, { url }) {
+async function run(page, { url, apiUrl }) {
   const failures = []; const done = [];
   const fail = text => failures.push(`[log-dock] ${text}`);
   const step = async (label, check) => { try { const before = failures.length; await check(); if (failures.length === before) done.push(label); } catch (error) { fail(`${label}: ${error.message}`); } };
@@ -64,6 +64,21 @@ async function run(page, { url }) {
       return [...new DOMParser().parseFromString(html, 'text/html').body.children].map(e => e.tagName).join(' ');
     })()`);
     if (tags !== 'PRE') fail(`two copied lines are pasted as <${tags}>, which joins them in a mail or a document`);
+  });
+
+  await step('a workload over the limit says how many containers are not followed', async () => {
+    for (let i = 0; i < 12; i++) {
+      const pod = { apiVersion: 'v1', kind: 'Pod', metadata: { name: `wide-${String(i).padStart(2, '0')}`, namespace: 'ns-02', labels: { app: 'wide' } }, spec: { nodeName: 'node-000', containers: [{ name: 'api', image: 'x' }, { name: 'istio-proxy', image: 'x' }] }, status: { phase: 'Running' } };
+      const res = await fetch(`${apiUrl}/api/v1/namespaces/ns-02/pods`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pod) });
+      if (!res.ok) throw new Error(`the fake API server refused a pod: HTTP ${res.status}`);
+    }
+    await openLogs(page, { context: 'fakeapi', namespace: 'ns-02', selector: 'app=wide', title: 'Deployment wide' });
+    const pods = `new Set([...${OUTPUT}.textContent.matchAll(/^\\[(wide-\\d+)\\//gm)].map(m => m[1])).size`;
+    try { await page.waitForFunction(`${pods} === 12`, { timeout: 15000 }); } catch { fail(`lines of ${await page.eval(pods)} of 12 pods are shown`); }
+    const status = await page.eval(`document.querySelector('#dock-status').textContent`);
+    if (status !== '12 pods · 4 containers not followed') fail(`the status says "${status}"`);
+    const titles = await page.eval(`[...document.querySelectorAll('${DOCK} .log-chip')].filter(chip => /Not followed: istio-proxy/.test(chip.title)).length`);
+    if (titles !== 4) fail(`${titles} chips name the container that is not followed, not 4`);
   });
 
   return { failures, done };

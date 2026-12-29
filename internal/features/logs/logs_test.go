@@ -307,6 +307,39 @@ func TestMultiLogsHonourContainerFilterFlagsAndLimit(t *testing.T) {
 	fwdWaitFor(t, "limit notice", func() bool { return strings.Contains(lc.all(), "[rubban] Following the first 1 containers") })
 }
 
+func TestMultiLogsOverTheLimitLeaveOutSidecarsBeforePodsAndSaySo(t *testing.T) {
+	// A pod that is gone comes after the running ones, whatever its name.
+	lb := newLogBackend(t, pod("web-0", "Failed", "app"), pod("web-1", "Running", "app", "istio-proxy"), pod("web-2", "Running", "app", "istio-proxy"), pod("web-3", "Running", "app", "istio-proxy"))
+	lc := lb.dial(logQuery("maxRequests", "4"))
+	fwdWaitFor(t, "four readers", func() bool { return lb.spawner.count() == 4 })
+	var got []string
+	for i := 0; i < 4; i++ {
+		got = append(got, lb.spawner.child(i).args[3]+"/"+strings.TrimPrefix(lb.spawner.child(i).args[4], "--container="))
+	}
+	if want := []string{"web-1/app", "web-2/app", "web-3/app", "web-1/istio-proxy"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("followed %v, want %v", got, want)
+	}
+	unread := func() string {
+		frames := lc.controls("pods")
+		if len(frames) == 0 {
+			return ""
+		}
+		out := ""
+		for _, item := range frames[len(frames)-1]["items"].([]any) {
+			p := item.(map[string]any)
+			if p["unread"] != nil {
+				out += fmt.Sprint(p["pod"], p["unread"], " ")
+			}
+		}
+		return out
+	}
+	fwdWaitFor(t, "the containers left out", func() bool { return unread() == "web-0[app] web-2[istio-proxy] web-3[istio-proxy] " })
+	// A pod that goes makes room.
+	lb.setPods(pod("web-2", "Running", "app", "istio-proxy"), pod("web-3", "Running", "app", "istio-proxy"))
+	fwdWaitFor(t, "nothing left out", func() bool { return len(lc.controls("pods")) > 1 && unread() == "" })
+	fwdWaitFor(t, "six readers", func() bool { return lb.spawner.count() == 6 })
+}
+
 func TestMultiLogsWithoutFollowEndWhenEveryReaderEnded(t *testing.T) {
 	lb := newLogBackend(t, pod("job-1", "Succeeded", "main"), pod("job-2", "Failed", "main"))
 	lc := lb.dial(logQuery("follow", "false", "previous", "false"))

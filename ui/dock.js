@@ -2,7 +2,7 @@
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
 import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
-import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, containersOfPods } from './logs-util.js';
+import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, podUnread, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
 import { serverChangedText, serverChangedTitle } from './forwards.js';
 
@@ -201,8 +201,10 @@ export function openLogs(target) {
   const patterns = createLogPatterns({ colors, output, refilter: () => renderAll(), paused: () => paused });
   const filterOptions = () => patterns.filters({ include, exclude, hidden: hiddenPods });
   const legend = el('span', { class: 'log-legend' });
+  // A pod nothing is followed of has a dashed chip; what is missing of a pod is in the chip's title.
   const drawLegend = () => legend.replaceChildren(...[...knownPods].map(pod => {
-    const chip = el('button', { type: 'button', class: `log-chip${hiddenPods.has(pod) ? ' off' : ''}`, style: `color:var(--log-pod-${colors.indexOf(pod)})`, title: hiddenPods.has(pod) ? `Show ${pod}` : `Hide ${pod}`, 'aria-pressed': String(!hiddenPods.has(pod)) }, pod);
+    const listed = pods.find(item => item.pod === pod);
+    const chip = el('button', { type: 'button', class: `log-chip${hiddenPods.has(pod) ? ' off' : ''}${podUnread(listed, options.container) ? ' unread' : ''}`, style: `color:var(--log-pod-${colors.indexOf(pod)})`, title: `${hiddenPods.has(pod) ? 'Show' : 'Hide'} ${pod}${listed?.unread?.length ? `\nNot followed: ${listed.unread.join(', ')}` : ''}`, 'aria-pressed': String(!hiddenPods.has(pod)) }, pod);
     chip.addEventListener('click', () => { if (hiddenPods.has(pod)) hiddenPods.delete(pod); else hiddenPods.add(pod); drawLegend(); renderAll(); });
     return chip;
   }));
@@ -350,6 +352,7 @@ export function openLogs(target) {
     if (message.type === 'pods') {
       pods = message.items || [];
       for (const item of pods) notePod(item.pod);
+      drawLegend();
       containers = [...new Set([...containers, ...containersOfPods(pods)])]; fillContainers();
       setStatus(session, podsStatus(pods), 'good');
     } else if (message.type === 'reader' && message.state === 'started') setStatus(session, podsStatus(pods), 'good');

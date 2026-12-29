@@ -134,7 +134,10 @@ type logPod struct {
 	Pod        string   `json:"pod"`
 	Containers []string `json:"containers"`
 	Phase      string   `json:"phase"`
-	runs       map[string]containerRun
+	// Unread names the containers that are not followed: those over the limit and those whose kubectl keeps
+	// failing. The dock says so for as long as it lasts.
+	Unread []string `json:"unread,omitempty"`
+	runs   map[string]containerRun
 }
 
 // containerRun is what the pod list says about a container; it changes when the container starts again.
@@ -155,6 +158,7 @@ type logReader struct {
 	restarts       int       // consecutive restarts without a line of the container
 	resting        time.Time // since when it waits for something new to read (zero: it does not)
 	run            containerRun
+	failed         bool // it rests because kubectl failed, not because the container had no more to say
 	stopped        bool // killed on purpose: no restart
 	gen            int
 }
@@ -216,7 +220,7 @@ type multiLogSession struct {
 	readers map[string]*logReader // pod/container
 	live    int                   // readers that have not ended
 	warned  bool
-	started bool
+	sent    string        // the pods frame sent last
 	relist  bool          // the last reading of the pod list failed
 	idle    chan struct{} // signalled when a reader ends (follow=false sessions finish with the last one)
 }
@@ -340,15 +344,6 @@ func (s *multiLogSession) startReader(pod, container string) {
 	}
 	r := s.readers[key]
 	if r == nil {
-		if len(s.readers) >= s.req.maxReaders {
-			warn := !s.warned
-			s.warned = true
-			s.mu.Unlock()
-			if warn {
-				s.writeText(fmt.Sprintf("[rubban] Following the first %d containers; the others are not shown.\n", s.req.maxReaders))
-			}
-			return
-		}
 		r = &logReader{pod: pod, container: container}
 		s.readers[key] = r
 	}
@@ -393,7 +388,7 @@ func (s *multiLogSession) readerExited(r *logReader, gen int, code int) {
 	again := s.req.follow && !r.stopped && s.ctx.Err() == nil && running && pod.Phase == "Running"
 	delay := time.Duration(0)
 	if again && r.restarts == maxReaderRestarts {
-		again, r.resting, r.run = false, time.Now(), pod.runs[r.container]
+		again, r.resting, r.run, r.failed = false, time.Now(), pod.runs[r.container], code != 0
 	} else if again {
 		delay = readerDelay(s.b, r.restarts)
 		r.restarts++
@@ -465,12 +460,6 @@ func (s *multiLogSession) sync() error {
 		byName[p.Pod] = p
 	}
 	s.mu.Lock()
-	changed := len(byName) != len(s.pods)
-	for name, p := range byName {
-		if old, ok := s.pods[name]; !ok || old.Phase != p.Phase || strings.Join(old.Containers, ",") != strings.Join(p.Containers, ",") {
-			changed = true
-		}
-	}
 	s.pods = byName
 	var gone []server.ChildProc
 	for key, r := range s.readers {
@@ -482,37 +471,76 @@ func (s *multiLogSession) sync() error {
 			delete(s.readers, key)
 		}
 	}
+	// What to start, and what is not followed.
+	var start []logSource
+	over := false
+	followed, unread := len(s.readers), map[string][]string{}
+	for _, c := range s.req.sources(pods) {
+		r := s.readers[c.pod+"/"+c.container]
+		switch {
+		case r == nil && followed >= s.req.maxReaders:
+			over = true
+			unread[c.pod] = append(unread[c.pod], c.container)
+		case r == nil:
+			followed++
+			start = append(start, c)
+		case !r.resting.IsZero():
+			if r.failed {
+				unread[c.pod] = append(unread[c.pod], c.container)
+			}
+			if r.worthReading(byName[c.pod].runs[c.container], relisted, readerRestOf(s.b)) {
+				start = append(start, c)
+			}
+		}
+	}
 	s.mu.Unlock()
 	for _, child := range gone {
 		child.Kill()
 	}
-	if changed || !s.started {
-		items := pods
-		if items == nil {
-			items = []logPod{}
-		}
-		s.control(map[string]any{"type": "pods", "items": items})
-	}
-	s.started = true
+	items := make([]logPod, 0, len(pods))
 	for _, p := range pods {
-		// Pods that have not started have no log yet; finished pods are read once, from the tail.
-		if p.Phase == "Pending" || p.Phase == "" {
-			continue
-		}
-		for _, c := range p.Containers {
-			if s.req.container != "" && c != s.req.container {
-				continue
-			}
-			s.mu.Lock()
-			r := s.readers[p.Pod+"/"+c]
-			start := r == nil || r.worthReading(p.runs[c], relisted, readerRestOf(s.b))
-			s.mu.Unlock()
-			if start {
-				s.startReader(p.Pod, c)
-			}
-		}
+		p.Unread = unread[p.Pod]
+		items = append(items, p)
+	}
+	frame := map[string]any{"type": "pods", "items": items}
+	if data, err := json.Marshal(frame); err == nil && string(data) != s.sent {
+		s.sent = string(data)
+		s.control(frame)
+	}
+	if over && !s.warned {
+		s.warned = true
+		s.writeText(fmt.Sprintf("[rubban] Following the first %d containers; the others are not shown.\n", s.req.maxReaders))
+	}
+	for _, c := range start {
+		s.startReader(c.pod, c.container)
 	}
 	return nil
+}
+
+// logSource is one container whose log the session reads.
+type logSource struct{ pod, container string }
+
+// sources lists the containers to read, the most wanted first in case there are more than the limit: pods
+// that run before finished ones, and the first container of every pod before the second of any, so that a
+// sidecar is left out before a pod is. Pods that have not started have no log yet; finished pods are read
+// once, from the tail.
+func (m multiLog) sources(pods []logPod) []logSource {
+	var out []logSource
+	for _, running := range []bool{true, false} {
+		for i, more := 0, true; more; i++ {
+			more = false
+			for _, p := range pods {
+				if p.Phase == "Pending" || p.Phase == "" || (p.Phase == "Running") != running || i >= len(p.Containers) {
+					continue
+				}
+				more = true
+				if m.container == "" || p.Containers[i] == m.container {
+					out = append(out, logSource{p.Pod, p.Containers[i]})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // run drives the session until the socket closes, or (follow=false) until every reader ended.

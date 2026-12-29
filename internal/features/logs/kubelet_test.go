@@ -363,6 +363,12 @@ func TestAReaderWhoseKubectlFailsBacksOffAndSaysWhyOnce(t *testing.T) {
 	if n := strings.Count(lc.all(), refused); n != 1 {
 		t.Errorf("the same message is in the dock %d times", n)
 	}
+	// The dock is told that the container is not followed, for as long as that lasts.
+	unread := func() any {
+		frames := lc.controls("pods")
+		return frames[len(frames)-1]["items"].([]any)[0].(map[string]any)["unread"]
+	}
+	fwdWaitFor(t, "the container listed as not followed", func() bool { return fmt.Sprint(unread()) == "[app]" })
 	// Working again and then failing the same way is news.
 	k.setBroken(false, "")
 	k.write("after")
@@ -370,6 +376,7 @@ func TestAReaderWhoseKubectlFailsBacksOffAndSaysWhyOnce(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	lb.setFail("")
 	fwdWaitFor(t, "the line written meanwhile", func() bool { return strings.Contains(lc.all(), "[web-1/app] after\n") })
+	fwdWaitFor(t, "the container followed again", func() bool { return unread() == nil })
 	k.setBroken(true, refused+"\n")
 	k.drop()
 	fwdWaitFor(t, "the message again", func() bool { return strings.Count(lc.all(), refused) == 2 })
