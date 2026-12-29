@@ -65,7 +65,6 @@ let pendingFocus = null;
 const focusByTab = new Map();
 export function focusTimeline(problem) { pendingFocus = { problem: { resource: problem.resource, namespace: problem.namespace, name: problem.name, since: problem.since, title: problem.title, context: problem.context } }; }
 
-const hasArgo = () => Array.isArray(state.crds) && state.crds.some(crd => crd.metadata?.name === 'applications.argoproj.io');
 const offsetMs = () => -new Date().getTimezoneOffset() * MINUTE;
 const rangeLabel = ms => (ms >= 24 * HOUR ? `${Math.round(ms / (24 * HOUR))} days` : ms >= HOUR ? `${Math.round(ms / HOUR)} hour${ms >= 2 * HOUR ? 's' : ''}` : `${Math.round(ms / MINUTE)} minutes`);
 
@@ -121,13 +120,17 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
   const schedule = () => { if (!recomputeTimer) recomputeTimer = setTimeout(() => { recomputeTimer = null; recompute(); }, index ? RECOMPUTE_MS : 250); };
   const ready = () => FEEDS.filter(feed => feed.required).every(feed => synced.has(feed.resource) || errors.has(feed.resource));
   const resync = consumeResync();
-  for (const feed of FEEDS) {
-    if (feed.argo && !hasArgo()) continue;
-    liveList({ resource: feed.resource, namespace: feed.cluster ? '*' : namespace, signal, resync,
-      onStatus: value => { if (feed.required) status.track(feed.resource, value); },
-      onData: items => { sources[feed.key] = items; synced.add(feed.resource); errors.delete(feed.resource); schedule(); },
-      onError: error => { errors.set(feed.resource, error); sources[feed.key] = []; schedule(); } });
-  }
+  const open = feed => liveList({ resource: feed.resource, namespace: feed.cluster ? '*' : namespace, signal, resync,
+    onStatus: value => { if (feed.required) status.track(feed.resource, value); },
+    onData: items => { sources[feed.key] = items; synced.add(feed.resource); errors.delete(feed.resource); schedule(); },
+    onError: error => { errors.set(feed.resource, error); sources[feed.key] = []; schedule(); } });
+  for (const feed of FEEDS) if (!feed.argo) open(feed);
+  // Argo CD's applications are asked for once the cluster's CRDs name them. The page is often drawn
+  // before those are known: when the app starts on it, and when its tab moves to another cluster.
+  const CRDS = 'customresourcedefinitions'; let argo = FEEDS.find(feed => feed.argo);
+  liveList({ resource: CRDS, namespace: '*', signal,
+    onData: items => { synced.add(CRDS); errors.delete(CRDS); if (argo && items.some(crd => crd.metadata?.name === argo.resource)) { open(argo); argo = null; } drawNotes(); },
+    onError: error => { errors.set(CRDS, error); drawNotes(); } });
   async function poll(route, key, every) {
     if (signal.aborted) return;
     try {
@@ -303,7 +306,9 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
   }
 
   function drawNotes() {
-    const missing = [...errors].map(([resource, error]) => `${resource === 'config' ? 'ConfigMaps and Secrets' : resource === 'helm' ? 'Helm releases' : resource}: ${error.status === 403 || /forbidden/i.test(error.message) ? 'not permitted' : error.message}`);
+    const names = { config: 'ConfigMaps and Secrets', helm: 'Helm releases', customresourcedefinitions: 'Argo CD applications, looked for among the cluster\'s CRDs' };
+    const missing = [...errors].map(([resource, error]) => `${names[resource] || resource}: ${error.status === 403 || /forbidden/i.test(error.message) ? 'not permitted' : error.message}`);
+    if (ready() && !synced.has('customresourcedefinitions') && !errors.has('customresourcedefinitions')) missing.push('Argo CD applications: not checked yet');
     const lines = [...missing, ...warnings.config, ...warnings.helm];
     if (!changed('notes', lines)) return;
     notes.replaceChildren(...(lines.length ? [el('details', { class: 'tl-sources', ...(notes.firstElementChild?.open ? { open: '' } : {}) }, el('summary', { text: `${lines.length} source${lines.length === 1 ? ' is' : 's are'} incomplete` }), el('ul', {}, lines.map(line => el('li', { text: line }))))] : []));

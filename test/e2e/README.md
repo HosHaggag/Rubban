@@ -44,6 +44,8 @@ dark theme:
   review shows, and Apply changes, its CPU and memory only;
 - live data arriving while somebody reads, selects and clicks: a Timeline row, the text selected in it
   and a slow click on it survive the redraws;
+- a start with the Timeline in front, drawn before the cluster's CRDs are known: its Argo CD entries are
+  there without Refresh;
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
@@ -139,4 +141,5 @@ interrupted) it stops the processes it started, with their children, and removes
 | `scenarios/live-views.mjs` | What the user is in the middle of stays while the views redraw. |
 | `scenarios/rightsizing.mjs` | Apply… changes the resources and leaves the image and the replicas as they are. |
 | `drive.mjs` | For the scenarios: find by text, open a view or an object's details, wait, read and write the fake cluster. |
+| `scenarios/timeline-start.mjs` | Argo CD entries on a Timeline that is the first view drawn. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |
