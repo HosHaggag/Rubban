@@ -53,8 +53,8 @@ dark theme:
   lines stay preformatted where they are pasted with their formatting; a pod with six containers shows
   all of them; a workload of 24 containers shows
   lines of all 12 pods and says that 4 containers are not followed;
-- the dock's terminals at the edges (`terminal-dock`): a paste of 70 KB reaches the shell of a pod, which
-  answers afterwards;
+- the dock's terminals at the edges (`terminal-dock`): on a screen of 5,120 px the pod and the dock agree on
+  the terminal's size, and a paste of 70 KB reaches the shell of a pod, which answers afterwards;
 - a pod terminal and a port forward (`--no-sessions` skips it, `--sessions-only` runs only it): a
   shell from a pod's row menu shows its prompt and a typed command's output, the pod sees the dock's
   terminal size, and `exit 7` ends the session with "Exited (7)"; a port forward from the same menu

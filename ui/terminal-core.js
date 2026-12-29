@@ -15,3 +15,11 @@ export function inputPieces(text) {
 }
 // The server holds 256 pieces while the program in the terminal reads: a longer paste would lose its end.
 export const PASTE_LIMIT = 200 * PIECE;
+
+// The size of a terminal from what fits in the dock, within what the server accepts (20 to 500 columns, 5
+// to 300 rows; it refuses a size outside as a whole). At 12 px, 500 columns are about 3,600 px. The
+// terminal itself keeps to it, so that it and the program in it agree on where a line ends.
+export function terminalSize(fits) {
+  if (!fits || Number.isNaN(fits.cols) || Number.isNaN(fits.rows)) return undefined;
+  return { cols: Math.min(500, Math.max(20, fits.cols)), rows: Math.min(300, Math.max(5, fits.rows)) };
+}

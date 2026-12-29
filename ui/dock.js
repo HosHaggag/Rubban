@@ -4,7 +4,7 @@ import { $, el, button, toast, task, socketURL, readStore, writeStore, download,
 import { currentTheme, onThemeChange } from './theme.js';
 import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, podUnread, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
-import { inputPieces, PASTE_LIMIT } from './terminal-core.js';
+import { inputPieces, PASTE_LIMIT, terminalSize } from './terminal-core.js';
 import { serverChangedText, serverChangedTitle } from './forwards.js';
 
 const sessions = [];
@@ -410,9 +410,11 @@ export async function openTerminal(target = {}) {
     const { Terminal, FitAddon } = await import('/vendor.js');
     if (!sessions.includes(session)) return session;
     terminal = new Terminal({ cursorBlink: false, fontSize: 12, scrollback: 10000, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", theme: xtermTheme() }); terminals.add(terminal);
-    fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(host); fit.fit();
+    fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(host);
+    const fits = fit.proposeDimensions.bind(fit); fit.proposeDimensions = () => terminalSize(fits()); // what fit() resizes to
+    fit.fit();
     const query = target.run ? { context: target.context, run: target.run } : target.node ? { context: target.context, node: target.node, image: target.image } : target.pod ? { context: target.context, namespace: target.namespace, pod: target.pod, container: target.container, attach: target.attach ? 'true' : undefined } : target.context ? { context: target.context, namespace: target.namespace } : {};
-    const ws = new WebSocket(socketURL('/api/terminal', query)); socket = ws;
+    const ws = new WebSocket(socketURL('/api/terminal', { ...query, cols: terminal.cols, rows: terminal.rows })); socket = ws;
     ws.addEventListener('open', () => { if (socket !== ws) return; setStatus(session, target.node ? 'Starting node shell pod…' : 'Connected', 'good'); ws.send(JSON.stringify({ type: 'resize', cols: terminal.cols, rows: terminal.rows })); terminal.focus(); });
     ws.addEventListener('message', event => {
       if (socket !== ws) return;
