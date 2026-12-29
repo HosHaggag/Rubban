@@ -241,6 +241,23 @@ func TestWorkloadsAreReadPageByPage(t *testing.T) {
 	}
 }
 
+// A cluster with more Deployments than its API server lists in the time a reading has.
+func TestThePagesThatWereReadInTimeCount(t *testing.T) {
+	old := readTimeout
+	readTimeout = 1500 * time.Millisecond // enough for one page on a busy machine
+	defer func() { readTimeout = old }()
+	api := cluster(t)
+	api.SetPageSize(1)
+	add(api, "Deployment", "monitoring", "a-loki", labels{"app.kubernetes.io/name": "loki"}, nil)
+	add(api, "Deployment", "monitoring", "b-tempo", labels{"app.kubernetes.io/name": "tempo"}, nil)
+	api.SetPageDelay(time.Minute)
+	f := servertest.NewLive(t, api, nil)
+	r := f.Get("/api/addons?context=dev")
+	if ids := foundIDs(r); r.Status != 200 || !reflect.DeepEqual(ids, []string{"loki"}) || r.Value["partial"] != true || asJSON(r.Value["notes"]) != `["Deployments did not answer in 1 s, so add-ons known by their Deployments may be missing."]` {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+}
+
 func TestWhatMayNotBeListedIsOneNoteAndTheRestCounts(t *testing.T) {
 	api := cluster(t)
 	api.Register("certificates", "Certificate", "cert-manager.io", "v1", "Namespaced", nil)

@@ -235,7 +235,8 @@ func isCredentials(err error) bool {
 }
 
 // readWorkloads lists one kind page by page, as metadata only, and keeps of each page what matching
-// needs before it asks for the next. more says that it stopped before the last page.
+// needs before it asks for the next. more says that it stopped before the last page. The pages read
+// before an error are returned with it: a product seen on them runs, whatever the rest holds.
 func readWorkloads(ctx context.Context, b server.Cluster, kubeContext, kind, plural, namespace string) (out []workload, more bool, err error) {
 	path := "/apis/apps/v1/"
 	if namespace != "*" {
@@ -250,7 +251,7 @@ func readWorkloads(ctx context.Context, b server.Cluster, kubeContext, kind, plu
 		}
 		v, err := b.RawGet(ctx, kubeContext, page, server.RawOptions{Accept: server.MetadataOnlyAccept, TimeoutMs: int(readTimeout / time.Millisecond)})
 		if err != nil {
-			return nil, false, err
+			return out, false, err
 		}
 		list := kobj.ObjOf(v)
 		for _, item := range kobj.ListOf(list["items"]) {
