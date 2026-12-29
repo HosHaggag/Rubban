@@ -196,12 +196,17 @@ func (b *Backend) routeApplyPreview(q *Request) (any, int, error) {
 	return answer, 200, nil
 }
 
-// reviewText is an object as a review compares it: YAML, without managedFields and a Secret's values.
+// reviewText is an object as a review compares it: YAML, without a Secret's values and without what the
+// cluster itself changes, also between the two reads of a review: the status, the version counters and
+// managedFields.
 func reviewText(doc kobj.Obj) (string, error) {
 	if kobj.StrOf(doc["kind"]) == "Secret" {
 		doc = kobj.RedactSecret(doc)
 	}
-	delete(kobj.ObjOf(doc["metadata"]), "managedFields")
+	delete(doc, "status")
+	for _, field := range []string{"managedFields", "resourceVersion", "generation"} {
+		delete(kobj.ObjOf(doc["metadata"]), field)
+	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return "", err

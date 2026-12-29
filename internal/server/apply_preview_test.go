@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -277,6 +278,34 @@ func TestPatchPreviewShowsTheObjectBeforeAndAfterAServerDryRun(t *testing.T) {
 	if res := f.post("/api/patch", cpuPatchBody(map[string]any{"previewHash": hash})); res.Status != 200 ||
 		!reflect.DeepEqual(f.last().Args, []string{"--context=dev", "--namespace=apps", "patch", "deployments", "api", "--type=strategic", cpuPatchArg, "--field-manager=rubban"}) {
 		t.Fatalf("%d %v", res.Status, f.last().Args)
+	}
+}
+
+// The object is read before the dry run, and its status moves in between while a rollout runs: that is
+// no part of the change.
+func TestPatchPreviewLeavesOutWhatMovesByItself(t *testing.T) {
+	moving := func(cpu string, step int) map[string]any {
+		object := movedDeployment(cpu)
+		meta := object["metadata"].(map[string]any)
+		meta["resourceVersion"], meta["generation"] = fmt.Sprint(2400+step), step
+		object["status"] = map[string]any{"updatedReplicas": step, "observedGeneration": 3}
+		return object
+	}
+	after := "150m"
+	f := newFixture(t, func(args []string, _ RunOptions) Result {
+		if contains(args, "--dry-run=server") {
+			return out(moving(after, 5), 0)
+		}
+		return out(moving("100m", 4), 0)
+	})
+	res := f.post("/api/patch/preview", cpuPatchBody(nil))
+	before, now := res.Value["before"].(string), res.Value["after"].(string)
+	if res.Value["changed"] != true || strings.Replace(before, "cpu: 100m", "cpu: 150m", 1) != now {
+		t.Fatalf("the review must differ in the patched field only:\n%s\n---\n%s", before, now)
+	}
+	after = "100m"
+	if res := f.post("/api/patch/preview", cpuPatchBody(nil)); res.Value["changed"] != false {
+		t.Fatalf("a patch that changes nothing is reported as a change:\n%s\n---\n%s", res.Value["before"], res.Value["after"])
 	}
 }
 
