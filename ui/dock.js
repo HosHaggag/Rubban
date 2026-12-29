@@ -478,7 +478,7 @@ export function setupDock() {
   handle.addEventListener('pointerdown', event => {
     event.preventDefault(); handle.setPointerCapture(event.pointerId);
     const startY = event.clientY; const startHeight = dock().getBoundingClientRect().height; let asked = 0;
-    dock().classList.remove('maximized');
+    if (dock().classList.contains('maximized')) { dock().classList.remove('maximized'); setHeight(rememberedHeight()); }
     const move = moveEvent => { asked = Math.max(150, Math.round(startHeight + startY - moveEvent.clientY)); setHeight(asked); active?.fit?.(); };
     const up = () => { handle.removeEventListener('pointermove', move); if (asked) writeStore('rubban.dock.height', asked); active?.onShow?.(); };
     handle.addEventListener('pointermove', move);

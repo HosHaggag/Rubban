@@ -125,6 +125,10 @@ async function run(page) {
       if (dock.lines < 3) fail(`${dock.lines} lines of the log are in view`);
       if (dock.cut.length) fail(`controls of the log are off the edge: ${dock.cut.join(', ')}`);
       for (const [selector, what] of [['#dock-max', 'Maximize'], ['#dock-close', 'the × of the dock']]) await expectReach(selector, what);
+      // Its upper edge pressed while it is maximized, the dock is back at the height it had.
+      await page.click('#dock-max'); const edge = await page.eval(`(() => { const b = document.querySelector('#dock-resize').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+      await page.mouse(edge.x, edge.y); const height = await page.eval(`document.querySelector('#dock').getBoundingClientRect().height`);
+      if (Math.abs(height - dock.dock) > 1) fail(`the edge of a maximized dock pressed, it is ${height} pixels high, not ${dock.dock}`);
       await page.click('#dock-close');
       if (await stored('rubban.dock.height') !== null) fail('a height the window made was remembered');
     });
