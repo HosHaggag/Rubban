@@ -30,16 +30,16 @@ const (
 
 // Usage is one claim's filesystem usage as its kubelet reports it.
 type Usage struct {
-	Namespace      string  `json:"namespace"`
-	Name           string  `json:"name"`
-	Node           string  `json:"node"`
-	UsedBytes      float64 `json:"usedBytes"`
-	CapacityBytes  float64 `json:"capacityBytes"`
-	AvailableBytes float64 `json:"availableBytes"`
-	Inodes         float64 `json:"inodes,omitempty"`
-	InodesUsed     float64 `json:"inodesUsed,omitempty"`
-	InodesFree     float64 `json:"inodesFree,omitempty"`
-	Time           string  `json:"time,omitempty"`
+	Namespace      string   `json:"namespace"`
+	Name           string   `json:"name"`
+	Node           string   `json:"node"`
+	UsedBytes      float64  `json:"usedBytes"`
+	CapacityBytes  float64  `json:"capacityBytes"`
+	AvailableBytes *float64 `json:"availableBytes,omitempty"` // 0 is a full volume; nil is not reported
+	Inodes         float64  `json:"inodes,omitempty"`
+	InodesUsed     float64  `json:"inodesUsed,omitempty"`
+	InodesFree     float64  `json:"inodesFree,omitempty"`
+	Time           string   `json:"time,omitempty"`
 }
 
 type nodeEntry struct {
@@ -187,9 +187,14 @@ func readNode(b server.Cluster, ctx context.Context, kubeContext, node string) n
 			if name == "" || namespace == "" {
 				continue
 			}
-			out = append(out, Usage{Namespace: namespace, Name: name, Node: node,
-				UsedBytes: number(vol["usedBytes"]), CapacityBytes: number(vol["capacityBytes"]), AvailableBytes: number(vol["availableBytes"]),
-				Inodes: number(vol["inodes"]), InodesUsed: number(vol["inodesUsed"]), InodesFree: number(vol["inodesFree"]), Time: kobj.StrOf(vol["time"])})
+			usage := Usage{Namespace: namespace, Name: name, Node: node,
+				UsedBytes: number(vol["usedBytes"]), CapacityBytes: number(vol["capacityBytes"]),
+				Inodes: number(vol["inodes"]), InodesUsed: number(vol["inodesUsed"]), InodesFree: number(vol["inodesFree"]), Time: kobj.StrOf(vol["time"])}
+			if vol["availableBytes"] != nil {
+				available := number(vol["availableBytes"])
+				usage.AvailableBytes = &available
+			}
+			out = append(out, usage)
 		}
 	}
 	return nodeEntry{usage: out}

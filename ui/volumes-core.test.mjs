@@ -73,8 +73,25 @@ test('bytes are counted as df counts them: the blocks kept for root are not free
   const reserved = { namespace: 'db', name: 'data', usedBytes: 91 * GB, capacityBytes: 100 * GB, availableBytes: 4 * GB };
   assert.equal(volumeFill(reserved).level, 'critical');
   assert.equal(Math.floor(volumeFill(reserved).bytes * 100), 95);
-  // Nothing left for the application: 100 %, not 95 %.
-  assert.equal(volumeFill({ ...reserved, usedBytes: 95 * GB, availableBytes: 0 }).bytes, 0.95, 'with no available figure, used / capacity');
   assert.equal(volumeFill({ ...reserved, usedBytes: 94.9 * GB, availableBytes: 0.1 * GB }).level, 'critical');
   assert.match(volumeProblem(reserved).detail, /^95% full/);
+});
+
+test('a volume with nothing left is 100 % full and critical, not back to a warning', () => {
+  const full = { namespace: 'db', name: 'data', usedBytes: 94.9 * GB, capacityBytes: 100 * GB, availableBytes: 0 };
+  assert.deepEqual([volumeFill(full).bytes, volumeFill(full).level], [1, 'critical']);
+  const problem = volumeProblem(full);
+  assert.deepEqual([problem.title, problem.severity], ['Volume almost full', 'critical']);
+  assert.match(problem.detail, /^100% full: .*, 0 B left$/);
+});
+
+test('without an available figure it is used / capacity, and nothing is said to be left', () => {
+  const { availableBytes, ...unreported } = { namespace: 'db', name: 'data', usedBytes: 90 * GB, capacityBytes: 100 * GB, availableBytes: 0 };
+  assert.equal(availableBytes, 0);
+  assert.equal(volumeFill(unreported).bytes, 0.9);
+  assert.match(volumeProblem(unreported).detail, /^90% full: [^,]*$/);
+  // A storage driver that gives no figure reaches the kubelet's answer as 0: a volume that is 10 % used
+  // is not full, and a block volume, with 0 used and 0 available, is not either.
+  assert.equal(volumeFill({ ...unreported, usedBytes: 10 * GB, availableBytes: 0 }).bytes, 0.1);
+  assert.equal(volumeFill({ ...unreported, usedBytes: 0, availableBytes: 0 }).bytes, 0);
 });

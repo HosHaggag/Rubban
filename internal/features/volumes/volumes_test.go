@@ -85,6 +85,21 @@ func TestVolumeUsageComesFromEachNodesKubeletSummary(t *testing.T) {
 	}
 }
 
+// A full volume has 0 bytes available, which is not the same as a kubelet that does not say.
+func TestAFullVolumeIsToldFromOneWithoutAnAvailableFigure(t *testing.T) {
+	full, silent := claim("db", "full", 47e9, 50e9, 1, 10), claim("db", "silent", 47e9, 50e9, 1, 10)
+	full["availableBytes"] = 0
+	delete(silent, "availableBytes")
+	c := &cluster{reads: map[string]int{}, summaries: map[string]server.Result{"n1": servertest.Out(summary(full, silent), 0), "n2": servertest.Out(summary(), 0)}}
+	items := servertest.NewArgs(t, c.handler).Get("/api/volumes?context=dev").Value["items"].([]any)
+	if got, told := items[0].(map[string]any)["availableBytes"]; !told || got != 0.0 {
+		t.Errorf("full: available %v, told %v", got, told)
+	}
+	if got, told := items[1].(map[string]any)["availableBytes"]; told {
+		t.Errorf("silent: available %v", got)
+	}
+}
+
 func TestANodesSummaryIsReadAtMostOnceAMinute(t *testing.T) {
 	c := &cluster{reads: map[string]int{}, summaries: map[string]server.Result{"n1": servertest.Out(summary(), 0), "n2": servertest.Out(summary(), 0)}}
 	f := servertest.NewArgs(t, c.handler)

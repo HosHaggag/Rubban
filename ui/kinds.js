@@ -381,7 +381,7 @@ function volumeTooltip(store, item) {
   const usage = store?.get(item.metadata?.namespace, item.metadata?.name);
   if (!usage) return store?.permitted === false ? store.message : store?.message || 'Not reported by the kubelet (claim not mounted, or its node could not be read).';
   const fill = volumeFill(usage);
-  return [`${usedText(usage)} (${Math.floor((fill.bytes || 0) * 100)}%), ${formatBytes(usage.availableBytes)} free`, usage.inodes ? `Inodes: ${usage.inodesUsed} of ${usage.inodes} used` : '', `Read from node ${usage.node}`].filter(Boolean).join('\n');
+  return [`${usedText(usage)} (${Math.floor((fill.bytes || 0) * 100)}%)${Number.isFinite(usage.availableBytes) ? `, ${formatBytes(usage.availableBytes)} free` : ''}`, usage.inodes ? `Inodes: ${usage.inodesUsed} of ${usage.inodes} used` : '', `Read from node ${usage.node}`].filter(Boolean).join('\n');
 }
 const pvcColumns = ctx => [nameColumn, namespaceColumn,
   { id: 'storageClass', title: 'Storage class', render: item => item.spec?.storageClassName || '—', sort: item => item.spec?.storageClassName },

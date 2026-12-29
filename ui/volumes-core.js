@@ -15,11 +15,14 @@ export function indexVolumes(data) {
 // two, and its level: 'critical' from 95 %, 'warning' from 85 %, '' below.
 // Bytes are counted as df counts them, used / (used + available): the capacity includes the blocks
 // the file system keeps for root (5 % on ext4), which the application cannot write, so a claim with
-// nothing left would otherwise read about 95 %. Without an available figure, used / capacity.
+// nothing left would otherwise read about 95 %. Without an available figure, used / capacity. A storage
+// driver that gives none reaches the kubelet's answer as 0 available, so 0 counts only when the used
+// figure is near it too.
 export function volumeFill(usage) {
   if (!usage) return null;
-  const usable = usage.availableBytes > 0 ? usage.usedBytes + usage.availableBytes : usage.capacityBytes;
-  const bytes = usable > 0 ? Math.min(1, usage.usedBytes / usable) : NaN;
+  const { usedBytes: used, capacityBytes: capacity, availableBytes: available } = usage;
+  const usable = available > 0 || (available === 0 && used >= capacity * VOLUME_WARN) ? used + available : capacity;
+  const bytes = usable > 0 ? Math.min(1, used / usable) : NaN;
   const inodes = usage.inodes > 0 ? usage.inodesUsed / usage.inodes : NaN;
   const worst = Math.max(Number.isFinite(bytes) ? bytes : -1, Number.isFinite(inodes) ? inodes : -1);
   const fraction = worst < 0 ? NaN : worst;
@@ -42,7 +45,7 @@ export function volumeProblem(usage) {
   const title = fill.level === 'critical' ? 'Volume almost full' : 'Volume filling up';
   const detail = fill.byInodes
     ? `${pct(fill.inodes)} of its inodes are used (${usage.inodesFree} left): new files will fail once they run out, even with free space`
-    : `${pct(fill.bytes)} full: ${usedText(usage)}, ${formatBytes(usage.availableBytes)} left`;
+    : `${pct(fill.bytes)} full: ${usedText(usage)}${Number.isFinite(usage.availableBytes) ? `, ${formatBytes(usage.availableBytes)} left` : ''}`;
   return { severity: fill.level, title, detail };
 }
 
