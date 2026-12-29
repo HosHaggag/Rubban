@@ -93,6 +93,20 @@ function podProblems(pod, ctx) {
   return out;
 }
 
+// A number of pods, or a percentage of them (rounded up, as Kubernetes does for these kinds); 1 when unset.
+const podCount = (value, total) => (/%$/.test(String(value)) ? Math.ceil((parseInt(value, 10) / 100) * total) : Number(value ?? 1));
+// Is a rolling update under way that has no more pods down than its maxUnavailable allows? A Deployment's
+// conditions say so; for the others it is counted.
+function rollingWithinBudget(resource, item, desired, available) {
+  const status = item.status || {};
+  if (resource === 'deployments') {
+    const progressing = condition(item, 'Progressing');
+    return condition(item, 'Available')?.status === 'True' && progressing?.status === 'True' && progressing.reason !== 'NewReplicaSetAvailable';
+  }
+  const rolling = resource === 'daemonsets' ? (status.updatedNumberScheduled ?? 0) < desired : Boolean(status.updateRevision) && status.currentRevision !== status.updateRevision;
+  return rolling && available >= desired - podCount(item.spec?.updateStrategy?.rollingUpdate?.maxUnavailable, desired);
+}
+
 function workloadProblems(resource, item, ctx) {
   const out = [];
   const status = item.status || {};
@@ -104,9 +118,14 @@ function workloadProblems(resource, item, ctx) {
     out.push(make(ctx, resource, item, 'deadline', 'critical', 'Rollout stuck', progressing.message || 'ProgressDeadlineExceeded', progressing.lastUpdateTime || progressing.lastTransitionTime));
   } else if (available < desired) {
     const id = [ctx.context, resource, meta(item).namespace || '', meta(item).name, 'unavailable'].join('|');
+    // A rolling update has pods down for as long as it runs. The controller of a Deployment watches that it
+    // moves (one that does not is "Rollout stuck", above); for a StatefulSet or DaemonSet the five minutes
+    // start again with every pod it has updated.
+    const rolling = rollingWithinBudget(resource, item, desired, available);
+    if (rolling && resource === 'deployments') return out;
     const availableCondition = condition(item, 'Available');
     const hint = availableCondition?.status === 'False' ? time(availableCondition.lastTransitionTime) : NaN;
-    const since = startedAt(ctx, id, hint);
+    const since = startedAt(ctx, rolling ? `${id}|updated ${status.updatedReplicas ?? status.updatedNumberScheduled ?? 0}` : id, hint);
     if (ctx.now - since > GRACE) {
       // When its pods are refused (a FailedCreate event of the workload or its ReplicaSet), say by what.
       const refused = ctx.failedCreate ? diagnoseWorkload(resource, item, { events: ctx.failedCreate(resource, item) || [], now: ctx.now }).find(f => f.code === 'failed-create') : null;

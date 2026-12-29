@@ -80,6 +80,30 @@ test('without a timestamp the first time the problem was seen starts the five mi
   assert.deepEqual(rules(evaluate('daemonsets', [ds], ctx({ firstSeen: () => NOW - 9 * MIN }))), ['critical:Fewer replicas than requested']);
 });
 
+// A rolling update has a few pods down for as long as it runs: 25 % of a Deployment by default, one pod of
+// a StatefulSet or DaemonSet.
+test('a rolling update within its own maxUnavailable is no problem; below it, stuck or finished it is', () => {
+  const long = () => NOW - 20 * MIN;
+  const deployment = (availableReplicas, available, progressing) => ({ metadata: { name: 'api', namespace: 'shop' }, spec: { replicas: 20 }, status: { updatedReplicas: 10, availableReplicas, conditions: [{ type: 'Available', status: available, lastTransitionTime: ago(20 * MIN) }, { type: 'Progressing', status: 'True', reason: progressing }] } });
+  const rows = (resource, item, firstSeen = long) => rules(evaluate(resource, [item], ctx({ firstSeen })));
+  assert.deepEqual(rows('deployments', deployment(15, 'True', 'ReplicaSetUpdated')), []);
+  assert.deepEqual(rows('deployments', deployment(9, 'False', 'ReplicaSetUpdated')), ['critical:Fewer replicas than requested'], 'more pods are down than the rollout may take');
+  assert.deepEqual(rows('deployments', deployment(15, 'True', 'NewReplicaSetAvailable')), ['critical:Fewer replicas than requested'], 'no rollout is running');
+
+  const seen = {}; let clock = NOW;
+  const at = (resource, item) => rules(evaluate(resource, [item], { ...ctx({ firstSeen: id => (seen[id] ??= clock) }), now: clock }));
+  const agent = (updated, available, maxUnavailable) => ({ metadata: { name: 'agent', namespace: 'kube-system' }, spec: { updateStrategy: { type: 'RollingUpdate', rollingUpdate: { maxUnavailable } } }, status: { desiredNumberScheduled: 30, updatedNumberScheduled: updated, numberAvailable: available } });
+  for (let updated = 3; updated < 30; updated += 3, clock += 4 * MIN) assert.deepEqual(at('daemonsets', agent(updated, 27, '10%')), [], `${updated} of 30 updated`);
+  assert.deepEqual(at('daemonsets', agent(27, 26, '10%')), []);
+  clock += 6 * MIN;
+  assert.deepEqual(at('daemonsets', agent(27, 26, '10%')), ['critical:Fewer replicas than requested'], 'four are down, and 10 % of 30 is three');
+
+  const kafka = (updated, updateRevision = 'kafka-b') => ({ metadata: { name: 'kafka', namespace: 'data' }, spec: { replicas: 5 }, status: { updatedReplicas: updated, readyReplicas: 4, availableReplicas: 4, currentRevision: 'kafka-a', updateRevision } });
+  for (let updated = 1; updated <= 5; updated++, clock += 4 * MIN) assert.deepEqual(at('statefulsets', kafka(updated)), [], `broker ${updated} restarts`);
+  clock += 2 * MIN;
+  assert.deepEqual(at('statefulsets', kafka(5)), ['critical:Fewer replicas than requested'], 'the last one has not come back for six minutes');
+});
+
 test('a rollout past its progress deadline is critical at once', () => {
   const stuck = { metadata: { name: 'api', namespace: 'shop' }, spec: { replicas: 2 }, status: { availableReplicas: 2, conditions: [{ type: 'Progressing', status: 'False', reason: 'ProgressDeadlineExceeded', message: 'ReplicaSet "api-7" has timed out progressing.', lastUpdateTime: ago(MIN) }] } };
   const [problem] = evaluate('deployments', [stuck], ctx());

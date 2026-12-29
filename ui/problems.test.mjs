@@ -135,6 +135,18 @@ test('problems that need five minutes of evidence use the time they were first s
   assert.deepEqual(h.store.all(), [], 'a problem that comes back starts its five minutes again');
 });
 
+test('a DaemonSet rolling over its nodes one by one is no problem until one of them does not come up', () => {
+  const h = harness();
+  h.store.sync(['prod']); h.store.contextRendered('prod');
+  const show = updated => { h.feedFor('prod', 'daemonsets').onData([{ metadata: { name: 'agent', namespace: 'kube-system' }, spec: { updateStrategy: { rollingUpdate: { maxUnavailable: 1 } } }, status: { desiredNumberScheduled: 100, updatedNumberScheduled: updated, numberAvailable: 99 } }]); h.flush(); };
+  const minute = () => { h.advance(MIN); h.timers.filter(t => t.ms === 30_000).at(-1).fn(); }; // the newest clock tick
+  for (let node = 1; node <= 40; node++) { show(node); minute(); assert.deepEqual(h.store.all(), [], `after ${node} minutes`); }
+  for (let i = 0; i < 5; i++) minute();
+  assert.deepEqual(h.store.all().map(p => `${p.severity}: ${p.title} · ${p.detail}`), ['critical: Fewer replicas than requested · 99/100 available']);
+  show(41);
+  assert.deepEqual(h.store.all(), [], 'it moves again');
+});
+
 test('destroy stops everything', () => {
   const h = harness();
   h.store.sync(['prod']); h.store.contextRendered('prod');
