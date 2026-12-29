@@ -1,7 +1,7 @@
 // Advisor page: a reliability, security, efficiency and hygiene scorecard for the tab's cluster and
 // namespace, built from the shared live feeds and judged by advisor-rules.js. Fixes go through the
 // Review → Apply flow (review.js), so nothing changes before the diff has been seen.
-import { $, state, hooks, el, button, badge, info, loading, empty, page, section, task, get, readStore, writeStore, modal, copyButton, link } from './kit.js';
+import { $, state, hooks, el, button, badge, info, loading, empty, page, section, task, get, readStore, writeStore, modal, copyButton, link, keepFocus } from './kit.js';
 import { reviewBar } from './review.js';
 import { advisorHistory, peakMemoryFor } from './rightsizing.js';
 import { labelFor, envFor } from './clusterui.js';
@@ -52,7 +52,7 @@ function ring(score, grade, size = 92) {
 const gradeChip = (grade, extra = '') => el('span', { class: `advisor-grade ${gradeLevel(grade)} ${extra}`, text: grade });
 const pssBadge = level => badge(level, level === 'restricted' ? 'good' : level === 'baseline' ? 'warn' : 'bad');
 function chip(label, on, className, toggle, title = '') {
-  const node = el('button', { type: 'button', class: `chip-button ${className}${on ? ' on' : ''}`, 'aria-pressed': String(on), title }, label);
+  const node = el('button', { type: 'button', class: `chip-button ${className}${on ? ' on' : ''}`, 'aria-pressed': String(on), 'data-name': label.replace(/ [\d,.]+$/, ''), title }, label);
   node.addEventListener('click', toggle);
   return node;
 }
@@ -237,11 +237,11 @@ export function advisorPage({ liveList, showResource }) {
     const showSuppressed = el('input', { type: 'checkbox', checked: filters.showSuppressed });
     showSuppressed.addEventListener('change', () => { filters.showSuppressed = showSuppressed.checked; listSignature = ''; drawList(); });
     const hadFocus = toolbar.contains(document.activeElement) && document.activeElement?.classList.contains('advisor-search');
-    toolbar.replaceChildren(by,
+    keepFocus(toolbar, () => toolbar.replaceChildren(by,
       el('div', { class: 'chips filter-chips advisor-chips', role: 'group', 'aria-label': 'Severity' }, severityChips),
       el('div', { class: 'chips filter-chips advisor-chips', role: 'group', 'aria-label': 'Category' }, categoryChips),
       search,
-      el('label', { class: 'inline-label' }, showSuppressed, ` Show suppressed (${all.length - visible.length})`));
+      el('label', { class: 'inline-label' }, showSuppressed, ` Show suppressed (${all.length - visible.length})`)));
     if (hadFocus) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
   }
 
@@ -259,7 +259,7 @@ export function advisorPage({ liveList, showResource }) {
 
   function ruleGroup(group, suppressed) {
     const rule = group.rule;
-    const rows = group.findings.map(finding => el('div', { class: `advisor-row${suppressed.has(finding.id) ? ' suppressed' : ''}` },
+    const rows = group.findings.map(finding => el('div', { 'data-key': finding.id, class: `advisor-row${suppressed.has(finding.id) ? ' suppressed' : ''}` },
       el('span', { class: 'advisor-what' }, el('span', { class: 'problem-kind', text: finding.kind }), objectLink(finding)),
       el('span', { class: 'advisor-ns muted', text: finding.resource === 'namespaces' ? '' : finding.namespace }),
       el('span', { class: 'advisor-detail', text: finding.detail, title: finding.detail }),
@@ -272,7 +272,7 @@ export function advisorPage({ liveList, showResource }) {
   function workloadGroup(group, suppressed, pssByKey) {
     const pss = pssByKey.get(`${group.resource}|${group.namespace}|${group.name}`);
     const worst = group.findings.reduce((best, finding) => (SEVERITIES.indexOf(finding.severity) < SEVERITIES.indexOf(best) ? finding.severity : best), 'info');
-    const rows = group.findings.map(finding => el('div', { class: `advisor-row by-workload${suppressed.has(finding.id) ? ' suppressed' : ''}` },
+    const rows = group.findings.map(finding => el('div', { 'data-key': finding.id, class: `advisor-row by-workload${suppressed.has(finding.id) ? ' suppressed' : ''}` },
       el('i', { class: `severity-dot ${finding.severity}`, title: finding.severity }),
       el('div', { class: 'advisor-finding' },
         el('div', {}, el('strong', { text: finding.title }), ' ', badge(finding.category), suppressed.has(finding.id) ? badge('suppressed') : null),
@@ -304,7 +304,8 @@ export function advisorPage({ liveList, showResource }) {
     return node;
   }
 
-  function drawList() {
+  function drawList() { keepFocus(list, fillList); }
+  function fillList() {
     const suppressed = suppressedFor(context);
     const pssMatch = /(?:^|\s)pss:(privileged|baseline|restricted)(?=\s|$)/.exec(filters.text);
     const text = filters.text.replace(/(?:^|\s)pss:\S*/g, ' ');

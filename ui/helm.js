@@ -9,7 +9,7 @@ const statusBadge = status => badge(status || 'unknown', status === 'deployed' ?
 export const ago = value => (value && Number.isFinite(timeSeconds(value)) ? `${age(value)} ago` : String(value || '—'));
 
 function openDrawer(kind, name) {
-  state.selected = { helm: true, name }; $('#drawer').classList.remove('hidden');
+  state.selected = { helm: true, name }; hooks.showDrawer();
   $('#drawer-kind').textContent = kind; $('#drawer-name').textContent = name;
   $('#drawer-back').classList.add('hidden');
   $('#drawer-content').replaceChildren(loading());

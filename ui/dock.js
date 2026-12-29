@@ -1,6 +1,6 @@
 // Bottom dock with tabbed sessions: pod/workload logs and terminals (pod exec, attach, node
 // shell, local shell). Each tab keeps its own socket; the dock is resizable and remembers height.
-import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, state, hooks } from './kit.js';
+import { $, el, button, toast, task, socketURL, readStore, writeStore, download, popupMenu, popup, closeMenus, keepFocus, state, hooks } from './kit.js';
 import { currentTheme, onThemeChange } from './theme.js';
 import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, podUnread, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
@@ -34,8 +34,8 @@ function setHeight(wanted) {
 }
 function show() { dock().classList.remove('hidden'); setHeight(rememberedHeight()); }
 function renderTabs() {
-  $('#dock-tabs').replaceChildren(...sessions.map(session => {
-    const tab = el('div', { class: `dock-tab${session === active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(session === active), title: session.title, tabindex: '0' },
+  const tabs = sessions.map(session => {
+    const tab = el('div', { class: `dock-tab${session === active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(session === active), title: session.title, tabindex: '0', 'data-session': session.id },
       el('span', { class: `dock-tab-icon ${session.kind}`, text: session.kind === 'logs' ? '≋' : '›_' }),
       el('span', { class: 'dock-tab-title', text: session.title }),
       session.movedNote ? el('span', { class: 'dock-tab-moved', title: serverChangedTitle, 'aria-label': serverChangedTitle, text: '!' }) : null,
@@ -45,7 +45,8 @@ function renderTabs() {
     tab.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === tab) { event.preventDefault(); activate(session); } });
     tab.addEventListener('auxclick', event => { if (event.button === 1) close(session); });
     return tab;
-  }));
+  });
+  keepFocus($('#dock-tabs'), () => $('#dock-tabs').replaceChildren(...tabs));
 }
 // The server says the session's context name now points at another cluster: the session stays
 // connected to the old one, so its tab gets a mark and the session one line saying so. When the

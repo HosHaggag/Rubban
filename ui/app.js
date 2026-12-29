@@ -31,6 +31,7 @@ import {
   empty,
   displayError,
   closeMenus,
+  keepFocus,
   dl,
   link,
   MOD,
@@ -59,6 +60,7 @@ import { leaveConsoles, keepConsolesOf, consoleOnScreen, noteTunnels } from './c
 import { fleetPage } from './fleet.js';
 import * as credentials from './credentials.js';
 import { reviewBar } from './review.js';
+import { spotOf } from './focus.js';
 import { alignRows, countDiffering, foldUnchanged, changedKeys, toUnified, renderSideBySide } from './diff.js';
 import { createProblemStore } from './problems.js';
 import { kindLabel } from './problems-rules.js';
@@ -285,6 +287,7 @@ function navigation() {
         const item = button([level === 0 ? el('span', { class: 'nav-chevron-spacer' }) : null, level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title }), badgeCount ? el('span', { class: 'nav-badge', title: `${badgeCount} active port forward${badgeCount === 1 ? '' : 's'}`, text: String(badgeCount) }) : null], go, `nav-item nav-level-${level}${selected ? ' selected' : ''}`);
         item.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); go(event); } });
         item.title = `${node.title} · ${MOD}+click opens it in a new tab`;
+        Object.assign(item.dataset, { section: node.section, ...(node.resource ? { resource: node.resource } : {}) });
         out.push(item);
         if (selected) out.at(-1).setAttribute('aria-current', 'page');
         continue;
@@ -298,13 +301,14 @@ function navigation() {
         if (state.navOpen.has(id)) state.navOpen.delete(id); else state.navOpen.add(id);
         saveNavOpen(); navigation();
       }, `nav-item nav-group nav-level-${level}`);
-      header.setAttribute('aria-expanded', String(open));
+      header.setAttribute('aria-expanded', String(open)); header.dataset.group = id;
       out.push(header);
       if (open) out.push(el('div', { class: 'nav-children', role: 'group', 'aria-label': node.title }, childNodes.length ? childNodes : el('div', { class: `nav-empty nav-level-${level + 1}`, text: node.dynamic ? (state.context ? 'No custom resources found' : 'Select a cluster') : 'Nothing here' })));
     }
     return out;
   };
-  $('#navigation').replaceChildren(...build(NAV, 0, false));
+  const nodes = build(NAV, 0, false);
+  keepFocus($('#navigation'), () => $('#navigation').replaceChildren(...nodes));
 }
 function openView(section, resource, title, { newTab = false } = {}) {
   state.selected = null; $('#drawer').classList.add('hidden');
@@ -356,7 +360,7 @@ function newClusterTab(name) {
 }
 function renderTabs() {
   const clustersOpen = new Set(state.tabs.map(tab => tab.context)).size > 1;
-  $('#tabbar').replaceChildren(...state.tabs.map(tab => {
+  const nodes = state.tabs.map(tab => {
     const meta = tab.context ? infoFor(tab.context) : null;
     const expired = tab.context && credentials.isExpired(tab.context);
     const found = tab.context ? problemsStore.countsFor(tab.context) : { critical: 0, warning: 0 };
@@ -380,7 +384,9 @@ function renderTabs() {
     node.title = meta ? `${tab.title} · ${meta.label} · ${tab.context}${tab.namespace !== '*' ? ` · ${tab.namespace}` : ''}${expired ? ` — credentials expired${credentials.authOf(tab.context).message ? `: ${credentials.authOf(tab.context).message}` : ''}` : ''}${dot ? ` — ${found.critical ? `${found.critical} critical` : ''}${found.critical && found.warning ? ', ' : ''}${found.warning ? `${found.warning} warning${found.warning === 1 ? '' : 's'}` : ''}` : ''}` : `${tab.title} · no cluster`;
     node.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); closeTab(tab.id); } });
     node.setAttribute('role', 'tab'); node.setAttribute('aria-selected', state.active === tab.id ? 'true' : 'false'); return node;
-  }), el('button', { type: 'button', class: 'tab-new', title: `Open a cluster in a new tab (${MOD}+T)`, 'aria-label': 'Open a cluster in a new tab', onclick: () => openSwitcher({ newTab: true }), text: '+' }));
+  });
+  nodes.push(el('button', { type: 'button', class: 'tab-new', title: `Open a cluster in a new tab (${MOD}+T)`, 'aria-label': 'Open a cluster in a new tab', onclick: () => openSwitcher({ newTab: true }), text: '+' }));
+  keepFocus($('#tabbar'), () => $('#tabbar').replaceChildren(...nodes));
   const tab = activeTab();
   const parts = [...(tab.trail?.length ? tab.trail : ['Workspace']), tab.title];
   $('#breadcrumb').replaceChildren(...parts.flatMap((part, index) => index ? [el('span', { text: '/' }), part] : [part]));
@@ -1360,7 +1366,7 @@ function showApplication(app) {
     workloads.update(current.workloads.map(w => ({ ...w, usage: usage.summarize(podsOf(current, w)) })));
   };
   state.selected = { context: state.context, application: app.key, fill };
-  $('#drawer').classList.remove('hidden');
+  showDrawer();
   $('#drawer-kind').textContent = `Application / ${app.namespace || 'cluster scoped'}`;
   $('#drawer-name').textContent = app.name;
   $('#drawer-content').replaceChildren(el('div', {}, head, meters, facts, el('h3', { class: 'mini-title', text: 'Workloads' }), workloads,
@@ -1612,12 +1618,7 @@ async function showResource(item, resource, options = {}) {
     state.drawerHistory = [...(state.drawerHistory || []), { item: state.selected.item, resource: state.selected.resource }].slice(-20);
   } else if (!options.keepHistory && $('#drawer').classList.contains('hidden')) state.drawerHistory = [];
   const selected = { context: state.context, namespace: item.metadata?.namespace || '', resource, name: item.metadata?.name, item, initialTab: options.tab };
-  const opening = $('#drawer').classList.contains('hidden');
-  // Remember where the details were opened from (a list row is re-created by live updates, so
-  // keep its key too) and move the keyboard into the drawer; closing it brings focus back.
-  if (opening) { const from = document.activeElement; drawerReturn = from && from !== document.body ? { node: from, key: from.closest?.(RETURN_ROWS)?.dataset.key || '' } : null; }
-  following.abort(); state.selected = selected; $('#drawer').classList.remove('hidden');
-  if (opening) $('#drawer-name').focus({ preventScroll: true });
+  following.abort(); state.selected = selected; showDrawer();
   $('#drawer-kind').textContent = `${item.kind || resource} · ${item.metadata?.namespace || 'cluster scoped'}`; $('#drawer-name').textContent = selected.name;
   $('#drawer-back').classList.toggle('hidden', !(state.drawerHistory || []).length);
   $('#drawer-content').replaceChildren(loading());
@@ -1630,18 +1631,23 @@ async function showResource(item, resource, options = {}) {
     resourceDetails(selected); followSelected(selected);
   } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Could not load this resource', { retry: () => showResource(item, resource, options) })); }
 }
+// Shows the details panel. Opened from the page, it remembers what had the keyboard there (a row that
+// live updates replace is found again, see focus.js) and takes it; closing the panel gives it back.
 let drawerReturn = null;
-// Rows that live updates re-create: list rows and Problems rows carry a key to be found again by.
-const RETURN_ROWS = 'tr[data-key], .problem-row[data-key]';
+function showDrawer() {
+  const drawer = $('#drawer');
+  if (!drawer.classList.contains('hidden')) return;
+  const from = document.activeElement; drawerReturn = from && from !== document.body ? spotOf(from) : null;
+  drawer.classList.remove('hidden'); $('#drawer-name').focus({ preventScroll: true });
+}
 function closeDrawer({ restoreFocus = false } = {}) {
   const wasOpen = !$('#drawer').classList.contains('hidden');
   following.abort(); state.selected = null; state.drawerHistory = [];
   $('#drawer').classList.add('hidden'); $('#drawer-back').classList.add('hidden');
   const back = drawerReturn; drawerReturn = null;
   if (!restoreFocus || !wasOpen) return;
-  const row = back?.key ? [...document.querySelectorAll(`#main :is(${RETURN_ROWS})`)].find(node => node.dataset.key === back.key) : null;
-  const target = back?.node?.isConnected ? back.node : row || $('#main');
-  target.focus({ preventScroll: Boolean(row || back?.node?.isConnected) });
+  const target = back?.() || $('#main');
+  target.focus({ preventScroll: target !== $('#main') });
   // The log dock may have opened meanwhile and covered the row: bring it back into view, moving as little as possible.
   if (target !== $('#main')) target.scrollIntoView({ block: 'nearest' });
 }
@@ -2130,5 +2136,6 @@ Object.assign(hooks, {
   argoMenu,
   openExternal: openExternalLink,
   closeDrawer,
+  showDrawer,
 });
 init();

@@ -1,5 +1,5 @@
 // Cluster switcher, hotbar, Clusters page and kubeconfig import.
-import { $, state, hooks, el, button, badge, info, toast, task, api, get, post, page, panel, popup, closeMenus } from './kit.js';
+import { $, state, hooks, el, button, badge, info, toast, task, api, get, post, page, panel, popup, closeMenus, keepFocus } from './kit.js';
 import { loadPreferences, savePreferences } from './prefs.js';
 import { clusterInfo, importedLabel, CLUSTER_COLORS, CLUSTER_ENVS } from './clusters.js';
 import { clusterIcon, CLUSTER_ICON_IDS } from './cluster-icons.js';
@@ -51,7 +51,7 @@ export function renderCluster() {
   const list = favorites();
   const hotbar = $('#context-favorites');
   if (hotbar) {
-    hotbar.replaceChildren(...list.map(item => {
+    const nodes = list.map(item => {
       const available = state.contexts.some(context => context.name === item);
       const node = el('button', { type: 'button', class: `favorite-context${item === name ? ' selected' : ''}${available ? '' : ' missing'}${isExpired(item) ? ' auth-expired' : ''}`, draggable: 'true', 'data-name': item, title: isExpired(item) ? tooltip(labelFor(item), authOf(item)) : available ? `${labelFor(item)} · ${item}` : `${item} · context is missing from kubeconfig`, 'aria-label': labelFor(item), onclick: () => hooks.selectContext(item) });
       node.append(clusterIcon(infoFor(item).icon));
@@ -66,7 +66,8 @@ export function renderCluster() {
         renderCluster();
       }));
       return node;
-    }));
+    });
+    keepFocus(hotbar, () => hotbar.replaceChildren(...nodes));
   }
   const pin = $('#pin-context');
   if (pin) {
@@ -90,7 +91,7 @@ export function openSwitcher({ newTab = false } = {}) {
     const pinned = favorites().includes(context.name);
     const main = el('button', { type: 'button', class: 'switcher-main', 'aria-current': context.name === state.context ? 'true' : null, onclick: () => choose(context.name) }, iconBox(context.name), el('span', { class: 'switcher-text' }, el('strong', { text: meta.label }), el('small', { text: meta.label === context.name ? context.cluster || '' : context.name })), envBadge(meta.env), context.source && context.source !== 'default' ? badge('imported') : null);
     const pin = el('button', { type: 'button', class: 'switcher-pin', title: pinned ? 'Unpin' : 'Pin', 'aria-label': pinned ? `Unpin ${meta.label}` : `Pin ${meta.label}`, text: pinned ? '★' : '☆', onclick: task(async () => { await toggleFavoriteName(context.name); draw(); }) });
-    return { node: el('div', { class: `switcher-row${context.name === state.context ? ' current' : ''}`, role: 'listitem' }, main, pin), main };
+    return { node: el('div', { class: `switcher-row${context.name === state.context ? ' current' : ''}`, role: 'listitem', 'data-name': context.name }, main, pin), main };
   };
   const draw = () => {
     const query = search.value.trim().toLowerCase();
@@ -107,7 +108,7 @@ export function openSwitcher({ newTab = false } = {}) {
       nodes.push(el('div', { class: 'switcher-group', id, text: title }), list);
     }
     if (!rows.length) nodes.push(el('p', { class: 'list-note', style: 'padding:12px', text: state.contexts.length ? 'No matching clusters.' : 'No clusters yet. Import a kubeconfig from Manage clusters.' }));
-    listNode.replaceChildren(...nodes);
+    keepFocus(listNode, () => listNode.replaceChildren(...nodes));
     active = Math.min(active, Math.max(rows.length - 1, 0));
     mark();
   };
@@ -189,7 +190,7 @@ export async function clustersPage() {
       const remove = imported ? removeButton(imported) : null;
       const access = button('Access', () => hooks.showAccess(context.name), 'compact quiet');
       access.title = 'What can I do in this cluster?';
-      return el('tr', {}, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(importedLabel(imported)) : badge('kubeconfig'), runsMark(imported, context.name)), el('td', {}, access, remove));
+      return el('tr', { 'data-name': context.name }, el('td', {}, pick), el('td', {}, label, el('small', { class: 'muted', text: context.name })), el('td', {}, colors), el('td', {}, env), el('td', {}, pin), el('td', {}, imported ? badge(importedLabel(imported)) : badge('kubeconfig'), runsMark(imported, context.name)), el('td', {}, access, remove));
     });
     // Imports made before a rule existed that the rule now refuses: left out of what kubectl reads,
     // shown here with the reason so nothing disappears silently.
@@ -200,7 +201,7 @@ export async function clustersPage() {
       el('div', {}, el('strong', { text: `“${entry.name}” is not loaded. ` }), entry.problem,
         ' It stays out of your cluster list until you remove it and import a corrected file.'),
       removeButton(entry)));
-    body.replaceChildren(...[...runs, ...leftOut, el('div', { class: 'cluster-table-wrap' }, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows))), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean));
+    keepFocus(body, () => body.replaceChildren(...[...runs, ...leftOut, el('div', { class: 'cluster-table-wrap' }, el('table', { class: 'cluster-table' }, el('thead', {}, el('tr', {}, ['Icon', 'Label', 'Colour', 'Environment', 'Pinned', 'Source', ''].map(title => el('th', { text: title })))), el('tbody', {}, rows))), state.contexts.length ? null : info('No clusters found yet. Import a kubeconfig below.')].filter(Boolean)));
   };
   draw();
   const reload = button('↻ Reload', task(async () => { await hooks.reloadContexts(); hooks.openView('clusters'); }), 'compact');

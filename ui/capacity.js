@@ -1,7 +1,7 @@
 // Capacity: one card per node with its requests, usage and pods as tiles, the pods still waiting
 // for a node, and a drain simulator that answers "what if I drain this node?" before you do.
 // The placement logic lives in capacity-core.js; this module only draws it.
-import { state, hooks, el, button, badge, info, page, actions, table, section, readStore, writeStore } from './kit.js';
+import { state, hooks, el, button, badge, info, page, actions, table, section, readStore, writeStore, keepFocus } from './kit.js';
 import { formatCPU, formatBytes, formatPercent } from './format.js';
 import { buildModel, simulateDrain, fragmentation, explainPlacement, rejectionLines, squarify, tileValues, namespaceColors, taintText, nodeCardKey, nodeCardShape } from './capacity-core.js';
 import { drainDialog, selectionFor } from './ops.js';
@@ -213,7 +213,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     if (!changed('legend', [view.highlight, names.map(ns => [ns, counts.get(ns), colorOf(ns)])])) return;
     legend.replaceChildren(...names.map(ns => {
       const on = view.highlight === ns;
-      const node = el('button', { type: 'button', class: `cap-legend-item${on ? ' on' : ''}${view.highlight && !on ? ' dim' : ''}`, 'aria-pressed': String(on), title: on ? 'Show every namespace' : `Highlight ${ns}` }, el('i', { class: 'cap-swatch', style: `--ns:${colorOf(ns)}` }), ns, el('small', { text: String(counts.get(ns)) }));
+      const node = el('button', { type: 'button', class: `cap-legend-item${on ? ' on' : ''}${view.highlight && !on ? ' dim' : ''}`, 'aria-pressed': String(on), 'data-name': ns, title: on ? 'Show every namespace' : `Highlight ${ns}` }, el('i', { class: 'cap-swatch', style: `--ns:${colorOf(ns)}` }), ns, el('small', { text: String(counts.get(ns)) }));
       node.addEventListener('click', () => { view.highlight = on ? '' : ns; draw(); });
       return node;
     }), el('span', { class: 'cap-legend-key' }, el('i', { class: 'cap-swatch problem' }), 'problem pod'));
@@ -347,14 +347,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     colors = namespaceColors([...model.nodes.flatMap(n => n.pods.map(p => p.namespace)), ...model.waiting.map(p => p.namespace)], PALETTE_SIZE);
     for (const name of [...pick.nodes]) if (!model.byName.has(name)) pick.nodes.delete(name);
     simulate();
-    const focused = document.activeElement?.closest?.('.cap-tile')?.dataset.key;
-    summary();
-    drawSimulator();
-    drawLegend();
-    drawCards();
-    drawWaiting();
-    tip.settle();
-    if (focused && document.activeElement?.dataset?.key !== focused) grid.querySelector(`.cap-tile[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    keepFocus(root, () => { summary(); drawSimulator(); drawLegend(); drawCards(); drawWaiting(); tip.settle(); });
     if (changed('notes', [...errors.values()])) notes.replaceChildren(...[...errors.values()].map(message => info(message, 'error')));
   }
   // A capacity picture does not need to follow every pod change: at most one redraw a second.

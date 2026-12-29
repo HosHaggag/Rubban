@@ -4,7 +4,7 @@
 // What names the same row, cell, tab or sidebar entry after its list was drawn again.
 const NAMES = ['key', 'focus', 'tab', 'name', 'id', 'column', 'section', 'resource', 'group', 'addon', 'session'];
 const nameOf = node => { const data = node.dataset || {}; return NAMES.some(name => data[name]) ? JSON.stringify(NAMES.map(name => data[name] || '')) : ''; };
-const CONTROLS = 'button, a[href], input, select, textarea, [tabindex]';
+const CONTROLS = 'button, summary, a[href], input, select, textarea, [tabindex]';
 const focusable = node => Boolean(node?.matches?.(CONTROLS)) && !node.disabled;
 const wordsOf = node => `${node.tagName}|${node.getAttribute('aria-label') || node.textContent.trim()}`;
 
@@ -38,10 +38,16 @@ export function returnTo(node, before = document.activeElement) {
   return () => { const at = spot(); if (!focusable(at)) return false; at.focus({ preventScroll: true }); return true; };
 }
 
-// Draws a part of the page again and leaves the keyboard on what had it there.
+// Draws a part of the page again and leaves the keyboard on what had it there; when its row is gone
+// (Suppress, Close), on the row that took its place.
 export function keepFocus(box, draw) {
   const focused = document.activeElement;
-  const spot = focused && focused !== box && box.contains(focused) ? spotOf(focused) : null;
+  if (!focused || focused === box || !box.contains(focused)) { draw(); return; }
+  const rows = () => [...box.querySelectorAll('[data-key], [data-session]')];
+  const spot = spotOf(focused); const row = focused.closest('[data-key], [data-session]'); const at = rows().indexOf(row);
+  const inRow = row && row !== focused ? [...row.querySelectorAll(CONTROLS)].indexOf(focused) : -1;
   draw();
-  if (spot && !box.contains(document.activeElement)) spot()?.focus({ preventScroll: true });
+  if (box.contains(document.activeElement)) return;
+  const next = () => { const left = at >= 0 ? rows() : []; const taken = left[Math.min(at, left.length - 1)]; return (inRow >= 0 && taken?.querySelectorAll(CONTROLS)[inRow]) || taken; };
+  (spot() || next())?.focus({ preventScroll: true });
 }

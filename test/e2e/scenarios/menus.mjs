@@ -115,6 +115,48 @@ async function helper(page) {
   return { failures, done };
 }
 
+// The keyboard keeps its place: after a sidebar entry, a tab or a dock tab is pressed, after a chosen menu
+// item and its dialog, and around the details of an application and a Helm release.
+async function place(page) {
+  const failures = []; const done = [];
+  const { ui, choose } = menus(page);
+  const focus = () => page.eval(`(() => { const at = document.activeElement; const row = at.closest('tr[data-key], .advisor-row'); return [at.closest('#navigation, #tabbar, #dock-tabs, #drawer, #main, #action-dialog')?.id || at.tagName, row ? (at === row ? 'row ' : at.classList.contains('row-menu') ? 'menu of ' : 'in ') + (row.querySelector('td.name')?.textContent || row.dataset.key) : at.getAttribute('aria-label') || at.textContent.trim().slice(0, 40)].join(': '); })()`);
+  async function check(label, act, wanted) {
+    try { await act(); const now = await ui.until(focus, value => value === wanted, { timeout: 2500 }); if (now !== wanted) throw new Error(`the keyboard is on "${now}", not "${wanted}"`); done.push(label); } catch (error) { failures.push(`[menus] ${label}: ${error.message}`); await page.press('Escape'); }
+  }
+  const on = async (sel, text) => page.eval(`document.querySelector(${JSON.stringify(await ui.find(sel, text))}).focus()`);
+  const enter = (sel, text) => async () => { await on(sel, text); await page.press('Enter'); };
+  const first = () => page.eval(`document.querySelector('#main tbody tr[data-key] td.name').textContent`);
+  const row = (name, sel = '') => page.eval(`[...document.querySelectorAll('#main tr[data-key]')].find(tr => tr.querySelector('td.name').textContent === ${JSON.stringify(name)})${sel ? `.querySelector('${sel}')` : ''}.focus()`);
+
+  await check('a sidebar group', enter('#navigation .nav-group', 'Config'), 'navigation: Config');
+  await check('a sidebar entry', enter('#navigation .nav-item', 'Config Maps'), 'navigation: Config Maps');
+  await check('a tab', async () => { await page.eval(`document.querySelector('#tabbar .tab').focus()`); await page.press('Enter'); await page.waitForFunction(`document.querySelector('#main h1')?.textContent === 'Cluster overview'`); }, `tabbar: ${await page.eval(`document.querySelector('#tabbar .tab').textContent.trim().slice(0, 40)`)}`);
+
+  await ui.openView('Service Accounts'); await page.waitFor('#main tbody td.name');
+  let name = await first();
+  await check('a dialog opened from a row\'s ⋮', async () => { await row(name, '.row-menu'); await page.press('Enter'); await page.waitFor('.popup-menu'); await choose('Kubeconfig'); await page.waitFor('#action-dialog[open]'); await page.press('Escape'); }, `main: menu of ${name}`);
+  await check('details opened from a row\'s menu', async () => { await row(name); await page.press('ContextMenu'); await page.waitFor('.popup-menu'); await choose('Edit'); await ui.drawerShows(name); await page.press('Escape'); }, `main: row ${name}`);
+  await ui.openView('Pods'); await page.waitFor('#main tbody td.name'); name = await first();
+  await check('an item that opens nothing on the page', async () => { await row(name); await page.press('ContextMenu'); await page.waitFor('.popup-menu'); await choose('Logs'); await page.waitFor('#dock-tabs .dock-tab'); }, `main: row ${name}`);
+  await check('a dock tab', async () => { await page.focus('#dock-tabs .dock-tab'); await page.press('Enter'); }, `dock-tabs: ${await page.eval(`document.querySelector('#dock-tabs .dock-tab').textContent.trim().slice(0, 40)`)}`);
+  await page.click('#dock-close');
+  for (const view of ['Applications', 'Releases']) {
+    await ui.openView(view); await page.waitFor('#main tbody td.name'); name = await first();
+    await check(`${view}: Enter moves it into the details`, async () => { await row(name); await page.press('Enter'); }, `drawer: ${name}`);
+    await check(`${view}: Escape gives it back to the row`, () => page.press('Escape'), `main: row ${name}`);
+  }
+  await ui.openView('Advisor'); await page.waitFor('#main .advisor-chips .chip-button');
+  await check('a filter chip of Advisor', async () => { await page.focus('#main .advisor-chips .chip-button'); await page.press('Enter'); }, `main: ${await page.eval(`document.querySelector('#main .advisor-chips .chip-button').textContent`)}`);
+  await ui.openView('Capacity'); await page.waitFor('#main .cap-node input[type=checkbox]');
+  const pick = await page.eval(`document.querySelector('#main .cap-node input[type=checkbox]').getAttribute('aria-label')`);
+  await check('a node picked in Capacity', async () => { await page.focus('#main .cap-node input[type=checkbox]'); await page.press('Space'); }, `main: ${pick}`);
+  await ui.openView('Clusters'); await page.waitFor('#main .cluster-table input[type=checkbox]');
+  await check('the pin of Clusters', async () => { await page.focus('#main .cluster-table input[type=checkbox]'); await page.press('Space'); }, `main: Pin fakeapi`);
+  await page.press('Space');
+  return { failures, done };
+}
+
 async function run(page) {
   const failures = []; const done = [];
   const ui = drive(page);
@@ -145,4 +187,4 @@ async function run(page) {
   return { failures, done };
 }
 
-export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', clusters: 2, run }];
+export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', clusters: 2, run }];
