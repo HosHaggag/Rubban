@@ -12,7 +12,8 @@
 
   // ---- Cookies -------------------------------------------------------------------------------
   // Every console is on 127.0.0.1, where all ports share one cookie jar. The proxy gives this
-  // console's cookies a prefix there and takes it off again; its scripts get the same here.
+  // console's cookies a prefix there and takes it off again; its scripts get the same here. It is for
+  // pages that mean no harm: one that looks for the jar finds it.
   const jar = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie') || Object.getOwnPropertyDescriptor(HTMLDocument.prototype, 'cookie');
   Object.defineProperty(document, 'cookie', {
     configurable: true,

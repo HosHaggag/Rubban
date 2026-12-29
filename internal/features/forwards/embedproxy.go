@@ -41,7 +41,10 @@ import (
 //   - no other page may use it: every console is on 127.0.0.1, one site for the browser, so what a
 //     page of another console sends is refused like what a page of another site sends;
 //   - its cookies are its own: 127.0.0.1 has one cookie jar for all ports, so each console's cookies
-//     carry its port in their name there, and it neither sees nor overwrites another console's;
+//     carry its port in their name there, and it is sent no others. This keeps consoles out of each
+//     other's way and is no wall: the scripts of a hostile page reach the whole jar (bridge.js
+//     shadows document.cookie, not the accessor behind it), and a request to any other port of
+//     127.0.0.1 that leads to its server, a plain port forward for one, takes the whole jar along;
 //   - a console without a sign-in passes on only what the catalog says is safe (ReadOnly, Paths);
 //   - a small bridge script (bridge.js) runs in the console's page before the page's own scripts. When
 //     the console shows its sign-in form it asks the proxy for the login, with a token only that
