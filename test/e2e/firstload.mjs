@@ -12,7 +12,7 @@ export async function smokeFirstLoad(page) {
   await page.eval(`(() => {
     const t = window.__firstLoad = { start: performance.now(), loading: [] };
     new MutationObserver(() => {
-      const main = document.querySelector('#main'); if (!main) return;
+      const main = document.querySelector('#main'); if (main?.querySelector('h1')?.textContent !== 'Pods') return; // the Overview, in front for a moment longer, has tables too
       const count = main.querySelector('.table-count')?.innerText || '';
       const now = performance.now();
       if (!t.firstRow && main.querySelector('tbody tr[data-key]')) t.firstRow = now;
