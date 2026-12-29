@@ -119,6 +119,25 @@ async function run(page, { url, apiUrl }) {
     await page.eval('clearInterval(window.__stream)');
   });
 
+  await step('the matches shown are those of the tab in front', async () => {
+    const marks = () => page.eval(`(() => { const output = ${OUTPUT}; const count = name => { const all = [...(CSS.highlights.get(name) || [])]; return [all.filter(r => output.contains(r.startContainer)).length, all.length]; }; return { match: count('rubban-log-match'), current: count('rubban-log-current'), text: document.querySelector('${DOCK} .dock-search-count').textContent }; })()`);
+    const find = async text => { await page.type(`${DOCK} input[aria-label="Search logs"]`, text, { clear: true }); await sleep(300); };
+    const tab = async back => { const n = await page.count('#dock-tabs .dock-tab'); await page.click(`#dock-tabs .dock-tab:nth-child(${n - back}) .dock-tab-title`); await sleep(200); };
+    await openLogs(page, POD); await takeOver(page);
+    await page.eval(`(() => { window.__first = window.__feed; __first('apple 1\\napple 2\\n'); })()`); await find('apple');
+    await openLogs(page, { ...POD, pod: 'app-3-7c66c444db-00003', namespace: 'ns-03', containers: ['app-3'] }); await takeOver(page);
+    await page.eval(`__feed('pear 1\\npear 2\\npear 3\\n')`); await find('pear');
+    await page.eval(`__first('apple 3\\n')`); await sleep(700); // the hidden tab searches again
+    let seen = await marks();
+    if (seen.match.join() !== '3,3' || seen.current.join() !== '1,1') fail(`a line in the hidden tab takes the marks away: ${JSON.stringify(seen)}`);
+    await tab(1); seen = await marks();
+    if (seen.match.join() !== '3,3' || seen.current.join() !== '1,1' || !/ \/ 3$/.test(seen.text)) fail(`back on the first tab its matches are not marked: ${JSON.stringify(seen)}`);
+    await tab(0);
+    await page.click(`#dock-tabs .dock-tab:nth-child(${await page.count('#dock-tabs .dock-tab') - 1}) .dock-tab-close`); await sleep(200);
+    seen = await marks();
+    if (seen.match.join() !== '3,3') fail(`closing the hidden tab takes the marks away: ${JSON.stringify(seen)}`);
+  });
+
   return { failures, done };
 }
 

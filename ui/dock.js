@@ -150,24 +150,34 @@ export function openLogs(target) {
   const searchCount = el('span', { class: 'dock-search-count' });
   let matches = []; let matchIndex = -1;
   const highlightSupported = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
+  // The marks of the search (or of Go to time) are registered under names the whole page shares, so they
+  // are those of the tab in front: a hidden tab keeps its count only, and marks its matches when it is shown.
+  let marks = {}; let matchLength = 0;
+  function showMarks() {
+    if (!highlightSupported || session !== active) return;
+    highlightOwner = session;
+    for (const name of ['rubban-log-match', 'rubban-log-current']) if (marks[name]) CSS.highlights.set(name, marks[name]); else CSS.highlights.delete(name);
+  }
+  function markMatches() {
+    const ranges = matches.map(start => rangeOf(start, start + matchLength));
+    // Above the pod and ANSI colours, which use the default priority 0.
+    marks = { 'rubban-log-match': Object.assign(new Highlight(...ranges), { priority: 1 }), 'rubban-log-current': Object.assign(new Highlight(ranges[matchIndex]), { priority: 2 }) };
+    showMarks();
+    return ranges[matchIndex];
+  }
   function search(step = 0) {
     const needle = searchInput.value;
-    if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } }
-    if (!needle) { matches = []; matchIndex = -1; searchCount.textContent = ''; return; }
+    marks = {};
+    if (!needle) { matches = []; matchIndex = -1; searchCount.textContent = ''; showMarks(); return; }
     const text = allText();
     const lower = text.toLowerCase(); const query = needle.toLowerCase();
     const found = []; let at = lower.indexOf(query);
     while (at >= 0 && found.length < 5000) { found.push(at); at = lower.indexOf(query, at + query.length); }
-    matches = found;
-    if (!found.length) { searchCount.textContent = 'No matches'; matchIndex = -1; return; }
+    matches = found; matchLength = query.length;
+    if (!found.length) { searchCount.textContent = 'No matches'; matchIndex = -1; showMarks(); return; }
     matchIndex = step === 0 && matchIndex < 0 ? found.length - 1 : (matchIndex + step + found.length) % found.length;
-    if (highlightSupported) {
-      const ranges = found.map(start => rangeOf(start, start + query.length));
-      highlightOwner = session;
-      // Above the pod and ANSI colours, which use the default priority 0.
-      CSS.highlights.set('rubban-log-match', Object.assign(new Highlight(...ranges), { priority: 1 }));
-      CSS.highlights.set('rubban-log-current', Object.assign(new Highlight(ranges[matchIndex]), { priority: 2 }));
-      const rect = ranges[matchIndex].getBoundingClientRect(); const box = output.getBoundingClientRect();
+    if (highlightSupported && session === active) {
+      const rect = markMatches().getBoundingClientRect(); const box = output.getBoundingClientRect();
       if (rect.top < box.top || rect.bottom > box.bottom) { options.follow = false; followToggle.querySelector('input').checked = false; output.scrollTop += rect.top - box.top - box.height / 2; }
     }
     searchCount.textContent = `${matchIndex + 1} / ${found.length}${found.length >= 5000 ? '+' : ''}`;
@@ -301,7 +311,7 @@ export function openLogs(target) {
         if (found.start === undefined) return found.newest ? `No line at or after ${value.trim()}; the newest is ${new Date(found.newest).toLocaleTimeString('en-GB')}.` : 'No line here has a timestamp yet.';
         options.follow = false; followToggle.querySelector('input').checked = false;
         const range = rangeOf(found.start, found.end);
-        if (highlightSupported) { highlightOwner = session; CSS.highlights.delete('rubban-log-match'); CSS.highlights.set('rubban-log-current', Object.assign(new Highlight(range), { priority: 2 })); }
+        if (highlightSupported) { marks = { 'rubban-log-current': Object.assign(new Highlight(range), { priority: 2 }) }; showMarks(); }
         const rect = range.getBoundingClientRect(); const box = output.getBoundingClientRect();
         output.scrollTop += rect.top - box.top - box.height / 3;
         return null;
@@ -390,8 +400,8 @@ export function openLogs(target) {
   }
   containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', () => { if (sinceSelect.value === 'custom') askSince(); else { sinceBefore = sinceSelect.value; connect(); } }); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
   const session = { kind: 'logs', context: target.context, title: target.title || `${target.pod}${options.container && options.container !== '*' ? ` · ${options.container}` : ''}`, root,
-    dispose: () => { socket?.close(); socket = null; clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); ansiHighlights.forEach((_, style) => CSS.highlights.delete(`rubban-ansi-${style}`)); podOwner = null; } } },
-    copy: () => window.getSelection()?.toString() || allText(), onShow: () => { registerPodHighlights(); if (options.follow) output.scrollTop = output.scrollHeight; } };
+    dispose: () => { socket?.close(); socket = null; clearTimeout(researchTimer); clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); ansiHighlights.forEach((_, style) => CSS.highlights.delete(`rubban-ansi-${style}`)); podOwner = null; } } },
+    copy: () => window.getSelection()?.toString() || allText(), onShow: () => { registerPodHighlights(); if (highlightSupported && matches.length && matchIndex >= 0 && !marks['rubban-log-current']) markMatches(); else showMarks(); if (options.follow) output.scrollTop = output.scrollHeight; } };
   add(session);
   registerPodHighlights();
   options.tail = tailSelect.value;
