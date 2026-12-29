@@ -50,6 +50,15 @@ var (
 	manifestSplitRE  = regexp.MustCompile(`(?m)^---[ \t]*$`)
 )
 
+// Helm gives each hook of a chart five minutes (its --timeout, on Helm 3 and 4) and marks the release
+// failed when one takes longer. Stopping helm from outside before it gets there leaves the release
+// pending where helm cannot be asked to stop (Windows), and Helm then refuses the next upgrade. So the
+// limit on a command that runs hooks leaves room for many of them: it only ends a helm that hangs.
+const (
+	repositoryLimit = 5 * time.Minute
+	releaseLimit    = time.Hour
+)
+
 var helmActions = map[string]bool{"install": true, "upgrade": true, "uninstall": true, "repo-add": true, "repo-update": true, "repo-remove": true, "rollback": true}
 
 func routeHelmList(h server.Helm, q *server.Request) (any, error) {
@@ -336,6 +345,7 @@ func helmMutation(h server.Helm, q *server.Request) (any, error) {
 	}
 	var args []string
 	var input string
+	limit := repositoryLimit
 	switch action {
 	case "repo-add":
 		repo, err := validate.Name(body["repo"], "repository name")
@@ -371,6 +381,7 @@ func helmMutation(h server.Helm, q *server.Request) (any, error) {
 			args = append(args, repo)
 		}
 	default:
+		limit = releaseLimit
 		kubeContext, err := validate.Text(body["context"], "context")
 		if err != nil {
 			return nil, err
@@ -427,8 +438,11 @@ func helmMutation(h server.Helm, q *server.Request) (any, error) {
 			input = text
 		}
 	}
-	res, err := h.Helm(q.Ctx, args, server.RunOptions{Input: input, Timeout: 300 * time.Second})
+	res, err := h.Helm(q.Ctx, args, server.RunOptions{Input: input, Timeout: limit})
 	if err != nil {
+		if limit == releaseLimit && apierr.StatusOf(err) == 504 {
+			return nil, apierr.New("Helm was still working after an hour and was stopped. The release may be left pending, and Helm then refuses to upgrade it (“another operation is in progress”) until you roll it back, or uninstall it if this was its first install.", 504)
+		}
 		return nil, err
 	}
 	return kobj.Obj{"output": res.Stdout + res.Stderr}, nil

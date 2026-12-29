@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/HosHaggag/rubban/internal/features/helm"
 	"github.com/HosHaggag/rubban/internal/server"
@@ -260,7 +261,7 @@ func TestHelmMutationsValidateActionsAndSendValuesOnStdin(t *testing.T) {
 	if !reflect.DeepEqual(last.Args, []string{"upgrade", "web", "stable/web", "--kube-context=dev", "--namespace=apps", "--version=1.2.3", "--reset-values", "--values=-"}) {
 		t.Fatalf("args %v", last.Args)
 	}
-	if last.Opts.Input != values || last.Opts.Timeout.Seconds() != 300 || last.Command != "test-helm" {
+	if last.Opts.Input != values || last.Command != "test-helm" {
 		t.Fatalf("opts %+v", last)
 	}
 	for name, body := range map[string]map[string]any{
@@ -333,6 +334,30 @@ func TestHelmUpgradeReplacesTheValuesItIsGivenEvenWithNone(t *testing.T) {
 	x.Post("/api/helm", map[string]any{"action": "install", "context": "dev", "name": "web", "chart": "stable/web", "values": ""})
 	if args := x.Last().Args; servertest.HasArg(args, "--reset-values") {
 		t.Errorf("install has no such flag: %v", args)
+	}
+}
+
+// Helm gives each hook of a chart five minutes. Stopped before that, it is stopped in the middle: on
+// Windows, where it cannot be asked to stop, the release stays pending and refuses the next upgrade. So
+// Rubban waits long enough for several hooks and leaves the giving up to Helm.
+func TestHelmIsNotStoppedBeforeItsOwnHookLimit(t *testing.T) {
+	const hookLimit = 5 * time.Minute
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stdout: "ok"} })
+	for _, body := range []map[string]any{
+		{"action": "install", "chart": "stable/web"}, {"action": "upgrade", "chart": "stable/web"},
+		{"action": "rollback", "revision": 2}, {"action": "uninstall"},
+	} {
+		body["context"], body["namespace"], body["name"] = "dev", "apps", "web"
+		if r := x.Post("/api/helm", body); r.Status != 200 {
+			t.Fatalf("%v: %d %s", body["action"], r.Status, r.Raw)
+		}
+		if limit := x.Last().Opts.Timeout; limit < 6*hookLimit {
+			t.Errorf("%v is stopped after %v; one hook may take %v", body["action"], limit, hookLimit)
+		}
+	}
+	x.Post("/api/helm", map[string]any{"action": "repo-update"})
+	if limit := x.Last().Opts.Timeout; limit != hookLimit {
+		t.Errorf("a repository update runs no hooks: %v", limit)
 	}
 }
 

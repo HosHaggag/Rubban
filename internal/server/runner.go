@@ -21,11 +21,12 @@ import (
 const (
 	outputLimit     = 12 * 1024 * 1024
 	listOutputLimit = 64 * 1024 * 1024
+	maxTimeout      = time.Hour
 )
 
 // RunOptions configures one command invocation.
 type RunOptions struct {
-	Timeout   time.Duration // default 60 s, max 600 s
+	Timeout   time.Duration // default 60 s, max 1 h
 	MaxBytes  int           // combined stdout+stderr cap, default 12 MiB, max 64 MiB
 	AllowExit []int         // default {0}
 	Input     string        // written to stdin, which is then closed
@@ -173,7 +174,7 @@ func (b *Backend) Run(ctx context.Context, command string, args []string, opts R
 	if opts.Timeout <= 0 {
 		opts.Timeout = 60 * time.Second
 	}
-	if opts.Timeout > 600*time.Second {
+	if opts.Timeout > maxTimeout {
 		return Result{}, apierr.Bad("Invalid process timeout")
 	}
 	if opts.MaxBytes <= 0 {
