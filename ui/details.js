@@ -539,15 +539,17 @@ function configMapOverview(selected) {
     // with that; what would be typed until then would be lost, so the fields wait.
     const fields = [...rows.querySelectorAll('input, textarea')];
     for (const field of fields) field.readOnly = true;
+    add.disabled = true;
     try {
       const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data } });
       toast(result.output || 'ConfigMap updated.'); hooks.afterMutation?.();
       await selected.reload?.();
-    } finally { for (const field of fields) field.readOnly = false; }
+    } finally { for (const field of fields) field.readOnly = false; add.disabled = false; }
   }), 'primary compact');
+  const add = button('Add key', () => addRow('', '', true), 'compact');
   const binary = Object.entries(cm.binaryData || {});
   return [
-    section(`Data (${Object.keys(cm.data || {}).length})`, el('div', {}, rows, el('div', { class: 'form-actions' }, button('Add key', () => addRow('', '', true), 'compact'), save))),
+    section(`Data (${Object.keys(cm.data || {}).length})`, el('div', {}, rows, el('div', { class: 'form-actions' }, add, save))),
     binary.length ? section(`Binary data (${binary.length})`, simpleTable(binary, [['Key', ([k]) => k], ['Size', ([, v]) => formatBytes(Math.floor((v.length * 3) / 4))]])) : '',
     cm.immutable ? info('This ConfigMap is immutable; its data cannot be changed.', 'warn') : '',
   ];

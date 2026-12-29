@@ -30,6 +30,7 @@ function details(resource, object) {
     if (path === '/api/resource') { const answer = copy(cluster.object); cluster.between?.(); return answer; }
     if (path === '/api/secret-data') return { data: copy(cluster.object.data) };
     if (path === '/api/patch') {
+      cluster.saving?.();
       const { metadata = {}, ...rest } = copy(body.patch);
       if (metadata.resourceVersion && metadata.resourceVersion !== cluster.object.metadata.resourceVersion) throw Object.assign(new Error('the object has been modified; please apply your changes to the latest version and try again'), { status: 502 });
       cluster.write(rest);
@@ -136,6 +137,15 @@ test('text typed for a new ConfigMap key without a name is not dropped by a save
   assert.deepEqual(page.data(), { LOG_LEVEL: 'info' }, 'nothing is saved until the key has a name');
   assert.match(said().at(-1), /name/);
   assert.equal(page.rows()[''], 'on');
+});
+
+test('while a ConfigMap saves nothing can be typed or added that the saved data would then replace', async () => {
+  const page = configMap({ LOG_LEVEL: 'info' });
+  const nodes = () => [...page.view.root.walk()]; const add = () => nodes().find(node => node.tagName === 'BUTTON' && textOf(node) === 'Add key');
+  const seen = []; page.cluster.saving = () => seen.push(Boolean(add().disabled));
+  page.type('LOG_LEVEL', 'debug'); await page.click('Save changes');
+  assert.deepEqual(seen, [true]);
+  assert.ok(!add().disabled, 'afterwards it can');
 });
 
 test('a Secret value rolled back to what it was before the last save is saved', async () => {
