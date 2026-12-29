@@ -92,7 +92,8 @@ test('probes: missing ones and ones aimed at an undeclared port', () => {
   const wrong = findingOf(result, 'probe-port-unknown');
   assert.deepEqual(wrong.containers, ['notifications', 'named']); // a container without declared ports is not judged by number
   assert.match(wrong.detail, /notifications: readiness → 9999/);
-  assert.deepEqual(wrong.patch.spec.template.spec.containers, [{ name: 'notifications', readinessProbe: { tcpSocket: { port: 8080 } } }, { name: 'named', livenessProbe: { httpGet: { port: 8080 } } }]);
+  // A name nobody declares can only be wrong; the number may be the port the application listens on.
+  assert.deepEqual(wrong.patch.spec.template.spec.containers, [{ name: 'named', livenessProbe: { httpGet: { port: 8080 } } }]);
   assert.deepEqual(findingOf(result, 'readiness-missing').containers, ['bare']);
   assert.deepEqual(findingOf(result, 'liveness-missing').containers, ['bare']);
   // No port to probe: no patch.
@@ -100,6 +101,37 @@ test('probes: missing ones and ones aimed at an undeclared port', () => {
   // Jobs are not expected to have probes.
   const job = { metadata: { name: 'once', namespace: 'shop' }, spec: { ttlSecondsAfterFinished: 60, template: { spec: goodPod({ containers: [goodContainer('x', { readinessProbe: undefined, livenessProbe: undefined })] }) } } };
   assert.deepEqual(ruleIds(analyze(baseObjects({ jobs: [job] }))), []);
+});
+
+// Declaring a port is optional in Kubernetes. A kubebuilder operator answers its probes on 8081 and
+// declares the 9443 of its webhook.
+test('a probe on a port number the container does not declare is reported only while no pod is ready, and without a patch', () => {
+  const pod = goodPod({ containers: [goodContainer('manager', { ports: [{ name: 'webhook-server', containerPort: 9443 }], readinessProbe: { httpGet: { path: '/readyz', port: 8081 } }, livenessProbe: { httpGet: { path: '/healthz', port: 8081 } } })] });
+  const found = (resource, item) => findingOf(analyze(baseObjects({ [resource]: [item] })), 'probe-port-unknown');
+  const operator = (status, replicas = 2) => ({ ...deployment('operator', { replicas, pod }), status });
+  assert.equal(found('deployments', operator({ replicas: 2, readyReplicas: 2 })), undefined, 'the probes work');
+  assert.equal(found('deployments', operator({ replicas: 2, readyReplicas: 1 })), undefined, 'one ready pod proves the port');
+  assert.equal(found('deployments', operator({}, 0)), undefined, 'scaled to zero: nobody can tell');
+  assert.equal(found('daemonsets', { ...deployment('agent', { pod }), status: { desiredNumberScheduled: 3, numberReady: 3 } }), undefined);
+  const down = found('deployments', operator({ replicas: 2, unavailableReplicas: 2 }));
+  assert.equal(down.detail, 'manager: readiness → 8081, liveness → 8081 (declared: 9443)');
+  assert.equal(down.patch, undefined, 'httpGet on the TLS port of the webhook would never succeed');
+  assert.ok(found('daemonsets', { ...deployment('agent', { pod }), status: { desiredNumberScheduled: 3, numberReady: 0 } }));
+  // A port name is looked up in the declared ports, so one that is missing never works.
+  const named = goodPod({ containers: [goodContainer('app', { readinessProbe: { httpGet: { path: '/', port: 'metrics' } } })] });
+  assert.ok(found('deployments', { ...deployment('named', { pod: named }), status: { replicas: 2, readyReplicas: 2 } }));
+});
+
+test('the readiness fix opens a TCP connection, so it takes a TCP port and leaves out a container that has none', () => {
+  const missing = (name, ports) => goodContainer(name, { readinessProbe: undefined, ports });
+  const pod = goodPod({ containers: [
+    missing('jaeger-agent', [{ containerPort: 6831, protocol: 'UDP' }, { containerPort: 5778, protocol: 'TCP' }]),
+    missing('dns', [{ containerPort: 53, protocol: 'UDP' }, { containerPort: 8181 }]),
+    missing('statsd', [{ containerPort: 8125, protocol: 'UDP' }]),
+  ] });
+  const finding = findingOf(analyze(baseObjects({ deployments: [deployment('d', { pod })] })), 'readiness-missing');
+  assert.deepEqual(finding.containers, ['jaeger-agent', 'dns', 'statsd']);
+  assert.deepEqual(finding.patch.spec.template.spec.containers.map(c => [c.name, c.readinessProbe.tcpSocket.port]), [['jaeger-agent', 5778], ['dns', 8181]]);
 });
 
 test('image tags', () => {

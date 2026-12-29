@@ -216,6 +216,16 @@ function spreadPatch(s, topologyKey) {
 
 const probeKinds = ['readinessProbe', 'livenessProbe', 'startupProbe'];
 const probePort = probe => probe?.httpGet?.port ?? probe?.tcpSocket?.port ?? probe?.grpc?.port;
+// The first port a container declares that a probe can connect to: probes speak TCP.
+const tcpPort = container => list(container.ports).find(p => (p.protocol || 'TCP') === 'TCP')?.containerPort;
+const isPortName = port => typeof port === 'string' && !/^\d+$/.test(port);
+// No pod of a workload that should have some is ready.
+function noneReady(s) {
+  if (s.resource === 'pods') return !isReady(s.item);
+  const status = s.item.status || {};
+  const wanted = s.resource === 'daemonsets' ? status.desiredNumberScheduled : s.item.spec?.replicas ?? 1;
+  return LONG_RUNNING.has(s.resource) && wanted > 0 && !((status.readyReplicas ?? status.numberReady) > 0);
+}
 const imageTag = image => {
   const value = String(image || '');
   if (value.includes('@')) return { digest: true, tag: '' };
@@ -228,12 +238,12 @@ export const RULES = [
   // Reliability
   { id: 'readiness-missing', category: 'Reliability', severity: 'warning', title: 'No readiness probe', scope: 'workload',
     why: 'Without a readiness probe a pod receives traffic as soon as its process starts, before it can answer, and keeps receiving it when it stops answering.',
-    fix: 'Add a readiness probe that checks the endpoint the container serves. The suggested patch probes the first declared port over TCP; an HTTP health path is better when the app has one. A declared port is not always one the container listens on: if it does not, the new pods never become ready and the rollout stops at them while the remaining old pods keep serving (Roll back undoes it).',
+    fix: 'Add a readiness probe that checks the endpoint the container serves. The suggested patch opens a connection to the first TCP port the container declares; an HTTP health path is better when the app has one. A declared port is not always one the container listens on: if it does not, the new pods never become ready and the rollout stops at them while the remaining old pods keep serving (Roll back undoes it).',
     applies: s => LONG_RUNNING.has(s.resource),
     check: s => {
       const missing = servingContainers(s.pod).filter(c => !c.readinessProbe);
       if (!missing.length) return null;
-      return { detail: `Missing in ${names(missing)}`, containers: missing.map(c => c.name), patch: s.patchable ? containerPatch(s, missing, c => (c.ports?.[0]?.containerPort ? { readinessProbe: { tcpSocket: { port: c.ports[0].containerPort }, periodSeconds: 10 } } : null)) : undefined };
+      return { detail: `Missing in ${names(missing)}`, containers: missing.map(c => c.name), patch: s.patchable ? containerPatch(s, missing, c => (tcpPort(c) ? { readinessProbe: { tcpSocket: { port: tcpPort(c) }, periodSeconds: 10 } } : null)) : undefined };
     } },
   { id: 'liveness-missing', category: 'Reliability', severity: 'info', title: 'No liveness probe', scope: 'workload',
     why: 'A container that hangs without exiting is never restarted unless a liveness probe notices.',
@@ -253,8 +263,8 @@ export const RULES = [
       return { ...result, fix: parts.join(' '), patch: containerPatch(s, covered, c => ({ livenessProbe: { tcpSocket: { port: proven(c) }, periodSeconds: 20, failureThreshold: 3 }, ...(c.startupProbe ? {} : { startupProbe: { tcpSocket: { port: proven(c) }, periodSeconds: 10, failureThreshold: 30 } }) })) };
     } },
   { id: 'probe-port-unknown', category: 'Reliability', severity: 'warning', title: 'Probe checks a port the container does not declare', scope: 'workload',
-    why: 'A probe aimed at the wrong port never succeeds: a readiness probe keeps the pod out of its Service for good, a liveness probe restarts it in a loop.',
-    fix: 'Point the probe at a port the container listens on. When the container declares a single port, the suggested patch uses it.',
+    why: 'A probe aimed at the wrong port never succeeds: a readiness probe keeps the pod out of its Service for good, a liveness probe restarts it in a loop. A port name must be one the container declares. A port number need not be declared, so one that is not is reported only while no pod is ready.',
+    fix: 'Point the probe at a port the container listens on. For a port name, the suggested patch uses the port of a container that declares a single one. A number is for you to check: the application may well listen on a port the container does not declare.',
     applies: s => list(s.pod.containers).length > 0,
     check: s => {
       const wrong = []; const details = [];
@@ -263,17 +273,18 @@ export const RULES = [
         const bad = probeKinds.filter(kind => {
           const port = probePort(c[kind]);
           if (port === undefined) return false;
-          if (typeof port === 'string' && !/^\d+$/.test(port)) return !ports.some(p => p.name === port);
-          return ports.length > 0 && !ports.some(p => p.containerPort === Number(port));
+          if (isPortName(port)) return !ports.some(p => p.name === port);
+          return ports.length > 0 && !ports.some(p => p.containerPort === Number(port)) && noneReady(s);
         });
         if (bad.length) { wrong.push({ ...c, bad }); details.push(`${c.name}: ${bad.map(kind => `${kind.replace('Probe', '')} → ${probePort(c[kind])}`).join(', ')}`); }
       }
       if (!wrong.length) return null;
       return { detail: `${details.join('; ')} (declared: ${wrong.map(c => list(c.ports).map(p => p.containerPort).join(', ') || 'none').join(' / ')})`, containers: wrong.map(c => c.name),
         patch: s.patchable ? containerPatch(s, wrong, c => {
-          if (list(c.ports).length !== 1) return null;
-          const port = c.ports[0].containerPort; const body = {};
-          for (const kind of c.bad) body[kind] = c[kind].httpGet ? { httpGet: { port } } : c[kind].grpc ? { grpc: { port } } : { tcpSocket: { port } };
+          const byName = c.bad.filter(kind => isPortName(probePort(c[kind])));
+          const port = tcpPort(c); const body = {};
+          if (list(c.ports).length !== 1 || !port || !byName.length) return null;
+          for (const kind of byName) body[kind] = c[kind].httpGet ? { httpGet: { port } } : c[kind].grpc ? { grpc: { port } } : { tcpSocket: { port } };
           return body;
         }) : undefined };
     } },
