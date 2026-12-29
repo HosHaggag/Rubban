@@ -325,6 +325,23 @@ async function run(page, { url, apiUrl, stack }) {
     if ((await shown()).origin !== origin) fail('the console is at another address after its port forward was stopped');
   });
 
+  await step('Close in one window leaves the console of another window alone', async () => {
+    const other = await page.b.newPage();
+    try {
+      await other.goto(url); await other.waitForFunction(`document.documentElement.dataset.ready === 'true'`, { timeout: 20000 });
+      const there = () => other.eval(`document.querySelector('.console-status')?.textContent || ''`);
+      const ready = async () => { const now = await until(there, text => text === `Signed in as ${ORDERS.user}`, { timeout: 20000 }); if (now !== `Signed in as ${ORDERS.user}`) throw new Error(`the other window says "${now}"`); };
+      await ready();
+      await other.eval(`[...document.querySelectorAll('.console-bar button')].find(node => node.textContent === '✕ Close').click()`);
+      await sleep(1500);
+      if (!(await forwards()).some(f => f.name === 'orders-mq')) fail('its port forward was stopped');
+      await says(`Signed in as ${ORDERS.user}`); await inside(`document.querySelector('#main h1')?.textContent === 'Queue orders'`);
+      // A window that ends without closing its console holds nothing any more.
+      await other.goto(url); await other.waitForFunction(`document.documentElement.dataset.ready === 'true'`, { timeout: 20000 });
+      await other.click(await drive(other).addonEntry('rabbitmq', 'rabbitmq')); await until(there, text => /Signed in/.test(text), { timeout: 20000 });
+    } finally { await other.goto('about:blank'); }
+  });
+
   await step('Close ends the console and its port forward', async () => {
     const before = (await forwards()).length;
     await click('.console-bar button', '✕ Close');

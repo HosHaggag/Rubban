@@ -114,6 +114,7 @@ async function load(entry, { fresh = false } = {}) {
     entry.opened = opened; entry.openedAt = Date.now();
     entry.origin = originFor(opened, location.hostname);
     entry.port = Number(new URL(entry.origin).port);
+    hold(entry);
     Object.assign(entry, { phase: '', fresh, told: undefined });
     // A console whose page starts elsewhere than at "/" says so when it is opened.
     entry.place ||= opened.path || entry.instance.path || '';
@@ -130,7 +131,22 @@ async function load(entry, { fresh = false } = {}) {
   changed(entry);
 }
 
-const release = port => api(`/api/consoles/${port}`, { method: 'DELETE' }).catch(() => { /* It is closed already, or Rubban is. */ }).finally(() => hooks.forwardsChanged?.());
+// The server has one console for all windows on it. Each window that shows it holds a lock the others
+// can see, which the browser lets go of when the window ends; the last one to let go closes the console.
+const lockOf = port => `rubban.console.${port}`;
+function hold(entry) {
+  if (entry.held?.port === entry.port || !navigator.locks) return;
+  entry.held?.letGo();
+  let end; const until = new Promise(resolve => { end = resolve; });
+  const over = navigator.locks.request(lockOf(entry.port), { mode: 'shared' }, () => until).catch(() => {});
+  entry.held = { port: entry.port, letGo() { end(); return over; } };
+}
+async function release(port, held) {
+  const close = () => api(`/api/consoles/${port}`, { method: 'DELETE' }).catch(() => { /* It is closed already, or Rubban is. */ });
+  await held?.letGo();
+  await (navigator.locks ? navigator.locks.request(lockOf(port), { ifAvailable: true }, lock => (lock ? close() : null)) : close());
+  hooks.forwardsChanged?.();
+}
 
 function closeConsole(entry) {
   entry.closed = true;
@@ -138,7 +154,7 @@ function closeConsole(entry) {
   if (front === entry) leaveConsoles();
   entry.box.remove();
   if (!entry.opened) return; // still opening: closed when it is open
-  const request = release(entry.port).finally(() => { if (closing.get(entry.key) === request) closing.delete(entry.key); });
+  const request = release(entry.port, entry.held).finally(() => { if (closing.get(entry.key) === request) closing.delete(entry.key); });
   closing.set(entry.key, request);
 }
 // Closes every console of a cluster, or of one kind in it, except the one on screen. Their tunnels go
