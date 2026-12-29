@@ -74,8 +74,8 @@ EOF
 
 note "gitleaks (working tree, then history)"
 need gitleaks github.com/zricethezav/gitleaks/v8@latest && {
-  gitleaks dir --no-banner --redact --report-format json --report-path "$out/gitleaks-tree.json" . 2>&1 | tail -1 || status=1
-  gitleaks git --no-banner --redact --report-format json --report-path "$out/gitleaks-history.json" . 2>&1 | tail -1 || status=1
+  gitleaks dir --no-banner --redact --report-format json --report-path "$out/gitleaks-tree.json" . 2>&1 | tail -1; [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+  gitleaks git --no-banner --redact --report-format json --report-path "$out/gitleaks-history.json" . 2>&1 | tail -1; [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 }
 
 note "trivy (first run downloads a ~130 MB database)"
