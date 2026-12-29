@@ -107,7 +107,6 @@
 .topo-key-dots i{width:7px;height:7px;border-radius:50%;background:var(--good)}
 .topo-key-dots i.warn{background:var(--warn)}
 .topo-key-dots i.bad{background:var(--bad)}
-@media (max-width:1400px){
 /* Namespace chooser */
 .topo-ns-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
 .topo-ns-card{--topo-accent:var(--line-strong)}
