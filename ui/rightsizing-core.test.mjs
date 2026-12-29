@@ -111,6 +111,39 @@ test('the session store uses the p95 once there are enough samples and forgets o
   assert.equal(store.forWorkload('c', 'ns', 'StatefulSet', 'web').size, 0);
 });
 
+// One refresh of `pods` pods of the Deployment api in namespace shop, all using `cpu`.
+const refreshOf = (pods, stamp, cpu) => new Map(Array.from({ length: pods }, (_, i) => [`shop/api-7d9f8c6b5-${String(i).padStart(5, '0')}`, { timestamp: stamp, containers: new Map([['app', { cpu: typeof cpu === 'function' ? cpu(i) : cpu, memory: 50 * Mi }]]) }]));
+
+test('a workload with hundreds of thousands of samples is still summarised', () => {
+  const store = createSampleStore();
+  // 300 replicas for 1,000 refreshes, four hours: a call that took every sample as an argument threw.
+  for (let r = 0; r < 1000; r++) store.add('c', refreshOf(300, `t${r}`, i => ((i * 7 + r) % 1000) / 1000), r * 15_000);
+  const stats = store.forWorkload('c', 'shop', 'Deployment', 'api').get('app');
+  assert.equal(stats.samples, 300_000);
+  assert.equal(stats.cpuPeak, 0.999);
+  assert.equal(stats.cpu, 0.949);
+});
+
+test('a workload is summarised once per refresh, not once per question', () => {
+  const store = createSampleStore();
+  store.add('c', refreshOf(2, 't1', 0.1), 1000);
+  const first = store.forWorkload('c', 'shop', 'Deployment', 'api');
+  assert.equal(store.forWorkload('c', 'shop', 'Deployment', 'api'), first);
+  store.add('c', refreshOf(2, 't2', 0.2), 16_000);
+  assert.deepEqual([first, store.forWorkload('c', 'shop', 'Deployment', 'api')].map(answer => [answer.get('app').samples, answer.get('app').cpu]), [[2, 0.1], [4, 0.2]]);
+});
+
+test('a container keeps its newest samples, and a cluster no longer open is forgotten with its pods', () => {
+  const store = createSampleStore({ maxSamples: 100, maxAgeMs: 60_000 });
+  for (let r = 0; r < 150; r++) store.add('old', refreshOf(1, `t${r}`, r < 50 ? 5 : 0.1 + r / 1000), r * 100);
+  const stats = store.forWorkload('old', 'shop', 'Deployment', 'api').get('app');
+  assert.deepEqual([stats.samples, stats.cpuPeak], [100, 0.249], 'the first fifty, at 5 cores, are gone');
+  store.add('next', refreshOf(1, 't1', 0.1), 15_000 + 60_000);
+  assert.equal(store.coverage('old'), null);
+  assert.equal(store.forWorkload('old', 'shop', 'Deployment', 'api').size, 0);
+  assert.equal(store.coverage('next').pods, 1);
+});
+
 test('Prometheus rows fold into the busiest pod per container', () => {
   const rows = [
     { namespace: 'shop', pod: 'cart-5f6d7c8b9-aaaaa', container: 'app', cpu: 0.01, memory: 50 * Mi },

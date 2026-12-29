@@ -142,10 +142,9 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
 
   function usageFor(kind, workload) {
     const ns = workload.metadata.namespace; const name = workload.metadata.name;
-    const fromHistory = history?.rows ? core.historyForWorkload(history.rows, ns, kind, name, (history.days || 7) * 86400) : new Map();
-    const fromSession = samples.forWorkload(context, ns, kind, name);
-    const out = new Map();
-    for (const c of workload.spec?.template?.spec?.containers || []) { const value = fromHistory.get(c.name) || fromSession.get(c.name); if (value) out.set(c.name, value); }
+    const out = history?.rows ? core.historyForWorkload(history.rows, ns, kind, name, (history.days || 7) * 86400) : new Map();
+    // The session's samples only where the history says nothing.
+    for (const c of workload.spec?.template?.spec?.containers || []) if (!out.has(c.name)) { const value = samples.forWorkload(context, ns, kind, name).get(c.name); if (value) out.set(c.name, value); }
     return out;
   }
   function recompute() {

@@ -73,11 +73,24 @@ export function memoryQuantity(bytes) {
 }
 
 // Nearest-rank percentile of a list of numbers (NaN for an empty list).
-export function percentile(values, p) {
-  const list = values.filter(finite).sort((a, b) => a - b);
+export const percentile = (values, p) => percentileOf(values.filter(finite), p);
+// The same for a list that holds nothing but numbers, which it reorders: finding one rank without
+// sorting the rest (quickselect), as a workload pools hundreds of thousands of samples to read one.
+function percentileOf(list, p) {
   if (!list.length) return NaN;
-  const rank = Math.ceil((p / 100) * list.length);
-  return list[Math.min(list.length - 1, Math.max(0, rank - 1))];
+  const rank = Math.min(list.length - 1, Math.max(0, Math.ceil((p / 100) * list.length) - 1));
+  let from = 0; let to = list.length - 1;
+  while (from < to) {
+    const pivot = list[(from + to) >> 1];
+    let low = from; let high = to;
+    while (low <= high) {
+      while (list[low] < pivot) low++;
+      while (list[high] > pivot) high--;
+      if (low <= high) { const value = list[low]; list[low++] = list[high]; list[high--] = value; }
+    }
+    if (rank <= high) to = high; else if (rank >= low) from = low; else break;
+  }
+  return list[rank];
 }
 
 // ---- Cost -------------------------------------------------------------------------------------
@@ -147,13 +160,24 @@ export const podMatchesWorkload = (kind, name, podName) => podPattern(kind, name
 // cluster, pod and container, so recommendations improve the longer a cluster stays open.
 export function createSampleStore({ maxSamples = 2880, maxAgeMs = 12 * 3600_000 } = {}) {
   const refreshes = new Map(); // context -> refreshes that brought new samples
-  const contexts = new Map(); // context -> Map(namespace -> Map(pod -> { stamp, last, containers: Map(name -> { cpu: [], memory }) }))
+  const contexts = new Map(); // context -> Map(namespace -> Map(pod -> { stamp, last, containers: Map(name -> { cpu, count, memory }) }))
+  // What forWorkload answered since the last new samples: the page asks for every workload again each
+  // time a pod changes, and pooling hours of samples was most of what that cost.
+  const answers = new Map(); // context -> Map("kind/namespace/name" -> answer)
+  // The newest maxSamples of a container, as 32-bit floats: twelve hours are 11.5 KB. Once full, the
+  // oldest is overwritten; a peak and a percentile do not need the order.
+  const keep = (series, value) => {
+    const at = series.count++ % maxSamples;
+    if (at === series.cpu.length) { const longer = new Float32Array(Math.min(maxSamples, at * 2)); longer.set(series.cpu); series.cpu = longer; }
+    series.cpu[at] = value;
+  };
   return {
     // pods: Map("namespace/name" -> { timestamp, containers: Map(name -> { cpu, memory }) }), as usage.js keeps them.
     add(context, pods, now = Date.now()) {
       if (!context || !pods) return 0;
       if (!contexts.has(context)) contexts.set(context, new Map());
       const namespaces = contexts.get(context);
+      answers.delete(context);
       let added = 0;
       for (const [key, sample] of pods) {
         const slash = key.indexOf('/');
@@ -168,20 +192,23 @@ export function createSampleStore({ maxSamples = 2880, maxAgeMs = 12 * 3600_000 
         if (!entry) { entry = { stamp: '', first: now, last: now, containers: new Map() }; byPod.set(pod, entry); }
         entry.stamp = stamp; entry.last = now;
         for (const [name, value] of sample.containers) {
-          if (!entry.containers.has(name)) entry.containers.set(name, { cpu: [], memory: 0, first: now });
+          if (!entry.containers.has(name)) entry.containers.set(name, { cpu: new Float32Array(16), count: 0, memory: 0, first: now });
           const series = entry.containers.get(name);
-          if (finite(value.cpu)) { series.cpu.push(value.cpu); if (series.cpu.length > maxSamples) series.cpu.shift(); }
+          if (finite(value.cpu)) keep(series, value.cpu);
           if (finite(value.memory)) series.memory = Math.max(series.memory, value.memory);
         }
         added++;
       }
       if (added) refreshes.set(context, (refreshes.get(context) || 0) + 1);
-      // Pods gone for longer than the window no longer describe their workload.
-      for (const byPod of namespaces.values()) for (const [pod, entry] of byPod) if (now - entry.last > maxAgeMs) byPod.delete(pod);
+      // Pods gone for longer than the window no longer describe their workload, in the clusters opened
+      // before this one too: nothing else would forget those.
+      for (const [name, spaces] of contexts) for (const byPod of spaces.values()) for (const [pod, entry] of byPod) if (now - entry.last > maxAgeMs) { byPod.delete(pod); answers.delete(name); }
       return added;
     },
     // Per container of a workload: { cpu (p95, or peak when there are few samples), cpuPeak, memory (max), samples, since, until, source }.
     forWorkload(context, namespace, kind, name) {
+      const id = `${kind}/${namespace}/${name}`;
+      if (answers.get(context)?.has(id)) return answers.get(context).get(id);
       const out = new Map();
       const byPod = contexts.get(context)?.get(namespace);
       if (!byPod) return out;
@@ -192,15 +219,21 @@ export function createSampleStore({ maxSamples = 2880, maxAgeMs = 12 * 3600_000 
         for (const [container, series] of entry.containers) {
           if (!pooled.has(container)) pooled.set(container, { cpu: [], memory: 0, since: Infinity, until: 0 });
           const agg = pooled.get(container);
-          agg.cpu.push(...series.cpu); agg.memory = Math.max(agg.memory, series.memory);
+          agg.cpu.push(series.cpu.subarray(0, Math.min(series.count, series.cpu.length))); agg.memory = Math.max(agg.memory, series.memory);
           agg.since = Math.min(agg.since, series.first); agg.until = Math.max(agg.until, entry.last);
         }
       }
+      const digits = value => Number(value.toPrecision(6)); // what 32 bits hold: 0.03, not 0.0299999993
       for (const [container, agg] of pooled) {
-        if (!agg.cpu.length) continue;
-        const peak = Math.max(...agg.cpu);
-        out.set(container, { cpu: agg.cpu.length >= MIN_SAMPLES_FOR_P95 ? percentile(agg.cpu, 95) : peak, cpuPeak: peak, memory: agg.memory, samples: agg.cpu.length, since: agg.since, until: agg.until, source: 'session' });
+        const cpu = new Float32Array(agg.cpu.reduce((sum, part) => sum + part.length, 0));
+        if (!cpu.length) continue;
+        let at = 0; let peak = 0;
+        for (const part of agg.cpu) { cpu.set(part, at); at += part.length; }
+        for (let i = 0; i < cpu.length; i++) if (cpu[i] > peak) peak = cpu[i];
+        out.set(container, { cpu: digits(cpu.length >= MIN_SAMPLES_FOR_P95 ? percentileOf(cpu, 95) : peak), cpuPeak: digits(peak), memory: agg.memory, samples: cpu.length, since: agg.since, until: agg.until, source: 'session' });
       }
+      if (!answers.has(context)) answers.set(context, new Map());
+      answers.get(context).set(id, out);
       return out;
     },
     // How long this cluster has been sampled and how many refreshes were kept.
@@ -210,7 +243,7 @@ export function createSampleStore({ maxSamples = 2880, maxAgeMs = 12 * 3600_000 
       for (const byPod of namespaces?.values() || []) for (const entry of byPod.values()) { pods++; since = Math.min(since, entry.first); until = Math.max(until, entry.last); }
       return pods ? { since, until, pods, refreshes: refreshes.get(context) || 0 } : null;
     },
-    clear(context) { if (context) { contexts.delete(context); refreshes.delete(context); } else { contexts.clear(); refreshes.clear(); } },
+    clear(context) { for (const map of [contexts, refreshes, answers]) if (context) map.delete(context); else map.clear(); },
   };
 }
 
