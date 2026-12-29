@@ -72,7 +72,8 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     if (!entry.complete && entry.volumesRead && [...entry.feeds].every(resource => entry.raw.has(resource) || entry.errors.has(resource))) entry.complete = true;
   }
   // What the UI shows: only a change in it is worth redrawing the tab bar and the page for.
-  const signature = () => [...entries].map(([context, entry]) => `${context}${entry.complete ? '' : '?'}:${entry.problems.map(problem => `${problem.id}/${problem.severity}/${problem.title}`).join(',')}`).join(';');
+  // A snooze that ends is such a change too.
+  const signature = () => `${Object.values(snoozed()).filter(until => until > now()).length} snoozed;` + [...entries].map(([context, entry]) => `${context}${entry.complete ? '' : '?'}:${entry.problems.map(problem => `${problem.id}/${problem.severity}/${problem.title}`).join(',')}`).join(';');
   function recomputeAll() {
     for (const context of entries.keys()) recompute(context);
     const next = signature();
@@ -154,6 +155,20 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     return snoozedCause.size ? kept.filter(problem => !(snoozedCause.has(problem.id) && !shown.has(problem.id) && problem.title === FEWER_REPLICAS)) : kept;
   };
 
+  // The ids a snooze of this problem can be kept under: its own, its workload's and that of its cause.
+  const snoozeIds = problem => { const workload = workloadProblemId(problem); return workload ? [problem.id, workload, causeId(workload, problem.title)] : [problem.id]; };
+  const idsOf = row => [row, ...(row.members || []), ...(row.pods || [])].flatMap(snoozeIds);
+  // What a snooze hides now, as the rows Problems would show, each with the time it comes back. A pod's row is
+  // its workload's: that is there to be folded into (problems-group.js) even while another cause keeps it visible.
+  const snoozedRows = list => {
+    const kept = new Set(visible(list)); const hidden = list.filter(problem => !kept.has(problem));
+    if (!hidden.length) return [];
+    const workloads = new Set(hidden.map(workloadProblemId)); const map = snoozed();
+    const rows = groupProblems([...hidden, ...[...kept].filter(problem => workloads.has(problem.id))]);
+    return rows.map(row => ({ ...row, snoozedUntil: Math.max(...idsOf(row).map(id => map[id] || 0)) })).filter(row => row.snoozedUntil > now());
+  };
+  const byContext = (a, b) => a.context.localeCompare(b.context) || bySeverity(a, b);
+
   const api = {
     // Called whenever tabs change: subscribe for new clusters (once rendered), drop the ones no tab shows.
     sync(contexts) {
@@ -169,7 +184,9 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
     },
     // The first render of a tab on this cluster has happened: the feeds may open.
     contextRendered(context) { if (context && !rendered.has(context)) { rendered.add(context); api.sync(wanted); } },
-    all() { return visible([...entries.values()].flatMap(entry => entry.problems)).sort((a, b) => a.context.localeCompare(b.context) || bySeverity(a, b)); },
+    all() { return visible([...entries.values()].flatMap(entry => entry.problems)).sort(byContext); },
+    // The snoozed rows of one cluster, or of all.
+    snoozed(context) { return [...entries].filter(([name]) => !context || name === context).flatMap(([, entry]) => snoozedRows(entry.problems)).sort(byContext); },
     // The counts are of incidents, the rows Problems shows: a workload and the pods that explain it are one.
     countsFor(context) { return counts(groupProblems(visible(entries.get(context)?.problems || []))); },
     // Whether the cluster has had a first complete reading, so its counts mean something (the Overview
@@ -183,7 +200,14 @@ export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = ()
       const map = snoozed();
       for (const key of Object.keys(map)) if (map[key] <= now()) delete map[key];
       map[id] = now() + SNOOZE_MS;
-      writeStore(SNOOZE_KEY, map);
+      writeStore(SNOOZE_KEY, map); lastSignature = signature();
+      onChange();
+    },
+    // Ends the snooze of one of those rows, whichever id it was kept under.
+    wake(row) {
+      const map = snoozed();
+      for (const id of idsOf(row)) delete map[id];
+      writeStore(SNOOZE_KEY, map); lastSignature = signature();
       onChange();
     },
     isSnoozed,

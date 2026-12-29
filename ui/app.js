@@ -443,7 +443,7 @@ async function podLogsOf(problem) {
   const item = await get('/api/resource', { context: problem.context, namespace: problem.namespace, resource: 'pods', name: problem.name });
   logsFor({ context: problem.context, namespace: problem.namespace, resource: 'pods', name: problem.name, item });
 }
-const problemFilters = { severities: new Set(['critical', 'warning', 'info']), context: '', namespace: '', onlyTab: false };
+const problemFilters = { severities: new Set(['critical', 'warning', 'info']), context: '', namespace: '', onlyTab: false, snoozed: false };
 function problemsPage() {
   const signal = state.pageAbort.signal;
   const root = page('Problems', 'What is wrong in every cluster you have open: crash loops, pods that cannot start, workloads below their replica count, unhealthy nodes and Argo CD applications.');
@@ -461,7 +461,10 @@ function problemsPage() {
   clusterSelect.addEventListener('change', () => { problemFilters.context = clusterSelect.value; draw(); });
   namespaceInput.addEventListener('input', () => { problemFilters.namespace = namespaceInput.value.trim(); draw(); });
   onlyTab.addEventListener('change', () => { problemFilters.onlyTab = onlyTab.checked; draw(); });
+  const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  // `snoozedUntil`: a row that is snoozed, shown on request, with a button that ends it.
   function row(problem) {
+    const until = problem.snoozedUntil ? `Snoozed until ${clock(problem.snoozedUntil)}` : '';
     const actionsNode = el('span', { class: 'problem-actions' },
       problem.credentials ? button('Sign in again', event => { event.stopPropagation(); signIn(problem.context).catch(error => toast(error.message, true)); }, 'compact pa-lead') : null,
       problem.resource === 'pods' ? button('Logs', event => { event.stopPropagation(); task(() => podLogsOf(problem))(); }, 'compact quiet pa-lead') : null,
@@ -470,17 +473,17 @@ function problemsPage() {
       problem.resource === 'cluster' ? null : button('Open', event => { event.stopPropagation(); task(() => openProblem(problem))(); }, 'compact quiet pa-open'),
       problem.resource === 'cluster' ? null : el('button', { type: 'button', class: 'compact quiet tl-problem-action', title: 'What changed? The timeline of the 30 minutes before this problem started', 'aria-label': 'What changed?', onclick: event => { event.stopPropagation(); task(() => whatChanged(problem))(); } }, icon('timeline', 'ui-svg'), el('span', { class: 'tl-problem-label', text: 'What changed?' })),
       canSnapshotProblem(problem) ? button('Snapshot', event => { event.stopPropagation(); snapshotProblem(problem); }, 'compact quiet pa-snapshot') : null,
-      button('Snooze 1 h', event => { event.stopPropagation(); for (const member of problem.members || [problem]) problemsStore.snooze(member.id); }, 'compact quiet pa-snooze'));
+      until ? el('button', { type: 'button', class: 'compact quiet pa-snooze', text: 'Wake', title: `${until}: show it again now`, onclick: event => { event.stopPropagation(); problemsStore.wake(problem); } }) : button('Snooze 1 h', event => { event.stopPropagation(); for (const member of problem.members || [problem]) problemsStore.snooze(member.id); }, 'compact quiet pa-snooze'));
     const many = (problem.members?.length || 1) > 1;
     // A workload row that took its failing pods in: "Deployment · 2 Pods", the pods named in the tooltip.
     const pods = problem.pods || [];
     const kindText = pods.length ? `${kindLabel(problem.resource)} · ${pods.length} ${kindLabel('pods')}${pods.length === 1 ? '' : 's'}` : many ? `${problem.members.length} ${kindLabel(problem.resource)}s of ${problem.owner}` : kindLabel(problem.resource);
     const tooltip = pods.length ? `${problem.detail || ''}\n\n${pods.map(member => member.name).join('\n')}` : many ? `${problem.detail || ''}\n\n${problem.members.map(member => member.name).join('\n')}` : problem.detail;
-    const node = el('div', { class: `problem-row ${problem.severity}`, role: 'group', 'aria-label': `${problem.severity}: ${kindText} ${many ? problem.owner : problem.name}${problem.namespace ? ` in ${problem.namespace}` : ''}, ${problem.title}`, tabindex: '0', 'data-key': problem.id, title: tooltip },
+    const node = el('div', { class: `problem-row ${problem.severity}${until ? ' snoozed' : ''}`, role: 'group', 'aria-label': `${until ? `${until}, ` : ''}${problem.severity}: ${kindText} ${many ? problem.owner : problem.name}${problem.namespace ? ` in ${problem.namespace}` : ''}, ${problem.title}`, tabindex: '0', 'data-key': problem.id, title: tooltip },
       el('i', { class: `severity-dot ${problem.severity}`, title: problem.severity }),
       el('span', { class: 'problem-what' }, el('span', { class: 'problem-kind', text: kindText }), el('strong', { text: many ? problem.owner : problem.name })),
       el('span', { class: 'problem-ns muted', text: problem.namespace }),
-      el('span', { class: 'problem-title' }, el('span', { text: problem.title }), problem.detail ? el('small', { class: 'muted', text: problem.detail }) : null),
+      el('span', { class: 'problem-title' }, el('span', { text: problem.title }), until || problem.detail ? el('small', { class: 'muted', text: [until, problem.detail].filter(Boolean).join(' · ') }) : null),
       el('span', { class: 'problem-since muted', text: problem.since ? age(problem.since) : '' }),
       actionsNode);
     const open = () => { if (problem.resource === 'cluster') { if (problem.context !== state.context) task(() => selectContext(problem.context, { namespace: '*' }))(); } else task(() => openProblem(problem))(); };
@@ -503,31 +506,41 @@ function problemsPage() {
   function draw() {
     fillClusters();
     const tabContext = activeTab().context;
-    const shown = problemsStore.all().filter(problem => problemFilters.severities.has(problem.severity)
+    const matching = problem => problemFilters.severities.has(problem.severity)
       && (!problemFilters.context || problem.context === problemFilters.context)
       && (!problemFilters.onlyTab || problem.context === tabContext)
-      && (!problemFilters.namespace || (problem.namespace || '').includes(problemFilters.namespace)));
+      && (!problemFilters.namespace || (problem.namespace || '').includes(problemFilters.namespace));
+    const shown = problemsStore.all().filter(matching); const snoozed = problemsStore.snoozed(); const asleep = snoozed.filter(matching);
     const contexts = problemsStore.contexts();
     if (problemFilters.context && !contexts.includes(problemFilters.context)) { problemFilters.context = ''; fillClusters(); draw(); return; }
-    if (!shown.length && problemsStore.all().length) { list.replaceChildren(empty('No problems match these filters', 'Change the severity, cluster or namespace filter to see the others.', undefined, '⌕')); return; }
+    // The snoozed ones stay out of sight, not out of mind: their number is always there, and leads to them.
+    const toggle = el('button', { type: 'button', class: 'compact quiet problem-snoozed', 'aria-expanded': String(problemFilters.snoozed), text: `${asleep.length} snoozed · ${problemFilters.snoozed ? 'Hide' : 'Show'}`, onclick: () => { problemFilters.snoozed = !problemFilters.snoozed; draw(); } });
+    const sleepers = problemFilters.snoozed ? [...new Set(asleep.map(problem => problem.context))].flatMap(context => [el('div', { class: 'problem-cluster' }, el('strong', { text: 'Snoozed' }), el('span', { class: 'muted', text: labelFor(context) })), ...asleep.filter(problem => problem.context === context).map(row)]) : [];
+    if (!shown.length && asleep.length) { place([empty(problemsStore.all().length ? 'No other problems match these filters' : `Nothing else to report in ${contexts.length} cluster${contexts.length === 1 ? '' : 's'}`, `${asleep.length === 1 ? 'One problem is snoozed and comes back by itself' : `${asleep.length} problems are snoozed and come back by themselves`} within the hour.`, toggle, '◔'), ...sleepers]); return; }
+    if (!shown.length && (problemsStore.all().length || snoozed.length)) { list.replaceChildren(empty('No problems match these filters', 'Change the severity, cluster or namespace filter to see the others.', undefined, '⌕')); return; }
     if (!shown.length) { list.replaceChildren(empty(contexts.length ? `Nothing to report in ${contexts.length} cluster${contexts.length === 1 ? '' : 's'}` : 'No clusters are being watched yet', contexts.length ? 'Pods, workloads, nodes and Argo CD applications look healthy.' : 'Open a cluster and its problems appear here.', undefined, contexts.length ? '✓' : '◈')); return; }
     const grouped = groupProblems(shown);
     const totals = totalsOf(grouped);
     const stat = (value, label, tone) => el('div', { class: `problem-stat ${tone}` }, el('b', { text: String(value) }), el('span', { text: label }));
     const nodes = [el('div', { class: 'problem-summary' }, stat(totals.critical, 'critical', 'critical'), stat(totals.warning, `warning${totals.warning === 1 ? '' : 's'}`, 'warning'), totals.info ? stat(totals.info, 'info', 'info') : null,
-      el('span', { class: 'muted problem-scope', text: `${grouped.length} item${grouped.length === 1 ? '' : 's'} to look at · ${totals.namespaces.size} namespace${totals.namespaces.size === 1 ? '' : 's'} · ${totals.clusters.size} cluster${totals.clusters.size === 1 ? '' : 's'}` }))];
+      el('span', { class: 'muted problem-scope', text: `${grouped.length} item${grouped.length === 1 ? '' : 's'} to look at · ${totals.namespaces.size} namespace${totals.namespaces.size === 1 ? '' : 's'} · ${totals.clusters.size} cluster${totals.clusters.size === 1 ? '' : 's'}` }), asleep.length ? toggle : null)];
     for (const context of [...new Set(grouped.map(problem => problem.context))]) {
       const meta = infoFor(context);
       const mine = grouped.filter(problem => problem.context === context);
       nodes.push(el('div', { class: 'problem-cluster' }, el('span', { class: 'tab-cluster', style: `color:${meta.color}` }, clusterIcon(meta.icon)), el('strong', { text: meta.label }), meta.env ? el('span', { class: `context-env env-${meta.env}`, text: meta.env }) : null, el('span', { class: 'muted', text: `${mine.length} item${mine.length === 1 ? '' : 's'}` })));
       nodes.push(...mine.map(row));
     }
+    place([...nodes, ...sleepers]);
+  }
+  function place(nodes) {
     // Live updates redraw the list about once a second: keep the keyboard on the same row (or the same
     // button in it), found again by the row's key.
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     const focusedRow = focused?.closest('.problem-row'); const focusedKey = focusedRow?.dataset.key;
+    const onToggle = Boolean(focused?.matches('.problem-snoozed'));
     const buttonIndex = focusedRow && focused !== focusedRow ? [...focusedRow.querySelectorAll('button')].indexOf(focused) : -1;
     list.replaceChildren(...nodes);
+    if (onToggle) list.querySelector('.problem-snoozed')?.focus({ preventScroll: true });
     if (focusedKey) {
       const again = [...list.querySelectorAll('.problem-row')].find(node => node.dataset.key === focusedKey);
       (buttonIndex >= 0 ? again?.querySelectorAll('button')[buttonIndex] : again)?.focus({ preventScroll: true });
@@ -1078,8 +1091,8 @@ async function overview() {
   const showProblems = () => {
     if (!problemsStore.ready(state.context)) { setCard('issues', null, 'Loading…'); return; }
     const found = problemsStore.countsFor(state.context);
-    const total = found.critical + found.warning + found.info;
-    setCard('issues', total, total ? [`${found.critical} critical`, `${found.warning} warning${found.warning === 1 ? '' : 's'}`, found.info ? `${found.info} info` : ''].filter(Boolean).join(' · ') : 'Nothing to look at');
+    const total = found.critical + found.warning + found.info; const asleep = problemsStore.snoozed(state.context).length;
+    setCard('issues', total, `${total ? [`${found.critical} critical`, `${found.warning} warning${found.warning === 1 ? '' : 's'}`, found.info ? `${found.info} info` : ''].filter(Boolean).join(' · ') : asleep ? 'Nothing else to look at' : 'Nothing to look at'}${asleep ? ` · ${asleep} snoozed` : ''}`);
   };
   overviewProblemsRefresh = showProblems;
   signal.addEventListener('abort', () => { if (overviewProblemsRefresh === showProblems) overviewProblemsRefresh = null; }, { once: true });

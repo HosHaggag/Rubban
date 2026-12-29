@@ -76,6 +76,25 @@ test('snoozing hides a problem for an hour, then it comes back', () => {
   h.advance(2 * MIN); assert.equal(h.store.all().length, 2);
 });
 
+test('a snoozed problem is not gone: it can be listed with the time it comes back, and woken', () => {
+  const h = harness();
+  h.store.sync(['prod', 'staging']); h.store.contextRendered('prod'); h.store.contextRendered('staging');
+  h.feedFor('prod', 'pods').onData([crashing('api')]); h.feedFor('staging', 'pods').onData([crashing('web')]); h.flush();
+  assert.deepEqual(h.store.snoozed(), []);
+  for (const problem of h.store.all()) h.store.snooze(problem.id);
+  assert.deepEqual(h.store.all(), []);
+  assert.deepEqual(h.store.snoozed().map(row => [row.context, row.name, row.snoozedUntil]), [['prod', 'api', Date.parse('2026-05-01T13:00:00Z')], ['staging', 'web', Date.parse('2026-05-01T13:00:00Z')]]);
+  h.store.wake(h.store.snoozed('prod')[0]);
+  assert.deepEqual(h.store.all().map(problem => problem.name), ['api']);
+  assert.deepEqual(h.store.snoozed('prod'), []);
+  assert.equal(h.store.snoozed('staging').length, 1);
+  // When the hour is over the badge and the pages are drawn again, though nothing in the cluster changed.
+  h.advance(61 * MIN); const before = h.changes();
+  h.feedFor('prod', 'pods').onData([crashing('api')]); h.flush();
+  assert.equal(h.changes(), before + 1);
+  assert.deepEqual(h.store.snoozed(), []);
+});
+
 test('a cluster whose every feed failed is one information problem, flagged when credentials are the cause, and the feeds are retried', () => {
   const h = harness();
   h.store.sync(['prod']); h.store.contextRendered('prod');
@@ -247,11 +266,17 @@ test('two causes of one workload are snoozed apart; snoozing every cause hides t
   for (const member of rows[0].members) h.store.snooze(member.id);
   const left = groupProblems(h.store.all());
   assert.deepEqual(left.map(row => row.title), [rows[1].title], 'the other cause stays');
+  assert.deepEqual(h.store.snoozed().map(row => [row.id, row.title, row.pods.length]), [[rows[0].id, rows[0].title, 1]], 'listed as the row that was snoozed');
   for (const member of left[0].members) h.store.snooze(member.id);
   assert.deepEqual(groupProblems(h.store.all()), [], 'no bare "N/M available" row comes back');
   // A replacement pod failing a snoozed way stays hidden.
   h.feedFor('prod', 'pods').onData([owned('api-7c66c444db-22222', 'ImagePullBackOff')]); h.flush();
   assert.deepEqual(groupProblems(h.store.all()), []);
+  const [asleep] = h.store.snoozed();
+  assert.equal(asleep.id, rows.find(row => /mage/.test(row.title)).id);
+  h.store.wake(asleep);
+  assert.deepEqual(groupProblems(h.store.all()).map(row => row.id), [asleep.id]);
+  assert.deepEqual(h.store.snoozed(), [], 'no pod of it is left snoozed');
 });
 
 test('a cluster is ready for the Overview tile once every feed has answered and been counted, not before', () => {
