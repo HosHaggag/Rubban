@@ -111,10 +111,12 @@ func TestInteger(t *testing.T) {
 }
 
 func TestSelector(t *testing.T) {
-	if _, err := Selector("app=web,tier in (a b),!x", "selector"); err != nil {
-		t.Fatalf("valid selector: %v", err)
+	for _, good := range []string{"app=web,tier in (a b),!x", "app=pr-42--checkout", "spec.nodeName=gke-prod--pool-1a2b"} {
+		if _, err := Selector(good, "selector"); err != nil {
+			t.Fatalf("valid selector %q: %v", good, err)
+		}
 	}
-	for _, bad := range []any{"a--b", "a;b", "", nil} {
+	for _, bad := range []any{"--all", "app=web --all", "-l app=web", "a=b,--x", "a;b", "", nil} {
 		if _, err := Selector(bad, "selector"); err == nil {
 			t.Fatalf("selector %v accepted", bad)
 		}

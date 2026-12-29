@@ -407,6 +407,16 @@ func TestMultiLogsReportAFailedPodListAndMarkExpiredCredentials(t *testing.T) {
 	}
 }
 
+func TestLogsOfAWorkloadWithTwoHyphensInItsLabel(t *testing.T) {
+	args, err := Args(map[string]string{"context": "dev", "namespace": "apps", "selector": "app=pr-42--checkout"})
+	if err != nil || !slices.Contains(args, "--selector=app=pr-42--checkout") {
+		t.Fatalf("%v %v", args, err)
+	}
+	if m, err := parseMultiLog(map[string]string{"context": "dev", "namespace": "apps", "selector": "app=pr-42--checkout"}); err != nil || m.selector != "app=pr-42--checkout" {
+		t.Fatalf("%q %v", m.selector, err)
+	}
+}
+
 func TestSinglePodLogsKeepTheirOwnPath(t *testing.T) {
 	args, err := Args(map[string]string{"context": "dev", "namespace": "apps", "pod": "web-1", "container": "app", "tail": "10"})
 	if err != nil || !reflect.DeepEqual(args, []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--follow=true", "--tail=10", "--container=app"}) {

@@ -27,6 +27,7 @@ var (
 	urlChartRE  = regexp.MustCompile(`(?i)^(?:https?|oci)://`)
 	// SelectorRE is the character set a label or field selector may use.
 	SelectorRE = regexp.MustCompile(`^[A-Za-z0-9_./=,!() -]+$`)
+	optionRE   = regexp.MustCompile(`(?:^|[=,!() ])-`) // a word that starts with a hyphen
 
 	imageRE      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
 	pathPrefixRE = regexp.MustCompile(`^/[A-Za-z0-9._~\-/]*$`)
@@ -192,13 +193,15 @@ func Integer(v any, label string, min, max int64, fallback *int64) (int64, error
 // Fallback is the pointer form Integer takes for its default.
 func Fallback(n int64) *int64 { return &n }
 
-// Selector is a label or field selector.
+// Selector is a label or field selector. It reaches kubectl as part of one argument (--selector=…), so
+// the hyphens inside a value (pr-42--checkout, a shortened node name) are only text; a word that
+// starts with one is in no selector.
 func Selector(v any, label string) (string, error) {
 	s, err := TextOpt(v, label, true, 2000)
 	if err != nil {
 		return "", err
 	}
-	if !SelectorRE.MatchString(s) || strings.Contains(s, "--") {
+	if !SelectorRE.MatchString(s) || optionRE.MatchString(s) {
 		return "", apierr.Bad("Invalid " + label)
 	}
 	return s, nil

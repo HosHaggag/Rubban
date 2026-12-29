@@ -66,14 +66,9 @@ func parseMultiLog(query map[string]string) (multiLog, error) {
 	if m.namespace == "" {
 		return m, apierr.Bad("Choose one namespace for pod logs")
 	}
-	sel, err := validate.TextOpt(query["selector"], "selector", true, 2000)
-	if err != nil {
+	if m.selector, err = validate.Selector(query["selector"], "label selector"); err != nil {
 		return m, err
 	}
-	if !validate.SelectorRE.MatchString(sel) || strings.Contains(sel, "--") {
-		return m, apierr.Bad("Invalid label selector")
-	}
-	m.selector = sel
 	switch c := query["container"]; c {
 	case "", "*":
 		m.container = ""

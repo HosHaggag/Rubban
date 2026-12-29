@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,12 +56,9 @@ func Args(query map[string]string) ([]string, error) {
 	}
 	args := append(append(ctxArgs, nsArgs...), "logs")
 	if query["selector"] != "" {
-		sel, err := validate.TextOpt(query["selector"], "selector", true, 2000)
+		sel, err := validate.Selector(query["selector"], "label selector")
 		if err != nil {
 			return nil, err
-		}
-		if !validate.SelectorRE.MatchString(sel) || strings.Contains(sel, "--") {
-			return nil, apierr.Bad("Invalid label selector")
 		}
 		max, err := validate.Integer(get("maxRequests"), "max log requests", 1, 50, validate.Fallback(20))
 		if err != nil {
