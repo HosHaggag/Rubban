@@ -678,14 +678,27 @@ func (b *Backend) removeImport(id string) error {
 	if len(gone) == 0 {
 		return nil
 	}
-	prefs, err := b.ReadPreferences()
-	if err != nil || prefs == nil {
+	reached := false
+	_, err = b.updatePreferences(func(prefs map[string]any) error {
+		reached = true
+		if !forgetContexts(prefs, gone) {
+			return errNothingToSave
+		}
 		return nil
+	})
+	if !reached {
+		return nil // the preferences cannot be read: the import is gone all the same
 	}
+	return err
+}
+
+// forgetContexts takes what is saved per context for these names out of the preferences and reports
+// whether there was anything.
+func forgetContexts(prefs map[string]any, names []string) bool {
 	changed := false
 	for _, key := range []string{"clusters", "prometheusByContext"} {
 		if m, ok := prefs[key].(map[string]any); ok {
-			for _, name := range gone {
+			for _, name := range names {
 				if _, has := m[name]; has {
 					delete(m, name)
 					changed = true
@@ -696,7 +709,7 @@ func (b *Backend) removeImport(id string) error {
 	if list, ok := prefs["favoriteContexts"].([]any); ok {
 		kept := make([]any, 0, len(list))
 		for _, v := range list {
-			if name, _ := v.(string); contains(gone, name) {
+			if name, _ := v.(string); contains(names, name) {
 				changed = true
 				continue
 			}
@@ -704,11 +717,7 @@ func (b *Backend) removeImport(id string) error {
 		}
 		prefs["favoriteContexts"] = kept
 	}
-	if !changed {
-		return nil
-	}
-	_, err = b.writePreferences(prefs)
-	return err
+	return changed
 }
 
 // validateClusters checks the per-cluster display preferences.

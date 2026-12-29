@@ -890,6 +890,33 @@ func TestRemovingAnImportForgetsItsContextsPreferences(t *testing.T) {
 	}
 }
 
+// A window that saves while an import is removed loses nothing, and neither does the removal.
+func TestRemovingAnImportWhileAnotherWindowSaves(t *testing.T) {
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "none"))
+	f := newFixture(t, func([]string, RunOptions) Result { return out(map[string]any{}, 0) })
+	ids := make([]string, 8)
+	for i := range ids {
+		doc := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters: [{name: c%d, cluster: {server: 'https://s'}}]\nusers: [{name: u%d, user: {token: t}}]\ncontexts: [{name: ctx%d, context: {cluster: c%d, user: u%d}}]\n", i, i, i, i, i)
+		r := f.post("/api/kubeconfigs", map[string]any{"content": doc})
+		if r.Status != 201 {
+			t.Fatalf("import %d: %d %s", i, r.Status, r.Raw)
+		}
+		ids[i] = r.Value["id"].(string)
+		f.merge(set("staging", "clusters", fmt.Sprintf("ctx%d", i), "env"))
+	}
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(2)
+		go func() { defer wg.Done(); f.do("DELETE", "/api/kubeconfigs/"+id, nil, nil) }()
+		go func() { defer wg.Done(); f.merge(set(i, "saves", fmt.Sprint(i))) }()
+	}
+	wg.Wait()
+	got, err := f.b.ReadPreferences()
+	if err != nil || len(got["clusters"].(map[string]any)) != 0 || len(got["saves"].(map[string]any)) != len(ids) {
+		t.Fatalf("after the removals %v %v", got, err)
+	}
+}
+
 // R3 follow-up (b): an import says which programs it runs to get credentials, for which contexts,
 // and whether each is a common sign-in plugin.
 func TestImportReportsItsExecPlugins(t *testing.T) {

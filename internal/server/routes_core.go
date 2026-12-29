@@ -74,8 +74,9 @@ func (b *Backend) dispatch(q *Request) (any, int, error) {
 		v, err := b.ReadPreferences()
 		return v, 200, err
 	case method == "PUT" && route == "/api/preferences":
-		v, err := b.writePreferences(q.Body)
-		return v, 200, err
+		return b.routePreferencesPut(q)
+	case method == "POST" && route == "/api/preferences/merge":
+		return b.routePreferencesMerge(q)
 	case method == "GET" && route == "/api/ui-state":
 		return b.routeUIStateGet()
 	case method == "PUT" && route == "/api/ui-state":
