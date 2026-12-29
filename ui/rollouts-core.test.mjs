@@ -20,7 +20,7 @@ const pulling = image => ({ phase: 'Pending', conditions: [{ type: 'PodScheduled
 const pod = (name, hash, status = ready, extra = {}) => ({ metadata: { name, namespace: 'ft', labels: { app: 'web', 'pod-template-hash': hash }, ownerReferences: [{ uid: `rs-${hash}` }], ...extra }, spec: { restartPolicy: 'Always', containers: [{ name: 'web', image: 'registry.example.com/shop/base:404' }] }, status });
 
 test('snapshotBefore keeps what Undo and the settle check need', () => {
-  assert.deepEqual(snapshotBefore('deployments', deployment({ revision: 3, generation: 6 })), { generation: 6, revision: 3, updateRevision: null, replicas: 4, paused: false });
+  assert.deepEqual(snapshotBefore('deployments', deployment({ revision: 3, generation: 6 })), { generation: 6, revision: 3, updateRevision: null, replicas: 4, paused: false, template: null });
   assert.equal(snapshotBefore('statefulsets', { metadata: { generation: 2 }, spec: {}, status: { updateRevision: 'db-abc' } }).updateRevision, 'db-abc');
   assert.equal(snapshotBefore('daemonsets', { metadata: { generation: 1 }, spec: {} }).replicas, null);
   assert.equal(snapshotBefore('deployments', null), null);
@@ -156,9 +156,9 @@ test('deadline, paused, deleted and loading states', () => {
 test('Undo goes back to the revision the change started from', () => {
   const sets = { replicasets: [replicaSet(2, 'zzz', 0), replicaSet(3, 'aaa', 1), replicaSet(5, 'bbb', 4)], pods: [] };
   const p = progressOf('deployments', deployment({ revision: 5 }), sets);
-  assert.deepEqual(undoPlan({ action: 'apply', before: { revision: 2 } }, p), { type: 'rollback', revision: 2, label: 'Undo · back to rev 2' });
+  assert.deepEqual(undoPlan({ action: 'restart', before: { revision: 2 } }, p), { type: 'rollback', revision: 2, label: 'Undo · back to rev 2' });
   // Without a snapshot (or when that revision is gone): the newest older revision, like kubectl rollout undo.
-  assert.equal(undoPlan({ action: 'apply' }, p).revision, 3);
+  assert.equal(undoPlan({ action: 'restart' }, p).revision, 3);
   assert.equal(undoPlan({ action: 'restart', before: { revision: 4 } }, p).revision, 3);
   // Scale undoes to the old replica count; pause/resume and create have nothing to undo.
   assert.deepEqual(undoPlan({ action: 'scale', before: { replicas: 2 } }, p), { type: 'scale', replicas: 2, label: 'Scale back to 2' });
@@ -168,6 +168,41 @@ test('Undo goes back to the revision the change started from', () => {
   assert.equal(undoPlan({ action: 'undo', before: { revision: 4 } }, p), null, 'no undo of an undo');
   const first = progressOf('deployments', deployment({ revision: 1 }), { replicasets: [replicaSet(1, 'one', 4)], pods: [] });
   assert.equal(undoPlan({ action: 'watch' }, first), null);
+});
+
+// A roll back replaces every pod with an older template. It undoes only an action that changed the template.
+test('after an apply, Undo is offered when the pod template changed and not when only replicas or labels did', () => {
+  const template = image => ({ metadata: { labels: { app: 'web' } }, spec: { containers: [{ name: 'web', image, resources: {} }] } });
+  const withTemplate = (item, image) => ({ ...item, spec: { ...item.spec, template: template(image) } });
+  const track = before => ({ action: 'apply', before });
+  const sets = { replicasets: [replicaSet(5, 'aaa', 0), replicaSet(6, 'bbb', 3)], pods: [] };
+  // Replicas 2 to 3 in the YAML tab: still revision 6, which is running.
+  const was = snapshotBefore('deployments', withTemplate(deployment({ revision: 6, generation: 7, replicas: 2 }), 'web:6'));
+  const scaled = progressOf('deployments', withTemplate(deployment({ revision: 6, generation: 8, observed: 8, replicas: 3 }), 'web:6'), sets, was);
+  assert.equal(undoPlan(track(was), scaled), null, 'revision 5 is not what the apply started from');
+  assert.equal(scaled.fromRevision, null, 'and the card names no revision it came from');
+  // The object as another reader returns it, with its keys in another order, is the same template.
+  const reordered = progressOf('deployments', { ...deployment({ revision: 6, generation: 8, observed: 8 }), spec: { template: { spec: { containers: [{ resources: {}, image: 'web:6', name: 'web' }] }, metadata: { labels: { app: 'web' } } }, replicas: 3 } }, sets, was);
+  assert.equal(undoPlan(track(was), reordered), null);
+  // A new image: revision 7, and Undo goes back to 6.
+  const newer = { ...sets, replicasets: [...sets.replicasets, replicaSet(7, 'ccc', 2)] };
+  const shipped = progressOf('deployments', withTemplate(deployment({ revision: 7, generation: 8, observed: 8, replicas: 2 }), 'web:7'), newer, was);
+  assert.deepEqual(undoPlan(track(was), shipped), { type: 'rollback', revision: 6, label: 'Undo · back to rev 6' });
+  // Without the object from before the apply nobody can tell, and none is offered.
+  assert.equal(undoPlan(track(null), progressOf('deployments', withTemplate(deployment({ revision: 6 }), 'web:6'), sets)), null);
+  // The same before the cluster has seen a restart: its pods still run the revision to go back to.
+  assert.equal(undoPlan({ action: 'restart', before: was }, progressOf('deployments', withTemplate(deployment({ revision: 6, generation: 7, replicas: 2 }), 'web:6'), sets, was)), null);
+
+  // A StatefulSet and a DaemonSet, whose revisions are ControllerRevisions.
+  const revisions = uid => [1, 2, 3].map(revision => ({ metadata: { name: `x-${revision}`, labels: { 'controller-revision-hash': String(revision) }, ownerReferences: [{ uid }] }, revision }));
+  const db = (image, update, replicas = 3) => ({ metadata: { name: 'x', uid: 's', generation: 4 }, spec: { replicas, template: template(image) }, status: { observedGeneration: 4, replicas, readyReplicas: replicas, updatedReplicas: replicas, currentRevision: update, updateRevision: update } });
+  const sts = { controllerrevisions: revisions('s'), pods: [] }; const stsWas = snapshotBefore('statefulsets', db('db:2', 'x-2'));
+  assert.equal(undoPlan(track(stsWas), progressOf('statefulsets', db('db:2', 'x-2', 5), sts, stsWas)), null);
+  assert.equal(undoPlan(track(stsWas), progressOf('statefulsets', db('db:3', 'x-3'), sts, stsWas)).revision, 2);
+  const agent = image => ({ metadata: { name: 'x', uid: 'a', generation: 4 }, spec: { template: template(image) }, status: { observedGeneration: 4, desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberReady: 3, numberAvailable: 3 } });
+  const ds = { controllerrevisions: revisions('a'), pods: [] }; const dsWas = snapshotBefore('daemonsets', agent('agent:2'));
+  assert.equal(undoPlan(track(dsWas), progressOf('daemonsets', agent('agent:2'), ds, dsWas)), null, 'its updateStrategy or labels');
+  assert.equal(undoPlan(track(dsWas), progressOf('daemonsets', agent('agent:3'), ds, dsWas)).revision, 2);
 });
 
 test('helpers: selector for new pods, elapsed time, card key', () => {

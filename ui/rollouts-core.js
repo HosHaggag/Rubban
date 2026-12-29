@@ -23,6 +23,9 @@ const deploymentRevision = object => num(object?.metadata?.annotations?.['deploy
 const isReady = pod => (pod.status?.conditions || []).some(c => c.type === 'Ready' && c.status === 'True');
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+// The pod template as text, the same for two reads of it whatever the order of their keys.
+const templateText = item => (item?.spec?.template ? JSON.stringify(item.spec.template, (key, value) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value)) : null);
+
 // What the workload looked like before an action, so the tracker knows the change has landed and
 // which revision Undo goes back to.
 export function snapshotBefore(resource, item) {
@@ -33,6 +36,7 @@ export function snapshotBefore(resource, item) {
     updateRevision: resource === 'statefulsets' ? item.status?.updateRevision || null : null,
     replicas: resource === 'daemonsets' ? null : num(item.spec?.replicas ?? 1),
     paused: Boolean(item.spec?.paused),
+    template: templateText(item),
   };
 }
 
@@ -111,6 +115,9 @@ export function progressOf(resource, workload, { replicasets = [], controllerrev
     old: live.filter(pod => !isNew(pod)).length,
     terminating: mine.length - live.length,
   };
+  // Whether the action changed the pod template, which is what makes a revision: true, false, or null
+  // when the workload from before it is not known.
+  const templateChanged = before?.template ? before.template !== templateText(workload) : null;
   // The revision the rollout started from: what the workload ran before the action, else the
   // newest older revision that still has pods, else simply the one before the current revision.
   let fromRevision = null;
@@ -119,7 +126,7 @@ export function progressOf(resource, workload, { replicasets = [], controllerrev
   if (fromRevision === null && resource === 'statefulsets' && status.currentRevision && status.currentRevision !== status.updateRevision) fromRevision = revisions.find(r => r.name === status.currentRevision)?.revision ?? null;
   if (fromRevision === null) fromRevision = revisions.find(r => r.revision < (current?.revision ?? Infinity) && mine.some(pod => r.matches(pod) && !pod.metadata?.deletionTimestamp))?.revision ?? null;
   // After an action whose revision moved (its old pods may already be gone): the one before.
-  if (fromRevision === null && before && before.generation !== null && (num(workload.metadata.generation) ?? 0) > before.generation) fromRevision = revisions.find(r => r.revision < (current?.revision ?? Infinity))?.revision ?? null;
+  if (fromRevision === null && templateChanged !== false && before && before.generation !== null && (num(workload.metadata.generation) ?? 0) > before.generation) fromRevision = revisions.find(r => r.revision < (current?.revision ?? Infinity))?.revision ?? null;
   const conditions = status.conditions || [];
   const progressing = conditions.find(c => c.type === 'Progressing');
   const strategy = resource === 'deployments' ? spec.strategy?.type || 'RollingUpdate' : spec.updateStrategy?.type || 'RollingUpdate';
@@ -150,7 +157,7 @@ export function progressOf(resource, workload, { replicasets = [], controllerrev
     generation, strategy, partition,
     paused: Boolean(spec.paused),
     deadline: progressing?.reason === 'ProgressDeadlineExceeded' ? (progressing.message || 'The rollout did not progress within its deadline.') : '',
-    newRevision: current?.revision ?? null, fromRevision,
+    newRevision: current?.revision ?? null, fromRevision, templateChanged,
     newHash: current?.hash || '', newPods, pods: mine,
     revisions: revisions.map(({ revision, name, hash, image }) => ({ revision, name, hash, image })),
   };
@@ -223,6 +230,10 @@ export function undoPlan(track, progress) {
   }
   // Undo of an Undo would bring the broken revision back: roll back from the details instead.
   if (['pause', 'resume', 'create', 'undo'].includes(track.action)) return null;
+  // An older revision undoes only a new pod template. An apply may have changed replicas or labels alone,
+  // and one whose workload from before is not known cannot be told apart.
+  if (track.action !== 'watch' && progress.templateChanged === false) return null;
+  if (track.action === 'apply' && !progress.templateChanged) return null;
   const current = progress.newRevision;
   if (current === null) return null;
   const known = new Set(progress.revisions.map(r => r.revision));

@@ -49,6 +49,8 @@ dark theme:
   there without Refresh;
 - the Advisor's Fix… on a Deployment an autoscaler holds at six replicas: it leaves kubectl's record of the
   last apply alone, so the next `kubectl apply` of the manifest, which names no count, keeps the six;
+- the rollout card after Review → Apply in the YAML tab: no Undo after a change of replicas, and after a new
+  image one that brings back the template that ran before;
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into
   them, a dropped watch, 410 Gone, a cut list and slow lists, the Pods view stops saying Live when no
   watch can run, stays under 100 requests a second in all and 5 a second to any one path, and is Live again by itself within 40 seconds of the
@@ -144,6 +146,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `scenarios/live-views.mjs` | What the user is in the middle of stays while the views redraw. |
 | `scenarios/rightsizing.mjs` | Apply… changes the resources and leaves the image and the replicas as they are. |
 | `scenarios/advisor.mjs` | Fix… changes what the finding names, and the next apply of the manifest keeps an autoscaler's replicas. |
+| `scenarios/undo.mjs` | The rollout card offers Undo after an apply only when the pod template changed. |
 | `drive.mjs` | For the scenarios: find by text, open a view or an object's details, wait, read and write the fake cluster. |
 | `scenarios/timeline-start.mjs` | Argo CD entries on a Timeline that is the first view drawn. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |

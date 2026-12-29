@@ -58,13 +58,16 @@ export function reviewBar({ editor, target, patch = null, confirmText, confirmNa
     applyButton.disabled = true;
     const { yaml, hash, objects } = reviewed;
     try {
+      // Changed Deployments, StatefulSets and DaemonSets get a live rollout card. They are read before
+      // they change, so that Undo on it knows whether there is something to go back from, and to what.
+      const changed = objects.filter(object => object.changed).map(object => ({ context: target.context, namespace: object.namespace || target.namespace, kind: object.kind, name: object.name, created: object.created }));
+      const before = await Promise.all(changed.map(ref => (ref.created ? null : hooks.beforeRollout?.(ref))));
       const response = await post(route, { ...bodyOf(yaml), previewHash: hash }, { context: target.context });
       results.replaceChildren(el('pre', { class: 'output', text: response.output }));
       toast('Applied.');
       reviewed = null; applyButton.textContent = 'Apply';
       onApplied?.();
-      // Changed Deployments, StatefulSets and DaemonSets get a live rollout card.
-      for (const object of objects) if (object.changed) hooks.trackRollout?.({ context: target.context, namespace: object.namespace || target.namespace, kind: object.kind, name: object.name }, { action: object.created ? 'create' : 'apply' });
+      changed.forEach((ref, index) => hooks.trackRollout?.(ref, { action: ref.created ? 'create' : 'apply', before: before[index] ?? null }));
     } catch (error) { applyButton.disabled = false; throw error; }
   }));
 

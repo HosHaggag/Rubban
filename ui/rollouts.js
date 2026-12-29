@@ -3,7 +3,7 @@
 // follows the rollout and says in plain words whether it is going well, stuck or failing, with Undo,
 // the new pods' logs, Pause/Resume and the details one click away. Cards stay across views, tabs and
 // clusters; each one watches its own cluster and namespace (not the current tab's) until dismissed.
-import { state, hooks, el, button, badge, toast, task, post, confirmAction } from './kit.js';
+import { state, hooks, el, button, badge, toast, task, get, post, confirmAction } from './kit.js';
 import { infoFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
 import { workloadSelector, containersOf } from './ops.js';
@@ -26,6 +26,19 @@ const normalizeResource = ref => {
 export function setupRollouts(deps) {
   liveList = deps.liveList;
   hooks.trackRollout = trackRollout;
+  hooks.beforeRollout = beforeRollout;
+}
+
+// A workload before a change that is sent elsewhere (Review → Apply), as trackRollout's `before`; null
+// for other kinds and when it cannot be read in time. Without its generation: an apply of labels alone
+// does not move that, and the card would wait for it.
+async function beforeRollout(ref) {
+  const resource = normalizeResource(ref);
+  if (!resource) return null;
+  try {
+    const item = await get('/api/resource', { context: ref.context, namespace: ref.namespace, resource, name: ref.name }, { signal: AbortSignal.timeout(5000) });
+    return { ...snapshotBefore(resource, item), generation: null };
+  } catch { return null; /* The apply goes on, and its card offers no Undo. */ }
 }
 
 function ensureStack() {
