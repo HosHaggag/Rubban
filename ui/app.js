@@ -1838,7 +1838,16 @@ async function settingsPage() {
   root.append(Object.assign(panel('Prerequisites', environment), { id: 'settings-prerequisites' }), info('Rubban uses local kubeconfig contexts and installed command line tools. Cluster connection, metrics, Argo CD and cost availability depend on your infrastructure.'));
   root.append(Object.assign(panel('Keyboard shortcuts', shortcutList()), { id: 'settings-shortcuts' }));
   root.append(Object.assign(updatesPanel(), { id: 'settings-updates' }));
-  root.append(Object.assign(panel('Help', [el('p', { class: 'muted', text: 'A short walk through the main parts of Rubban.' }), el('div', { class: 'actions' }, button('Show the tour', () => takeTour(), 'compact'), button('Keyboard shortcuts', () => shortcutsDialog(), 'compact quiet'))]), { id: 'settings-help' }));
+  // The desktop app logs to a file; Windows has no menu bar to open its folder from.
+  const openLogFolder = window.rubbanDesktop?.openLogFolder;
+  root.append(Object.assign(panel('Help', [
+    el('p', { class: 'muted', text: 'A short walk through the main parts of Rubban.' }),
+    el('div', { class: 'actions' }, button('Show the tour', () => takeTour(), 'compact'), button('Keyboard shortcuts', () => shortcutsDialog(), 'compact quiet')),
+    ...(openLogFolder ? [
+      el('p', { class: 'muted', style: 'margin-top:16px', text: 'Reporting a problem? Attach rubban.log from the log folder. It holds errors and start-up problems, and no secret values.' }),
+      el('div', { class: 'actions' }, button('Open log folder', task(() => openLogFolder()), 'compact')),
+    ] : []),
+  ]), { id: 'settings-help' }));
   // A section index, so the long page is one click from any setting.
   const index = el('nav', { class: 'settings-index', 'aria-label': 'Settings sections' }, [...root.querySelectorAll('[id^="settings-"]')].map(node => el('a', { href: '#', onclick: event => { event.preventDefault(); node.scrollIntoView({ block: 'start' }); } }, node.querySelector('.panel-heading')?.firstChild?.textContent || node.id.replace('settings-', ''))));
   root.firstChild.after(index);

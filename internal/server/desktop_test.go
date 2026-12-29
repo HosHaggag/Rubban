@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +25,8 @@ type fakeDesktop struct {
 	reports  []map[string]any
 	listener func(any)
 	state    any
+	logs     int   // how often the log folder was opened
+	logsErr  error // what opening it answers
 }
 
 func (f *fakeDesktop) OpenExternal(u string) error { f.opened = append(f.opened, u); return nil }
@@ -30,6 +35,7 @@ func (f *fakeDesktop) SaveFile(name, text string) (bool, error) {
 	f.saved = append(f.saved, name+"="+text)
 	return name != "cancel.txt", nil
 }
+func (f *fakeDesktop) OpenLogFolder() error            { f.logs++; return f.logsErr }
 func (f *fakeDesktop) UpdateState() any                { return f.state }
 func (f *fakeDesktop) UpdateCheck(context.Context) any { return map[string]any{"status": "checking"} }
 func (f *fakeDesktop) UpdateDownload(context.Context) any {
@@ -98,9 +104,47 @@ func TestDesktopRoutes(t *testing.T) {
 		f.post("/api/desktop/updates/install", nil).Value["status"] != "installing" {
 		t.Fatal("updater routes")
 	}
+	// Settings opens the log folder: a Windows window has no menu bar to do it from.
+	if r := f.post("/api/desktop/open-log-folder", nil); r.Status != 200 || d.logs != 1 {
+		t.Fatalf("log folder %d, opened %d times", r.Status, d.logs)
+	}
+	d.logsErr = errors.New("failed to access the specified path")
+	if r := f.post("/api/desktop/open-log-folder", nil); r.Status != 500 || !strings.Contains(r.Value["error"].(string), "failed to access") {
+		t.Fatalf("log folder that cannot be opened: %d %v", r.Status, r.Value)
+	}
 	// Smoke-only routes are 404 outside smoke mode.
 	if f.post("/api/desktop/renderer-error", map[string]any{"message": "boom"}).Status != 404 {
 		t.Fatal("renderer-error outside smoke")
+	}
+}
+
+// Every request ui/desktop-bridge.js can send has a route: a missing one only shows as an error toast
+// in the packaged app.
+func TestEveryRouteOfTheDesktopBridgeIsServed(t *testing.T) {
+	source, err := os.ReadFile("../../ui/desktop-bridge.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, conn, _ := desktopFixture(t, true)
+	f := &fixture{t: t, conn: conn}
+	calls := regexp.MustCompile(`call\('(/api/desktop/[a-z/-]+)'(, \{)?`).FindAllStringSubmatch(string(source), -1)
+	paths := map[string]bool{}
+	for _, call := range calls {
+		paths[call[1]] = true
+		status := 0
+		if call[2] == "" {
+			status = f.get(call[1]).Status
+		} else {
+			status = f.post(call[1], map[string]any{}).Status
+		}
+		if status == 404 {
+			t.Errorf("%s is not served", call[1])
+		}
+	}
+	for _, path := range []string{"/api/desktop/updates", "/api/desktop/updates/download", "/api/desktop/open-log-folder"} {
+		if !paths[path] {
+			t.Errorf("the bridge never calls %s", path)
+		}
 	}
 }
 

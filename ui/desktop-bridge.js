@@ -63,6 +63,7 @@
     openExternal: function (url) { return call('/api/desktop/open-external', { url: String(url) }); },
     setTheme: function (preference) { return call('/api/desktop/theme', { theme: String(preference) }); },
     saveFile: function (name, text) { return call('/api/desktop/save-file', { name: String(name), text: String(text) }).then(function (data) { return data.saved === true; }); },
+    openLogFolder: function () { return call('/api/desktop/open-log-folder', {}); },
     updates: updates,
   });
 

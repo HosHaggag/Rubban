@@ -18,6 +18,8 @@ type DesktopHooks interface {
 	SetTheme(theme string) error
 	// SaveFile shows a native Save dialog and writes text; it reports whether a file was written.
 	SaveFile(name, text string) (bool, error)
+	// OpenLogFolder shows the folder of rubban.log in Explorer or Finder.
+	OpenLogFolder() error
 	// Updater state machine. State values are sent to the page as JSON.
 	UpdateState() any
 	UpdateCheck(ctx context.Context) any
@@ -112,6 +114,11 @@ func init() {
 				return nil, 0, true, apierr.New(err.Error(), 500)
 			}
 			return kobj.Obj{"saved": saved}, 200, true, nil
+		case q.Method == "POST" && q.Route == "/api/desktop/open-log-folder":
+			if err := d.OpenLogFolder(); err != nil {
+				return nil, 0, true, apierr.New(err.Error(), 500)
+			}
+			return kobj.Obj{"ok": true}, 200, true, nil
 		case q.Method == "POST" && q.Route == "/api/desktop/renderer-error" && b.opts.Smoke:
 			message, _ := q.Body["message"].(string)
 			stack, _ := q.Body["stack"].(string)
