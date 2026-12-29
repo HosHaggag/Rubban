@@ -34,6 +34,11 @@ type Backend interface {
 	RunnerInjected() bool
 }
 
+// maxPodStreams is how many containers of one pod kubectl may follow at once. It refuses more than five
+// unless told so, init containers included; all of them are streams of the one kubectl, so this is only
+// a number no pod reaches.
+const maxPodStreams = 100
+
 // Args builds the kubectl logs command for a /api/logs request.
 func Args(query map[string]string) ([]string, error) {
 	get := func(k string) any {
@@ -87,7 +92,7 @@ func Args(query map[string]string) ([]string, error) {
 	case c == "*":
 		args = append(args, "--all-containers=true")
 		if query["selector"] == "" {
-			args = append(args, "--prefix=true")
+			args = append(args, "--prefix=true", fmt.Sprintf("--max-log-requests=%d", maxPodStreams))
 		}
 	case c != "":
 		name, err := validate.Name(c, "container")

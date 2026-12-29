@@ -414,6 +414,15 @@ func TestSinglePodLogsKeepTheirOwnPath(t *testing.T) {
 	}
 }
 
+func TestAllContainersOfAPodAreMoreThanKubectlFollowsUnasked(t *testing.T) {
+	// kubectl refuses to follow more than five streams unless told how many it may, and counts init
+	// containers too: a CNI agent or a pod with a few init containers showed only that refusal.
+	args, err := Args(map[string]string{"context": "dev", "namespace": "apps", "pod": "cilium-x", "container": "*", "tail": "10"})
+	if want := []string{"--context=dev", "--namespace=apps", "logs", "cilium-x", "--follow=true", "--tail=10", "--all-containers=true", "--prefix=true", "--max-log-requests=100"}; err != nil || !reflect.DeepEqual(args, want) {
+		t.Fatalf("%v %v", args, err)
+	}
+}
+
 func TestMultiLogsShowAnEndlessLineInPiecesInsteadOfHoldingItAll(t *testing.T) {
 	// A container that never writes a newline (a progress bar, binary output) must not grow the
 	// reader's buffer for as long as the dock is open: past maxPartialLine the text goes out as a line.

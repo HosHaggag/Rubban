@@ -66,6 +66,15 @@ async function run(page, { url, apiUrl }) {
     if (tags !== 'PRE') fail(`two copied lines are pasted as <${tags}>, which joins them in a mail or a document`);
   });
 
+  await step('all containers of a pod with six of them', async () => {
+    const names = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'];
+    const pod = { apiVersion: 'v1', kind: 'Pod', metadata: { name: 'six-00001', namespace: 'ns-02', labels: { app: 'six' } }, spec: { nodeName: 'node-000', containers: names.map(name => ({ name, image: 'x' })) }, status: { phase: 'Running' } };
+    await fetch(`${apiUrl}/api/v1/namespaces/ns-02/pods`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pod) });
+    try { await openLogs(page, { context: 'fakeapi', namespace: 'ns-02', pod: 'six-00001', containers: names, container: '*' }); } catch { fail(`the dock shows ${JSON.stringify(await page.eval(`${OUTPUT}.textContent.slice(0, 200)`))}`); return; }
+    const missing = await page.eval(`${JSON.stringify(names)}.filter(name => !${OUTPUT}.textContent.includes('/' + name + '] '))`);
+    if (missing.length) fail(`no line of ${missing.join(', ')}`);
+  });
+
   await step('a workload over the limit says how many containers are not followed', async () => {
     for (let i = 0; i < 12; i++) {
       const pod = { apiVersion: 'v1', kind: 'Pod', metadata: { name: `wide-${String(i).padStart(2, '0')}`, namespace: 'ns-02', labels: { app: 'wide' } }, spec: { nodeName: 'node-000', containers: [{ name: 'api', image: 'x' }, { name: 'istio-proxy', image: 'x' }] }, status: { phase: 'Running' } };

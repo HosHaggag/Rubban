@@ -261,7 +261,7 @@ export function openLogs(target) {
   const countText = count => `${number(count)} ${count === 1 ? 'line' : 'lines'}`;
   const setWrap = on => { options.wrap = on; output.classList.toggle('wrap', on); savePrefs(); };
   const kubectlCommand = () => kubectlLogsCommand({ context: target.context, namespace: target.namespace, pod: target.pod, selector: target.selector, container: target.pod ? options.container : options.container || '*',
-    since: options.since, sinceTime: options.sinceTime, tail: options.tail, previous: options.previous, timestamps: options.timestamps, follow: options.follow, pods: pods.length });
+    since: options.since, sinceTime: options.sinceTime, tail: options.tail, previous: options.previous, timestamps: options.timestamps, follow: options.follow, pods: pods.length, containers: containers.length });
   const clearBuffer = () => { lines.length = 0; lineStyles.length = 0; rendered = 0; rest = ''; bytes = 0; patterns.reset(); renderAll(); search(0); };
   // A one-field popup under a control: Enter or the button applies (onApply returns an error to keep it
   // open), Escape or a click elsewhere closes it; focus goes back to the control either way.

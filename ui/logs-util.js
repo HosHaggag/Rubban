@@ -147,7 +147,7 @@ export const containersOfPods = pods => [...new Set((pods || []).flatMap(pod => 
 // The `kubectl logs` command for what the dock shows. Include and Exclude are the dock's own filters,
 // not kubectl arguments, so they are left out. Throws when a value cannot be pasted safely (shell.js).
 const sinceText = seconds => (seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`);
-export function kubectlLogsCommand({ context, namespace, pod, selector, container, since, sinceTime, tail, previous, timestamps, follow, pods = 0 }) {
+export function kubectlLogsCommand({ context, namespace, pod, selector, container, since, sinceTime, tail, previous, timestamps, follow, pods = 0, containers = 0 }) {
   const args = ['kubectl'];
   if (context) args.push(shellArg(context, 'context name', { prefix: '--context=' }));
   if (namespace) args.push('-n', shellArg(namespace, 'namespace'));
@@ -163,7 +163,8 @@ export function kubectlLogsCommand({ context, namespace, pod, selector, containe
   if (timestamps) args.push('--timestamps');
   if (follow && !previous) {
     args.push('-f');
-    if (!pod && pods > 5) args.push(`--max-log-requests=${pods}`);
+    const streams = pod ? (container === '*' ? containers : 1) : pods;
+    if (streams > 5) args.push(`--max-log-requests=${streams}`);
   }
   return args.join(' ');
 }

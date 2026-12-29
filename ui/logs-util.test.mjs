@@ -139,6 +139,10 @@ test('Copy as kubectl: the command for what the dock shows', async () => {
   assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', selector: 'app=web,tier in (a,b)', container: '*', tail: '-1', follow: true, pods: 8 }),
     "kubectl --context=c -n n logs -l 'app=web,tier in (a,b)' --prefix --all-containers --tail=-1 -f --max-log-requests=8");
   assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', selector: 'app=web', container: 'app', tail: '500', follow: false, pods: 8 }), 'kubectl --context=c -n n logs -l app=web --prefix -c app --tail=500');
+  // All containers of a pod: kubectl follows five of them unless told otherwise.
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', container: '*', tail: '500', follow: true, containers: 6 }), 'kubectl --context=c -n n logs p --all-containers --tail=500 -f --max-log-requests=6');
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', container: '*', tail: '500', follow: true, containers: 5 }), 'kubectl --context=c -n n logs p --all-containers --tail=500 -f');
+  assert.equal(kubectlLogsCommand({ context: 'c', namespace: 'n', pod: 'p', container: 'app', tail: '500', follow: true, containers: 6 }), 'kubectl --context=c -n n logs p -c app --tail=500 -f');
   // Odd values are quoted for the shell; a time instead of a duration.
   assert.equal(kubectlLogsCommand({ context: 'prod eu', namespace: 'n', pod: 'p', sinceTime: '2026-12-15T03:12:00Z', tail: '500' }), "kubectl '--context=prod eu' -n n logs p --since-time=2026-12-15T03:12:00Z --tail=500");
   // A context name from someone else's kubeconfig that would end the quotes in PowerShell or run a second

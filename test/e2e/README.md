@@ -50,7 +50,8 @@ dark theme:
   fault ending; a 401 says signed out and a 403 on pods says permission, and each comes back with Retry or Try again (`--no-faults` skips it);
 - the log dock (`log-dock`), fed with lines of the scenario's own: with 12,000 lines of Arabic and Latin
   text in it one more line is drawn at once, its rows and a copied selection are the lines, and copied
-  lines stay preformatted where they are pasted with their formatting; a workload of 24 containers shows
+  lines stay preformatted where they are pasted with their formatting; a pod with six containers shows
+  all of them; a workload of 24 containers shows
   lines of all 12 pods and says that 4 containers are not followed;
 - a pod terminal and a port forward (`--no-sessions` skips it, `--sessions-only` runs only it): a
   shell from a pod's row menu shows its prompt and a typed command's output, the pod sees the dock's
