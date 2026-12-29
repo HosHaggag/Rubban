@@ -21,6 +21,7 @@ import {
   readStore,
   writeStore,
   age,
+  timeSeconds,
   statusOf,
   liveKey,
   liveStamp,
@@ -48,7 +49,7 @@ import { kindOverview, kindMetrics, detailActions, metricsView } from './details
 import { openLogs, openTerminal, setupDock, toggleDock, localShellTarget } from './dock.js';
 import { clusterQueries } from './promql.js';
 import { TEMPLATES, templateFor } from './templates.js';
-import { showChart, installDialog, showRelease, releaseMenu, repositoriesPanel } from './helm.js';
+import { showChart, installDialog, showRelease, releaseMenu, repositoriesPanel, ago as helmAgo } from './helm.js';
 import { consumption, resetPrometheusProvider } from './detail-common.js';
 import { argoDetails, argoManagerPage, appMenu as argoMenu, appErrors as argoErrors } from './argocd.js';
 import { rabbitmqPage } from './rabbitmq.js';
@@ -1763,7 +1764,6 @@ async function helmPage() {
   try { response = await get('/api/helm', clusterQuery()); }
   catch (error) { if (error.status === 503 && /helm/i.test(error.message)) return helmMissing(); throw error; }
   const root = page('Helm releases', `${state.namespace === '*' ? 'All namespaces' : state.namespace} · releases installed in this cluster.`, actions(button('Browse charts', () => openView('helm-charts', undefined, 'Helm Charts'), 'compact'), button('Install chart', () => helmDialog('install'), 'primary compact'), button('↻ Refresh', render, 'compact')));
-  const updated = r => { const date = new Date(String(r.updated || '').replace(/ \+0000 UTC$/, 'Z').replace(' ', 'T')); return Number.isFinite(date.getTime()) ? date : null; };
   root.append(table(response.releases || [], [
     { id: 'name', title: 'Release', class: 'name', locked: true, render: r => r.name, sort: r => r.name },
     { id: 'namespace', title: 'Namespace', render: r => r.namespace, sort: r => r.namespace },
@@ -1771,7 +1771,7 @@ async function helmPage() {
     { id: 'revision', title: 'Revision', class: 'num', render: r => String(r.revision), sort: r => Number(r.revision) },
     { id: 'appVersion', title: 'App version', render: r => r.app_version || r.appVersion || '—' },
     { id: 'status', title: 'Status', render: r => badge(r.status, r.status === 'deployed' ? 'good' : /failed/.test(r.status) ? 'bad' : 'warn'), sort: r => r.status },
-    { id: 'updated', title: 'Updated', render: r => (updated(r) ? `${age(updated(r).toISOString())} ago` : r.updated || '—'), sort: r => -(updated(r)?.getTime() || 0) },
+    { id: 'updated', title: 'Updated', render: r => helmAgo(r.updated), sort: r => -(timeSeconds(r.updated) || 0) },
   ], showRelease, { id: 'helm:releases', key: r => `${r.namespace}/${r.name}`, stamp: r => `${r.revision}|${r.status}`, menu: releaseMenu, searchText: r => `${r.name} ${r.namespace} ${r.chart} ${r.status}`, placeholder: 'Filter releases…', empty: 'No Helm releases in this scope.' }));
   return root;
 }

@@ -211,9 +211,10 @@ func routeTimelineHelm(b backend, q *server.Request) (any, error) {
 		}
 		releases = append(releases, helmTimelineRelease{Name: name, Namespace: namespace, Chart: kobj.StrOf(r["chart"]), Status: kobj.StrOf(r["status"]), Updated: kobj.StrOf(r["updated"]), History: []helmRevision{}})
 	}
-	// Newest first; Helm's "updated" text sorts by time within one zone, which is what one cluster's
-	// list carries.
-	sort.SliceStable(releases, func(i, j int) bool { return releases[i].Updated > releases[j].Updated })
+	// Newest first, by the time and not its text: each release has the zone it was deployed from.
+	sort.SliceStable(releases, func(i, j int) bool {
+		return server.HelmTime(releases[i].Updated).After(server.HelmTime(releases[j].Updated))
+	})
 	truncated := len(releases) > timelineHelmReleases
 	if truncated {
 		releases = releases[:timelineHelmReleases]

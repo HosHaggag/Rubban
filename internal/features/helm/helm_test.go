@@ -68,6 +68,36 @@ func TestHelmListReturnsEveryReleaseOfALargeCluster(t *testing.T) {
 	}
 }
 
+// `helm list` prints when a release was updated as Go prints a time, in the zone it was deployed from. The
+// page could read only the UTC ones, so a release upgraded from a laptop in Riyadh showed the raw text and
+// sorted as the oldest.
+func TestHelmListGivesTimesThatAnyZoneCanBeReadFrom(t *testing.T) {
+	want := map[string]string{
+		"2026-12-28 17:59:51.075374633 +0300 +03": "2026-12-28T17:59:51+03:00",
+		"2026-12-28 17:59:51 +0300 +0300":         "2026-12-28T17:59:51+03:00",
+		"2026-07-01 09:00:00.5 -0400 EDT":         "2026-07-01T09:00:00-04:00",
+		"2026-12-28 05:45:00 +0545 +0545":         "2026-12-28T05:45:00+05:45",
+		"2026-11-28 21:03:00 +0000 UTC":           "2026-11-28T21:03:00Z",
+		"2026-11-28T21:03:00Z":                    "2026-11-28T21:03:00Z",
+		"-":                                       "-",
+	}
+	var releases []any
+	for text := range want {
+		releases = append(releases, map[string]any{"name": text, "updated": text})
+	}
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		if c.Args[0] == "list" {
+			return servertest.Out(releases, 0)
+		}
+		return servertest.Out([]any{}, 0)
+	})
+	for _, r := range x.Get("/api/helm?context=dev&namespace=*").Value["releases"].([]any) {
+		if release := r.(map[string]any); release["updated"] != want[release["name"].(string)] {
+			t.Errorf("%q became %q, want %q", release["name"], release["updated"], want[release["name"].(string)])
+		}
+	}
+}
+
 func TestHelmListFailureAndRepositoryWarning(t *testing.T) {
 	x := servertest.New(t, func(c servertest.Call) server.Result {
 		if c.Args[0] == "list" {

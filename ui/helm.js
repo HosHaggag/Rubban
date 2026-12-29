@@ -1,13 +1,12 @@
 // Helm: chart browser with README, versions and default values; release details with values,
 // notes, managed resources and revision history; install, upgrade, rollback and uninstall.
-import { state, hooks, $, el, button, badge, info, loading, get, post, table, dl, section, toast, task, confirmAction, modal, makeForm, copyButton, age, clusterQuery, empty } from './kit.js';
+import { state, hooks, $, el, button, badge, info, loading, get, post, table, dl, section, toast, task, confirmAction, modal, makeForm, copyButton, age, timeSeconds, clusterQuery, empty } from './kit.js';
 import { renderMarkdown } from './markdown.js';
 import { resourceForKind } from './kinds.js';
 import { completeRelease } from './helm-release.js';
 
 const statusBadge = status => badge(status || 'unknown', status === 'deployed' ? 'good' : /failed/.test(status || '') ? 'bad' : 'warn');
-const helmTime = value => { if (!value) return ''; const date = new Date(String(value).replace(/ \+0000 UTC$/, 'Z').replace(' ', 'T')); return Number.isFinite(date.getTime()) ? date : null; };
-const ago = value => { const date = helmTime(value); return date ? `${age(date.toISOString())} ago` : String(value || '—'); };
+export const ago = value => (value && Number.isFinite(timeSeconds(value)) ? `${age(value)} ago` : String(value || '—'));
 
 function openDrawer(kind, name) {
   state.selected = { helm: true, name }; $('#drawer').classList.remove('hidden');

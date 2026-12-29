@@ -2,6 +2,7 @@ package timeline
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -155,6 +156,29 @@ func TestTimelineHelmReadsTheHistoryOfEveryReleaseInScope(t *testing.T) {
 	}
 	if !servertest.HasArg(helmCalls(x, "history")[0].Args, "--namespace=shop") && !servertest.HasArg(helmCalls(x, "history")[1].Args, "--namespace=shop") {
 		t.Fatal("history runs in the release's namespace")
+	}
+}
+
+// The 40 releases whose history is read are the newest by time, not by the text Helm prints, which is in
+// the zone each release was deployed from.
+func TestTimelineHelmOrdersReleasesOfSeveralZonesByTime(t *testing.T) {
+	x := servertest.New(t, func(c servertest.Call) server.Result {
+		if c.Args[0] == "list" {
+			return servertest.Out([]any{
+				map[string]any{"name": "from-riyadh", "namespace": "shop", "updated": "2026-12-28 17:59:51.6 +0300 +03"}, // 14:59 UTC
+				map[string]any{"name": "from-ci", "namespace": "shop", "updated": "2026-12-28 15:30:00 +0000 UTC"},
+				map[string]any{"name": "from-new-york", "namespace": "shop", "updated": "2026-12-28 11:15:00 -0500 EST"}, // 16:15 UTC
+				map[string]any{"name": "never", "namespace": "shop", "updated": "-"},
+			}, 0)
+		}
+		return servertest.Out([]any{}, 0)
+	})
+	var names []string
+	for _, r := range x.Get("/api/timeline/helm?context=prod&namespace=*").Value["releases"].([]any) {
+		names = append(names, r.(map[string]any)["name"].(string))
+	}
+	if want := []string{"from-new-york", "from-ci", "from-riyadh", "never"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("order %v, want %v", names, want)
 	}
 }
 

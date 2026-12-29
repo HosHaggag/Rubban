@@ -84,6 +84,13 @@ func routeHelmList(h server.Helm, q *server.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, it := range kobj.ListOf(releases) {
+		if release := kobj.ObjOf(it); release != nil {
+			if t := server.HelmTime(kobj.StrOf(release["updated"])); !t.IsZero() {
+				release["updated"] = t.Format(time.RFC3339)
+			}
+		}
+	}
 	return kobj.Obj{"releases": releases, "repositories": repositories, "warnings": warnings}, nil
 }
 

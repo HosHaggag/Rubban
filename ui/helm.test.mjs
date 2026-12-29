@@ -1,4 +1,4 @@
-// The Helm Upgrade dialog: what its Values box means when it is sent.
+// The Helm pages: how a release's time reads, and what the Values box of an Upgrade means when it is sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeBrowser } from './fake-dom.mjs';
@@ -10,6 +10,17 @@ const helm = await import('./helm.js');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const release = { name: 'payments', namespace: 'platform', chart: 'payments-api-2.4.0', context: 'staging' };
 const field = name => document.querySelector(`#action-dialog [name="${name}"]`);
+
+test('a release’s time is an age, whatever zone it was deployed from', () => {
+  const updated = Date.now() - 150_000; // two minutes and a half, so a slow run is not three
+  assert.equal(helm.ago(new Date(updated).toISOString()), '2m ago');
+  // What the server makes of "2026-12-28 17:59:51 +0300 +03", and what `helm history` prints.
+  const riyadh = new Date(updated + 3 * 3600_000).toISOString();
+  assert.equal(helm.ago(riyadh.replace('Z', '+03:00')), '2m ago');
+  assert.equal(helm.ago(riyadh.replace(/\.\d+Z/, '.075374633+03:00')), '2m ago');
+  assert.deepEqual([helm.ago('-'), helm.ago(''), helm.ago(undefined)], ['-', '—', '—']);
+});
+
 // Opens the dialog; answer(values) lets the request for the release's values answer, fail() lets it fail.
 function open(t) {
   state.context = 'staging'; browser.requests.length = 0;

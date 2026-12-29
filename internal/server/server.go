@@ -251,6 +251,18 @@ func HelmListArgs(kubeContext string, nsArgs []string) []string {
 	return append(args, nsArgs...)
 }
 
+// HelmTime reads the "updated" of `helm list`: a time as Go prints it, in the zone the release was
+// deployed from ("2026-12-28 17:59:51.075374633 +0300 +03"). The zero time is no time ("-").
+func HelmTime(text string) time.Time {
+	fields := strings.Fields(text)
+	if len(fields) < 3 {
+		return time.Time{}
+	}
+	// The zone's name adds nothing to its offset, and not every one can be parsed.
+	t, _ := time.Parse("2006-01-02 15:04:05 -0700", strings.Join(fields[:3], " "))
+	return t
+}
+
 // Start listens on 127.0.0.1:port (0 picks a free port).
 func (b *Backend) Start(port int) (Connection, error) {
 	if b.IsClosed() {
