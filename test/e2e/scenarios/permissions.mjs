@@ -10,19 +10,19 @@ async function run(page, { apiUrl }) {
   async function expect(what, read, ok, options) { const seen = await ui.until(read, ok, options); if (!ok(seen)) throw new Error(`${what}: ${JSON.stringify(seen)?.slice(0, 900)}`); }
   const fault = async query => { const res = await fetch(`${apiUrl}/_fakeapi/faults?${query}`, { method: 'POST' }); if (!res.ok) throw new Error(`fault ${query}: HTTP ${res.status}`); };
   const refuse = resource => fault(`status=403&resource=${resource}&for=300s`);
+  // Refused from the start: the page, and Rubban's server, keep the lists of a view opened before for a while.
+  const again = async resource => { await refuse(resource); await fault('drop=1'); await page.eval(`delete document.documentElement.dataset.ready`); await page.send('Page.reload'); await sleep(500); await page.waitForFunction(`document.documentElement.dataset.ready === 'true'`, { timeout: 30000 }); };
   const allow = () => fault('clear=1');
 
   await check('Check my access on a page that is refused shows the list of permissions', async () => {
-    await refuse('ingresses');
+    await again('ingresses');
     await ui.openView('Ingresses');
-    await ui.click('#main .error-state button', 'Check my access');
+    await ui.click('#main .error-state button', 'Check my access', { timeout: 20000 });
     await expect('the access list', () => page.eval(`(() => { const main = document.querySelector('#main').getBoundingClientRect(); const panel = document.querySelector('#settings-access')?.getBoundingClientRect(); return panel ? { top: panel.top - main.top, room: main.height } : null; })()`), at => at && at.top > -5 && at.top < at.room / 2);
   });
   await allow();
 
   // ---- One kind refused: nothing goes on loading, and nothing reads as empty that was not read ----
-  // Each part is refused from the start: a page opened before keeps its lists for a while.
-  const again = async resource => { await refuse(resource); await fault('drop=1'); await page.eval(`delete document.documentElement.dataset.ready`); await page.send('Page.reload'); await sleep(500); await page.waitForFunction(`document.documentElement.dataset.ready === 'true'`, { timeout: 30000 }); };
   const text = () => page.eval(`document.querySelector('#main').innerText.replace(/\\s+/g, ' ')`);
   const waiting = /Loading|Waiting for metrics|Measuring|Looking for usage/;
   const view = async (title, ...wanted) => { await ui.openView(title); await expect(`${title} says`, text, seen => !waiting.test(seen) && wanted.every(words => seen.includes(words)), { timeout: 20000 }); };
