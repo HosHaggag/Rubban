@@ -143,6 +143,10 @@ test('a login that never reached the console is not called refused, and is sent 
   await p.wait(2000);
   assert.deepEqual(types(w), ['ready', 'login-sent', 'waiting', 'login-sent']);
   assert.equal(p.status.textContent, ''); // the old message is no answer to the new sign-in
+  // A tunnel that comes and goes: not without end, and two seconds apart.
+  for (let i = 0; i < 40; i++) { p.status.textContent = 'Login failed'; w.alive = { ok: true, lost: 0 }; await p.wait(500); }
+  assert.equal(w.asked.filter(path => path === '/__rubban/login').length, 5);
+  assert.equal(types(w).at(-1), 'login-timeout');
 });
 
 test('a posted sign-in that leads to the start page goes on to the place Rubban asked for', async t => {
@@ -188,9 +192,9 @@ test('a session that ends soon after the sign-in is signed in again only when 30
   const next = open(w, { form: true, handler: take });
   await next.connect();
   await next.wait(15000);
-  assert.equal(w.asked.length, 1);
+  assert.deepEqual([w.asked.length, types(w).at(-1)], [1, 'signed-out']);
   await next.wait(6000);
-  assert.equal(w.asked.length, 2);
+  assert.deepEqual([w.asked.length, types(w).at(-1)], [2, 'login-sent']);
 });
 
 test('a page that can never stay signed in is given up after three tries', async t => {
@@ -223,6 +227,20 @@ test('whoever signs out by hand stays signed out, and a login typed by hand is n
   out.button.click();
   await out.change({ form: false, signedIn: true });
   assert.deepEqual(w.messages.at(-2), { type: 'rubban:authenticated', user: 'bob' });
+});
+
+test('a page that is neither signed in nor asks for it is said after a while, and is signed in when it shows so', async t => {
+  over(t);
+  const w = world();
+  const p = open(w, {});
+  await p.connect();
+  await p.wait(19000);
+  assert.deepEqual(types(w), ['ready']);
+  await p.wait(2000);
+  await p.wait(60000);
+  assert.deepEqual(types(w), ['ready', 'login-timeout']);
+  await p.change({ signedIn: true });
+  assert.deepEqual(types(w), ['ready', 'login-timeout', 'authenticated', 'place']);
 });
 
 test('a login that could not be read is said once and nothing is filled in', async t => {

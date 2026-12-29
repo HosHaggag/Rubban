@@ -52,7 +52,7 @@
   }
 
   // ---- Messages ------------------------------------------------------------------------------
-  let connected = false; // Rubban has said where the console should be
+  let connected = 0; // when Rubban said where the console should be
   let wanted = '';
   window.addEventListener('message', event => {
     if (event.source !== window.parent || !parents.includes(event.origin)) return;
@@ -60,7 +60,7 @@
     if (type === 'rubban:connect') {
       wanted = localPlace(place);
       if (fresh) memory.forget(); // the user asked for this load: what came before does not count
-      connected = true;
+      connected = Date.now();
       look();
     } else if (type === 'rubban:shown') rest?.(!shown);
   });
@@ -104,6 +104,7 @@
   let phase = ''; // what this document last told Rubban
   let attempt = null; // the sign-in this document waits for, or is through with: { at, over, back }
   let busy = false; // asking the proxy
+  let unheard = 0; // sign-ins of this document that never reached the console
   let looking = 0; let lookAt = 0;
   const one = selector => { try { return selector ? document.querySelector(selector) : null; } catch { return null; } };
   const signedIn = () => Boolean(one(login.signedIn));
@@ -135,7 +136,11 @@
     if (!login || !connected || busy) return;
     if (signedIn()) { arrived(); return; }
     if (attempt) { if (!attempt.over) outcome(); return; }
-    if (!signInForm()) return;
+    if (!signInForm()) {
+      // Neither signed in nor asked to: a page this console's settings do not know.
+      if (Date.now() - connected < PATIENCE) lookIn(PATIENCE); else if (!phase) tell('rubban:login-timeout');
+      return;
+    }
     if (phase === 'rubban:authenticated') phase = '';
     const last = memory.get();
     const since = Date.now() - (last.at || 0);
@@ -146,7 +151,7 @@
     // A posted form that leads back to the form: the console said no.
     if (last.state === 'sent' && !login.script && since < PAUSE && (!login.failed || refused())) { attempt = { at: last.at, back: true }; outcome(); return; }
     if (last.state === 'sent' && last.tries >= 3) { attempt = { over: true }; tell('rubban:login-timeout'); return; }
-    if (since < PAUSE) { lookIn(PAUSE - since); return; }
+    if (since < PAUSE) { tell('rubban:signed-out'); lookIn(PAUSE - since); return; }
     signIn(last);
   }
 
@@ -173,12 +178,12 @@
     busy = true;
     const answer = await alive();
     const lost = !answer.ok || (answer.lost >= 0 && answer.lost <= Date.now() - attempt.at);
-    if (lost) { tell('rubban:waiting'); await answering(); }
+    if (lost) { tell('rubban:waiting'); await pause(2000); await answering(); }
     busy = false;
-    if (lost) { attempt = null; memory.note({ at: 0, state: '' }); look(); return; }
+    if (lost && ++unheard < 5) { attempt = null; memory.note({ at: 0, state: '' }); look(); return; }
     attempt.over = true;
-    memory.note({ state: 'refused' });
-    tell('rubban:login-failed');
+    memory.note({ state: lost ? '' : 'refused' });
+    tell(lost ? 'rubban:login-timeout' : 'rubban:login-failed');
   }
 
   async function signIn(last) {
@@ -249,7 +254,7 @@
     new MutationObserver(() => lookIn(50)).observe(document, { childList: true, subtree: true, characterData: true });
     window.addEventListener('load', () => lookIn(0));
     // Should Rubban not answer, the console still signs in; it only has no place to go back to.
-    setTimeout(() => { if (!connected) { connected = true; look(); } }, 3000);
+    setTimeout(() => { if (!connected) { connected = Date.now(); look(); } }, 3000);
   }
 
   // ---- What only one product's page needs ----------------------------------------------------
