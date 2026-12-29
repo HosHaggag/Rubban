@@ -67,7 +67,8 @@ type Result struct {
 
 // State is the updater state shown in the UI. The JSON shape matches the Node module.
 // CheckError is additive: it carries the failure of a periodic check that did not disturb a
-// verified, ready update (A22).
+// verified, ready update (A22). Latest is the newer version the last good check found, "" when this
+// build is up to date: the page takes an error with a Latest for a problem with that update.
 type State struct {
 	Status     string  `json:"status"`
 	Current    string  `json:"current"`
@@ -394,7 +395,7 @@ func (u *Updater) doCheck(ctx context.Context) error {
 	switch {
 	case cmp >= 0:
 		u.setAsset(nil)
-		u.update(func(s *State) { s.Status = StatusUpToDate; s.Latest = version; s.Notes = ""; s.LastCheck = lastCheck })
+		u.update(func(s *State) { s.Status = StatusUpToDate; s.Latest = ""; s.Notes = ""; s.LastCheck = lastCheck })
 	case asset == nil:
 		u.setAsset(nil)
 		u.update(func(s *State) {

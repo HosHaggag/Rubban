@@ -610,6 +610,28 @@ func TestFailedCheckKeepsReadyA22(t *testing.T) {
 	}
 }
 
+// The page shows "Update problem" for an error while a newer version is known. A build that is up to date
+// knows of none, so a later check that fails (a laptop off the network) is not an update problem.
+func TestAFailedCheckOfAnUpToDateBuildNamesNoVersion(t *testing.T) {
+	for _, latest := range []string{"0.11.0", "0.10.9"} { // the running release, and one rolled back since
+		h := setup(t, opts{version: "0.11.0", latest: latest})
+		if st := h.u.Check(context.Background()); st.Status != StatusUpToDate || st.Latest != "" {
+			t.Errorf("%s published: %+v", latest, st)
+		}
+		h.failCheck = true
+		if st := h.u.Check(context.Background()); st.Status != StatusError || st.Error == "" || st.Latest != "" {
+			t.Errorf("%s published, then a failed check: %+v", latest, st)
+		}
+	}
+	// With a newer version known, the failure still names it.
+	newer := setup(t, opts{})
+	newer.u.Check(context.Background())
+	newer.failCheck = true
+	if st := newer.u.Check(context.Background()); st.Status != StatusError || st.Latest != "0.11.0" {
+		t.Errorf("newer version known: %+v", st)
+	}
+}
+
 // A25: progress is emitted only when the whole percentage changes.
 func TestProgressEmittedOnWholePercentChangesA25(t *testing.T) {
 	payload := bytes.Repeat([]byte("p"), 100000)
