@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { visibleSteps, placeCard } from './tour.js';
+import { visibleSteps, placeCard, clipRect } from './tour.js';
 
 test('steps are filtered by their when() condition', () => {
   const steps = [{ id: 'a' }, { id: 'b', when: ctx => ctx.cluster }, { id: 'c', when: () => false }];
@@ -28,4 +28,11 @@ test('the card stays inside the viewport and is centred without a target', () =>
   const edge = placeCard(rect(0, 0, 40, 40), card, viewport, 'top');
   assert.ok(edge.left >= 8 && edge.top >= 8);
   assert.deepEqual(placeCard(null, card, viewport), { top: 280, left: 350, placement: 'center' });
+});
+
+test('the light falls on the part of the target that can be seen', () => {
+  const panel = rect(20, 100, 600, 300);
+  assert.deepEqual(clipRect(rect(20, 140, 780, 32), [panel, rect(0, 0, 640, 480)]), rect(20, 140, 600, 32));
+  assert.deepEqual(clipRect(rect(100, 380, 50, 40), [panel]), rect(100, 380, 50, 20));
+  assert.deepEqual(clipRect(rect(30, 110, 50, 40), []), rect(30, 110, 50, 40));
 });

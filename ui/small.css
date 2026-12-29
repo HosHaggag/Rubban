@@ -11,3 +11,10 @@
   .topbar-actions .action-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .topbar-actions .compact{padding:5px 8px}
 }
+
+/* 760 or less: the sidebar is folded (small.js) and opens over the page, below the top bar, whose button closes it again. */
+@media (max-width:760px){
+  #app,#app.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}
+  .sidebar{position:fixed;z-index:21;left:0;top:46px;bottom:0;width:248px;padding-top:10px;border-right-color:var(--line-strong);box-shadow:16px 0 40px var(--shadow-drawer)}
+  .sidebar .brand{display:none}
+}

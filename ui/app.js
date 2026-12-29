@@ -41,6 +41,7 @@ import { renderCluster, openSwitcher, clustersPage, importPanels, infoFor, label
 import { loadPreferences, savePreferences } from './prefs.js';
 import { clusterIcon } from './cluster-icons.js';
 import { startTour } from './tour.js';
+import { setupSidebar } from './small.js';
 import { setupUpdates, updatesPanel } from './updates.js';
 import { formatCPU, formatBytes, formatPercent, parseCPU, parseMemory, eventLastSeen } from './format.js';
 import { lineChart, meter } from './charts.js';
@@ -2006,7 +2007,7 @@ const tourSteps = () => [
 const minorVersion = () => String(state.health?.version || '').split('.').slice(0, 2).join('.');
 function takeTour(reason = 'manual') {
   const cluster = Boolean(state.context);
-  startTour({ steps: tourSteps(), ctx: { cluster }, reason, skippedNote: cluster ? '' : 'Two steps, Details on click and Row actions, need an open cluster: pick one, then take the tour again.',
+  startTour({ steps: tourSteps(), ctx: { cluster }, reason, reveal: sidebar.revealFor, skippedNote: cluster ? '' : 'Two steps, Details on click and Row actions, need an open cluster: pick one, then take the tour again.',
     savePreference: async () => { try { await savePreferences([{ path: ['tourCompletedVersion'], value: minorVersion() || 'seen' }]); } catch { /* Preferences are optional here. */ } } });
 }
 // Last session's tabs come back like a browser's; tabs on clusters that are gone are dropped.
@@ -2053,11 +2054,10 @@ $('#reload-contexts').addEventListener('click', task(reloadContexts));
 $('#workspace-button').addEventListener('click', () => openView('overview'));
 document.querySelectorAll('[data-section]').forEach(node => node.addEventListener('click', () => needsCluster(node.dataset.section, node.getAttribute('aria-label') || node.dataset.section) || openView(node.dataset.section)));
 $('#create-manifest').addEventListener('click', () => createManifest());
-// The sidebar folds away (Ctrl+B) to give lists the whole window; the choice is remembered.
-function setSidebar(collapsed) { $('#app').classList.toggle('sidebar-collapsed', collapsed); $('#sidebar-toggle').setAttribute('aria-expanded', String(!collapsed)); writeStore('rubban.sidebarCollapsed', collapsed); }
-setSidebar(Boolean(readStore('rubban.sidebarCollapsed', false)));
-$('#sidebar-toggle').addEventListener('click', () => setSidebar(!$('#app').classList.contains('sidebar-collapsed')));
-document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b' && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.closest?.('.xterm')) { event.preventDefault(); setSidebar(!$('#app').classList.contains('sidebar-collapsed')); } });
+// The sidebar folds away (Ctrl+B) to give lists the whole window; the choice is remembered. In a narrow
+// window it folds by itself and opens over the page (small.js).
+const sidebar = setupSidebar({ app: $('#app'), sidebar: $('.sidebar'), toggle: $('#sidebar-toggle'), main: $('#main'), read: () => readStore('rubban.sidebarCollapsed', false), write: folded => writeStore('rubban.sidebarCollapsed', folded) });
+document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b' && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.closest?.('.xterm')) { event.preventDefault(); sidebar.flip(); } });
 $('#command-open').addEventListener('click', commandPalette);
 $('#command-search').addEventListener('input', event => commandResults(event.target.value));
 $('#command-search').addEventListener('keydown', commandBar.keydown);
@@ -2078,7 +2078,7 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   // Outside a text field "?" shows the shortcuts and "/" goes to the sidebar's filter, unfolding the sidebar.
   if ((event.key === '?' || event.key === '/') && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable && !document.activeElement?.closest?.('.xterm') && !document.querySelector('dialog[open]')) {
     event.preventDefault();
-    if (event.key === '?') shortcutsDialog(); else { closeMenus(); setSidebar(false); $('#nav-search').focus(); $('#nav-search').select(); }
+    if (event.key === '?') shortcutsDialog(); else { closeMenus(); sidebar.unfold(); $('#nav-search').focus(); $('#nav-search').select(); }
     return;
   }
   // Browser-style tab keys: new cluster tab, close, cycle.

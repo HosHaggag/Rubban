@@ -22,10 +22,23 @@ export function placeCard(target, card, viewport, preferred = 'bottom', { gap = 
   return { top: Math.round(clamp(spot.top, card.height, viewport.height)), left: Math.round(clamp(spot.left, card.width, viewport.width)), placement };
 }
 
+// The part of a rectangle inside every box it is cut to: a row of a list wider than its panel ends
+// where the panel does.
+export function clipRect({ left, top, right, bottom }, boxes) {
+  for (const box of boxes) { left = Math.max(left, box.left); top = Math.max(top, box.top); right = Math.min(right, box.right); bottom = Math.min(bottom, box.bottom); }
+  return { left, top, right, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+function clippersOf(target) {
+  const boxes = [];
+  for (let at = target.parentElement; at; at = at.parentElement) if (getComputedStyle(at).overflowX !== 'visible') boxes.push(at.getBoundingClientRect());
+  return boxes;
+}
+
 const node = (tag, className, text) => { const item = document.createElement(tag); if (className) item.className = className; if (text !== undefined) item.textContent = text; return item; };
 
 // Returns { stop } and resolves nothing: persistence is delegated to savePreference, called once on Finish or Skip.
-export function startTour({ steps, ctx = {}, savePreference = () => {}, reason = 'manual', skippedNote = '' }) {
+// reveal(target) opens what the step's target is hidden in (a folded sidebar); reveal(null) ends that.
+export function startTour({ steps, ctx = {}, savePreference = () => {}, reveal = () => {}, reason = 'manual', skippedNote = '' }) {
   const list = visibleSteps(steps, ctx);
   if (!list.length || document.querySelector('.tour-card')) return { stop() {} };
   let index = 0; let ended = false;
@@ -48,7 +61,7 @@ export function startTour({ steps, ctx = {}, savePreference = () => {}, reason =
     const step = list[index];
     const target = step.target ? step.target() : null;
     const visible = target && target.getClientRects().length ? target : null;
-    const rect = visible ? visible.getBoundingClientRect() : null;
+    const rect = visible ? clipRect(visible.getBoundingClientRect(), clippersOf(visible)) : null;
     const padded = rect ? { top: rect.top - 6, left: rect.left - 6, width: rect.width + 12, height: rect.height + 12, right: rect.right + 6, bottom: rect.bottom + 6 } : null;
     spot.hidden = !padded;
     if (padded) Object.assign(spot.style, { top: `${padded.top}px`, left: `${padded.left}px`, width: `${padded.width}px`, height: `${padded.height}px` });
@@ -62,6 +75,7 @@ export function startTour({ steps, ctx = {}, savePreference = () => {}, reason =
     if (step.before) { try { await step.before(); } catch { /* A missing view must not stop the tour. */ } }
     if (ended) return;
     const target = step.target ? step.target() : null;
+    reveal(target);
     target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     title.textContent = step.title;
     body.textContent = step.body + (index === list.length - 1 && skippedNote ? ` ${skippedNote}` : '');
@@ -78,6 +92,7 @@ export function startTour({ steps, ctx = {}, savePreference = () => {}, reason =
     window.removeEventListener('resize', place);
     window.removeEventListener('scroll', place, true);
     backdrop.remove(); spot.remove(); card.remove();
+    reveal(null);
     savePreference({ reason });
   };
   const onKey = event => {
