@@ -214,6 +214,31 @@ test('memory is bounded: patterns are capped and histograms are fixed rings', ()
   assert.equal(ring.patterns()[0].hist.reduce((a, b) => a + b, 0), 1);
 });
 
+test('memory is bounded: a request path that is new on every line leaves nothing behind when its pattern goes', () => {
+  const miner = createMiner({ maxPatterns: 50 });
+  const slug = n => [...String(n)].map(digit => 'ghijklmnop'[digit]).join('');
+  for (let i = 0; i < 5000; i++) miner.add(`INFO GET /${slug(i)}/profile 200 4ms`, T0 + i);
+  assert.ok(miner.size <= 50 && miner.evicted > 4900, `${miner.size} patterns, ${miner.evicted} dropped`);
+  assert.ok(miner.groups <= miner.size, `${miner.groups} groups are kept for ${miner.size} patterns`);
+  const last = miner.add(`INFO GET /${slug(4999)}/profile 200 9ms`, T0 + 5000);
+  assert.equal(last.count, 2, 'what is kept is still found');
+  assert.equal(miner.match(`INFO GET /${slug(4999)}/profile 200 7ms`), last.id);
+  assert.equal(miner.match(`INFO GET /${slug(1)}/profile 200 7ms`), 0);
+});
+
+test('a pattern that takes the place of the only one beside it is found again', () => {
+  // maxPatterns 10 drops one at a time. The two job lines are the only ones of seven words, and share two.
+  const miner = createMiner({ maxPatterns: 10 });
+  miner.add('job alpha one two three four five', T0);
+  for (let i = 0; i < 9; i++) miner.add('z '.repeat(i + 8), T0 + 1 + i);
+  assert.equal(miner.size, 10);
+  const next = miner.add('job alpha six seven eight nine ten', T0 + 20);
+  assert.equal(miner.evicted, 1, 'the first job line made room');
+  assert.equal(miner.match('job alpha six seven eight nine ten'), next.id);
+  assert.equal(miner.add('job alpha six seven eight nine ten', T0 + 21), next);
+  assert.equal(next.count, 2);
+});
+
 test('templateParts marks the masked parts', () => {
   assert.deepEqual(templateParts('dial tcp <*>: connect'), [{ text: 'dial tcp ', masked: false }, { text: '<*>', masked: true }, { text: ': connect', masked: false }]);
   assert.deepEqual(templateParts('<*>'), [{ text: '<*>', masked: true }]);

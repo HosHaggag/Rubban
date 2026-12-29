@@ -12,8 +12,9 @@
 //   3. The miner groups by level, token count and pinned tokens, walks a fixed-depth prefix tree on the first
 //      tokens, and joins the most similar template in that leaf when at least `similarity` of the tokens are
 //      equal; positions that differ become <*>. Otherwise the line starts a new pattern.
-// Memory is bounded: at most `maxPatterns` patterns (the least recently seen are dropped in batches), a fixed
-// number of histogram buckets per pattern, and capped examples and pod lists.
+// Memory is bounded: at most `maxPatterns` patterns (the least recently seen are dropped in batches, with the
+// groups and branches only they used), a fixed number of histogram buckets per pattern, and capped examples
+// and pod lists.
 
 import { podOf } from './logs-util.js';
 
@@ -299,13 +300,14 @@ export function createMiner(options = {}) {
   const byId = new Map();
   let nextId = 1; let total = 0; let start = Infinity; let clock = -Infinity; let evicted = 0;
 
-  const node = () => ({ children: new Map(), clusters: null });
+  const node = (parent, key) => ({ children: new Map(), clusters: null, parent, key });
   const branchKey = token => (token.includes(WILDCARD) || DIGIT_RE.test(token) ? WILDCARD : token);
 
+  // The leaf (a node with patterns) these tokens belong to.
   function leafFor(level, tokens, pinned, create) {
     const key = `${level}|${tokens.length}|${pinned}`;
     let at = groups.get(key);
-    if (!at) { if (!create) return null; at = node(); groups.set(key, at); }
+    if (!at) { if (!create) return null; at = node(null, key); groups.set(key, at); }
     const depth = Math.min(config.depth, tokens.length);
     for (let i = 0; i < depth; i++) {
       let branch = branchKey(tokens[i]);
@@ -315,12 +317,12 @@ export function createMiner(options = {}) {
         if (!create) return null;
         if (at.children.size >= config.maxChildren) branch = WILDCARD;
         next = at.children.get(branch);
-        if (!next) { next = node(); at.children.set(branch, next); }
+        if (!next) { next = node(at, branch); at.children.set(branch, next); }
       }
       at = next;
     }
     if (!at.clusters) { if (!create) return null; at.clusters = []; }
-    return at.clusters;
+    return at;
   }
   // Prefer the exact branch; fall back to <*> when the token was new once the node was full.
   function leafLookup(level, tokens, pinned) {
@@ -363,9 +365,12 @@ export function createMiner(options = {}) {
     const all = [...byId.values()].sort((a, b) => a.lastSeen - b.lastSeen || a.count - b.count);
     const drop = Math.max(1, Math.ceil(config.maxPatterns / 10));
     for (const cluster of all.slice(0, drop)) {
-      const index = cluster.leaf.indexOf(cluster);
-      if (index >= 0) cluster.leaf.splice(index, 1);
+      const { clusters } = cluster.leaf; const index = clusters.indexOf(cluster);
+      if (index >= 0) clusters.splice(index, 1);
       byId.delete(cluster.id); evicted++;
+      // The branches that led to this pattern alone go with it, up to its group: an access log can name
+      // new routes, and so new groups, without end.
+      for (let at = cluster.leaf; at && !at.clusters?.length && !at.children.size; at = at.parent) (at.parent ? at.parent.children : groups).delete(at.key);
     }
   }
 
@@ -379,8 +384,8 @@ export function createMiner(options = {}) {
     total++;
     if (ts < start) start = ts;
     if (ts > clock) clock = ts;
-    const leaf = leafFor(parsed.level, tokens, pinned, true);
-    let cluster = best(leaf, tokens);
+    let leaf = leafFor(parsed.level, tokens, pinned, true);
+    let cluster = best(leaf.clusters, tokens);
     if (cluster) {
       const template = cluster.tokens; let changed = false;
       for (let i = 0; i < tokens.length; i++) {
@@ -389,9 +394,10 @@ export function createMiner(options = {}) {
       }
       if (changed) cluster.text = null;
     } else {
-      if (byId.size >= config.maxPatterns) evict();
+      // Making room can take this leaf away with the patterns it held: look it up again.
+      if (byId.size >= config.maxPatterns) { evict(); leaf = leafFor(parsed.level, tokens, pinned, true); }
       cluster = { id: nextId++, level: parsed.level, tokens: tokens.slice(), pinned, leaf, count: 0, firstSeen: ts, lastSeen: ts, pods: new Map(), hist: new Uint32Array(config.buckets), lastBucket: -1, example: '', text: null };
-      leaf.push(cluster); byId.set(cluster.id, cluster);
+      leaf.clusters.push(cluster); byId.set(cluster.id, cluster);
     }
     cluster.count++;
     if (ts < cluster.firstSeen) cluster.firstSeen = ts;
@@ -416,7 +422,7 @@ export function createMiner(options = {}) {
     config, add, match, reset,
     get: id => byId.get(id) || null,
     patterns: () => [...byId.values()],
-    get total() { return total; }, get start() { return start; }, get clock() { return clock; }, get evicted() { return evicted; }, get size() { return byId.size; },
+    get total() { return total; }, get start() { return start; }, get clock() { return clock; }, get evicted() { return evicted; }, get size() { return byId.size; }, get groups() { return groups.size; },
   };
 }
 
