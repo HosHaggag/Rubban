@@ -443,9 +443,6 @@ func (u *Updater) Download(ctx context.Context) (State, error) {
 	if status != StatusAvailable || asset == nil {
 		return State{}, errors.New("There is no update to download")
 	}
-	if err := os.MkdirAll(u.updates, 0o700); err != nil {
-		return State{}, err
-	}
 	partial := filepath.Join(u.updates, asset.Name+".part")
 	final := filepath.Join(u.updates, asset.Name)
 	u.update(func(s *State) { s.Status = StatusDownloading; s.Progress = 0; s.Error = ""; s.CheckError = "" })
@@ -458,6 +455,9 @@ func (u *Updater) Download(ctx context.Context) (State, error) {
 }
 
 func (u *Updater) fetchAsset(ctx context.Context, asset *Asset, version, partial, final string) error {
+	if err := os.MkdirAll(u.updates, 0o700); err != nil {
+		return err
+	}
 	resp, err := safeFetch(ctx, u.cfg.HTTPClient, "https://github.com/"+u.cfg.Repo+"/releases/download/v"+version+"/"+asset.Name, u.header)
 	if err != nil {
 		return err

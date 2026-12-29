@@ -19,19 +19,21 @@ type updaterAdapter struct {
 	mu   sync.Mutex
 	subs map[int]func(any)
 	next int
+	// Checks and downloads belong to the app, not to the request that asked for them: the browser drops
+	// that request when the page reloads. Only Stop ends them.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // newUpdaterAdapter builds the updater. quit asks the shell to exit once the install helper runs.
 func newUpdaterAdapter(dataDir, version, exe string, packaged bool, log *logging.Logger, quit func()) *updaterAdapter {
-	a := &updaterAdapter{subs: map[int]func(any){}}
-	a.u = updater.New(updater.Config{
+	return adaptUpdater(updater.Config{
 		DataDir:        dataDir,
 		CurrentVersion: version,
 		IsPackaged:     packaged,
 		Installed:      runtime.GOOS == "windows" && Installed(exe),
 		ExecPath:       exe,
 		Log:            log,
-		OnState:        a.broadcast,
 		Quit:           quit,
 		GetPreferences: func(context.Context) (map[string]any, error) {
 			data, err := os.ReadFile(filepath.Join(dataDir, "preferences.json"))
@@ -45,6 +47,13 @@ func newUpdaterAdapter(dataDir, version, exe string, packaged bool, log *logging
 			return prefs, nil
 		},
 	})
+}
+
+func adaptUpdater(cfg updater.Config) *updaterAdapter {
+	a := &updaterAdapter{subs: map[int]func(any){}}
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	cfg.OnState = a.broadcast
+	a.u = updater.New(cfg)
 	return a
 }
 
@@ -65,15 +74,18 @@ func (a *updaterAdapter) Summary() UpdateSummary {
 	s := a.u.State()
 	return UpdateSummary{Status: s.Status, Current: s.Current, Latest: s.Latest, Error: s.Error, Disabled: s.Disabled}
 }
-func (a *updaterAdapter) Check(ctx context.Context) any { return a.u.Check(ctx) }
-func (a *updaterAdapter) Download(ctx context.Context) any {
-	s, _ := a.u.Download(ctx) // failures are reported through the state's error field
-	return s
+func (a *updaterAdapter) Check(context.Context) any { return a.u.Check(a.ctx) }
+
+// Download returns at once; progress and outcome reach the page as state changes, failures in the
+// state's error field.
+func (a *updaterAdapter) Download(context.Context) any {
+	go func() { _, _ = a.u.Download(a.ctx) }()
+	return a.u.State()
 }
 func (a *updaterAdapter) Install(context.Context) (any, error) { return a.u.Install() }
 func (a *updaterAdapter) Dismiss() any                         { return a.u.DismissResult() }
 func (a *updaterAdapter) Start()                               { a.u.Start() }
-func (a *updaterAdapter) Stop()                                { a.u.Stop() }
+func (a *updaterAdapter) Stop()                                { a.cancel(); a.u.Stop() }
 func (a *updaterAdapter) Subscribe(fn func(any)) func() {
 	a.mu.Lock()
 	id := a.next

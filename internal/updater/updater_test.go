@@ -353,6 +353,18 @@ func TestDownloadVerifiesChecksum(t *testing.T) {
 	}
 }
 
+// Nobody waits for the answer to a download, so every failure has to reach the state the page shows.
+func TestADownloadThatCannotBeStoredSaysSo(t *testing.T) {
+	h := setup(t, opts{})
+	h.u.Check(context.Background())
+	if err := os.WriteFile(filepath.Join(h.dataDir, "updates"), []byte("a file where the folder goes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := h.u.Download(context.Background()); st.Status != StatusError || st.Error == "" {
+		t.Errorf("state %+v", st)
+	}
+}
+
 func TestDownloadRejectsOversizeAndShortBodiesAndOtherFilesAreRemoved(t *testing.T) {
 	h := setup(t, opts{})
 	h.u.Check(context.Background())
