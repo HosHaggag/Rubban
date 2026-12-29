@@ -235,8 +235,11 @@ class Browser {
     return p;
   }
   async close() {
-    try { await this.conn.send('Browser.close'); } catch { /* already gone */ }
-    try { this.conn.ws.close(); } catch { /* ignore */ }
+    // A browser that is gone before it answers never does: its connection closing is the answer then.
+    const { ws } = this.conn;
+    const gone = ws.readyState === WebSocket.OPEN ? new Promise((res) => ws.addEventListener('close', res, { once: true })) : null;
+    try { await Promise.race([this.conn.send('Browser.close'), gone]); } catch { /* already gone */ }
+    try { ws.close(); } catch { /* ignore */ }
     await new Promise((res) => { if (this.proc.exitCode !== null) res(); else { this.proc.once('exit', res); setTimeout(() => { try { this.proc.kill('SIGKILL'); } catch { /* gone */ } res(); }, 3000); } });
     try { rmSync(this.dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
