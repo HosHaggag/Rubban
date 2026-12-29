@@ -3,6 +3,7 @@
 // the front half way, a Sync and a Roll back carry the sync options the application declares, and the
 // Upgrade dialog of one release never holds the values of another, and emptied it clears the release's.
 import { sleep } from '../cdp.mjs';
+import { menus } from './menus.mjs';
 
 async function run(page, { url, token, apiUrls }) {
   const failures = []; const done = [];
@@ -79,6 +80,34 @@ async function run(page, { url, token, apiUrls }) {
     await go(`[...document.querySelectorAll('#drawer button')].find(b => b.textContent.trim() === 'Roll back')`, 'Roll back in the history');
     const back = await ran(JSON.stringify(sync));
     if (back.sync.syncOptions?.length !== 3 || !back.sync.syncStrategy?.apply) throw new Error(`Roll back wrote ${JSON.stringify(back)}`);
+  });
+
+  // One Argo CD for several clusters: a Deployment of the same name in Argo CD's own cluster is another one.
+  await check('Argo CD: the resources of an application that deploys to another cluster cannot be acted on here', async () => {
+    const { rightClick, expect } = menus(page); const base = `${apiUrls.staging}/apis`;
+    const send = (method, path, body) => fetch(base + path, { method, headers: { 'Content-Type': method === 'PATCH' ? 'application/merge-patch+json' : 'application/json' }, body: JSON.stringify(body) });
+    const deployment = '/apps/v1/namespaces/ns-01/deployments'; const labels = { app: 'storefront' };
+    await send('POST', deployment, { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'storefront', namespace: 'ns-01' }, spec: { replicas: 1, selector: { matchLabels: labels }, template: { metadata: { labels }, spec: { containers: [{ name: 'web', image: 'nginx' }] } } } });
+    const application = '/argoproj.io/v1alpha1/namespaces/argocd/applications/storefront';
+    const row = '#drawer .table-panel tbody td.name';
+    const open = async () => {
+      await page.press('Escape'); await nav('Manage'); await go(`[...document.querySelectorAll('#main td.name')].find(td => td.textContent === 'storefront')`, 'storefront in the list');
+      await page.waitFor(row);
+      return rightClick(row, 'storefront');
+    };
+    expect(await open(), ['Open details', 'Restart', 'Delete']); await page.press('Escape');
+    await send('PATCH', application, { spec: { destination: { server: 'https://prod.example.com:6443' } } });
+    await sleep(1500);
+    const menu = await open();
+    if (menu.labels.join() !== 'Copy name,Copy namespace/name') throw new Error(`the menu offers ${menu.labels.join(', ')}`);
+    if (!/in prod\.example\.com:6443$/.test(menu.heads[0])) throw new Error(`the menu is headed "${menu.heads[0]}"`);
+    await page.press('Escape');
+    const mark = (await requests('staging', 999999999)).next;
+    await page.click(row); await sleep(800);
+    const asked = (await requests('staging', mark)).items.filter(r => r.path.includes('/deployments/storefront'));
+    if (asked.length || !/^application/i.test(await page.text('#drawer-kind'))) throw new Error('a click opened the object of the same name in this cluster');
+    await send('PATCH', application, { spec: { destination: { server: 'https://kubernetes.default.svc' } } });
+    await fetch(`${base}${deployment}/storefront`, { method: 'DELETE' });
   });
 
   const repo = await helm({ action: 'repo-add', repo: 'fake', url: `${apiUrls.staging}/_fakeapi/charts/` });

@@ -98,6 +98,13 @@ export const commonItems = (object, can, act) => [
   can.timeline && { icon: '◷', label: 'Timeline of this object', action: () => act.timeline(object) },
 ];
 
+// An object in a cluster Rubban knows by an address only, `where`: nothing that would look for it in another.
+export const remoteItems = ({ kind, name, namespace }, where, act) => [
+  headingOf({ kind, name, elsewhere: where }),
+  { icon: '⧉', label: 'Copy name', action: () => act.copy(name) },
+  namespace && { icon: '⧉', label: 'Copy namespace/name', action: () => act.copy(`${namespace}/${name}`) },
+];
+
 // An object something links to: a cell of a list, an owner, a reference in the details. Only what does
 // not change it. `ref` is { kind, name, namespace, apiVersion }, act { open, copy, onlyNamespace }.
 export const linkedItems = (ref, context, act) => [

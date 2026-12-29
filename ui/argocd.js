@@ -4,7 +4,8 @@
 import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, link, popupMenu, empty } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { simpleTable, refLink, kindRef, conditionsList, muted } from './detail-common.js';
-import { SYNC_FLAGS, SYNC_OPTIONS, syncDefaults, syncOptionsSent, autoSync } from './argocd-core.js';
+import { remoteItems } from './menus-core.js';
+import { SYNC_FLAGS, SYNC_OPTIONS, syncDefaults, syncOptionsSent, autoSync, runsHere, destinationCluster } from './argocd-core.js';
 
 export const APPS = 'applications.argoproj.io';
 const short = value => String(value || '').slice(0, 7);
@@ -178,9 +179,10 @@ export function appMenu(app, context) {
 }
 
 // ---- Application details ------------------------------------------------------------------------
-const problemsTable = errors => simpleTable(errors, [
+// here: the resources are in this cluster, so their names can be links.
+const problemsTable = (errors, here) => simpleTable(errors, [
   ['', e => el('span', { class: `issue-dot ${e.level === 'error' ? 'bad' : ''}` })],
-  ['Source', e => (e.resource ? kindRef({ kind: e.resource.kind, name: e.resource.name, namespace: e.resource.namespace, apiVersion: e.resource.group ? `${e.resource.group}/${e.resource.version || 'v1'}` : e.resource.version || 'v1' }) : el('strong', { text: e.source }))],
+  ['Source', e => (e.resource && here ? kindRef({ kind: e.resource.kind, name: e.resource.name, namespace: e.resource.namespace, apiVersion: e.resource.group ? `${e.resource.group}/${e.resource.version || 'v1'}` : e.resource.version || 'v1' }) : el('strong', { text: e.source }))],
   ['Message', e => el('span', { class: 'argo-message', text: e.message })],
   ['When', e => (e.time ? `${age(e.time)} ago` : '—')],
 ], { className: 'problems' });
@@ -212,15 +214,19 @@ function resourcesSection(app) {
   if (!resources.length) return muted('Argo CD has not reported any resources yet.');
   const versionOf = r => (r.group ? `${r.group}/${r.version}` : '');
   const refOf = r => ({ kind: r.kind, apiVersion: versionOf(r) || r.version || 'v1', metadata: { name: r.name, namespace: r.namespace || '' } });
-  const open = r => hooks.showResource(refOf(r), resourceForKind(r.kind, versionOf(r)));
-  return table(resources, [
+  // Looked up here, a resource of another cluster would be this cluster's object of the same name.
+  const here = runsHere(app); const where = destinationCluster(app);
+  const open = here ? r => hooks.showResource(refOf(r), resourceForKind(r.kind, versionOf(r))) : null;
+  const menu = r => (here ? hooks.objectMenu(resourceForKind(r.kind, versionOf(r)), refOf(r), { context: clusterOf(app) }) : remoteItems(r, where, { copy: hooks.copy }));
+  const list = table(resources, [
     { id: 'kind', title: 'Kind', render: r => el('span', { class: 'kind-tag', text: r.kind }), sort: r => r.kind },
     { id: 'name', title: 'Name', class: 'name', render: r => r.name, sort: r => r.name },
     { id: 'namespace', title: 'Namespace', render: r => r.namespace || '—', sort: r => r.namespace },
     { id: 'sync', title: 'Sync', render: r => syncBadge(r.status), sort: r => r.status },
     { id: 'health', title: 'Health', render: r => (r.health?.status ? healthBadge(r.health.status) : muted('—')), sort: r => r.health?.status },
     { id: 'message', title: 'Message', class: 'wrap', render: r => r.health?.message || (r.requiresPruning ? 'Requires pruning' : '') || '—' },
-  ], open, { menu: r => hooks.objectMenu(resourceForKind(r.kind, versionOf(r)), refOf(r), { context: clusterOf(app) }), key: r => `${r.group}/${r.kind}/${r.namespace}/${r.name}`, stamp: r => `${r.status}|${r.health?.status}|${r.health?.message}`, placeholder: 'Filter resources…', searchText: r => `${r.kind} ${r.name} ${r.namespace} ${r.status} ${r.health?.status}`.toLowerCase() });
+  ], open, { menu, key: r => `${r.group}/${r.kind}/${r.namespace}/${r.name}`, stamp: r => `${r.status}|${r.health?.status}|${r.health?.message}`, placeholder: 'Filter resources…', searchText: r => `${r.kind} ${r.name} ${r.namespace} ${r.status} ${r.health?.status}`.toLowerCase() });
+  return here ? list : el('div', {}, info(`These are in ${where}, not in the cluster Argo CD runs in. Open that cluster to see or change them.`), list);
 }
 function historySection(app) {
   const history = [...(app.status?.history || [])].reverse();
@@ -253,7 +259,7 @@ export function argoDetails(selected) {
     button('⚙ Auto-sync…', () => autoSyncDialog(app), 'compact'),
     button('✕ Delete', task(() => deleteApplications(app)), 'danger compact'), deleteOptionsButton(app)));
   if (running) root.append(info(`An operation is ${status.operationState?.phase === 'Terminating' ? 'terminating' : 'in progress'}${status.operationState?.message ? `: ${status.operationState.message}` : ''}.`));
-  root.append(section(errors.length ? `Problems (${errors.length})` : 'Problems', errors.length ? problemsTable(errors) : el('div', { class: 'callout info', text: 'No errors or warnings reported by Argo CD.' })));
+  root.append(section(errors.length ? `Problems (${errors.length})` : 'Problems', errors.length ? problemsTable(errors, runsHere(app)) : el('div', { class: 'callout info', text: 'No errors or warnings reported by Argo CD.' })));
   root.append(section('Last operation', operationSection(app), { open: ['Failed', 'Error', 'Running'].includes(status.operationState?.phase) }));
   root.append(section('Application', dl([
     ['Project', spec.project ? refLink('AppProject', spec.project, app.metadata.namespace, 'argoproj.io/v1alpha1') : 'default'],

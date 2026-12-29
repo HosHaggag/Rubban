@@ -17,6 +17,15 @@ const PROPAGATION = 'PrunePropagationPolicy';
 const nameOf = option => String(option).split('=')[0];
 const WITH_A_FIELD = new Set([PROPAGATION, ...SYNC_OPTIONS.map(([, , option]) => nameOf(option))]);
 
+// Whether an application's resources are in the cluster that holds the application itself: with one Argo CD
+// for several clusters they are often in another one, where Rubban cannot tell which context that is.
+export function runsHere(app) {
+  const { name, server } = app?.spec?.destination || {};
+  return name ? name === 'in-cluster' : /^https:\/\/kubernetes\.default\.svc\/?$/.test(server || '');
+}
+// The cluster an application deploys to, as its destination names it.
+export const destinationCluster = app => app?.spec?.destination?.name || (runsHere(app) ? 'in-cluster' : app?.spec?.destination?.server?.replace(/^https?:\/\//, '') || 'no cluster');
+
 // What the application declares, as the dialog shows it. others: options without a box, which apply as
 // they are. retryLimit is '' when the application's own limit does not fit the field, which then shows
 // it as retryHint (-1 is no limit).

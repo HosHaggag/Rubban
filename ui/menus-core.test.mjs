@@ -94,6 +94,14 @@ test('a Secret offers neither Copy YAML nor Compare', () => {
   assert.deepEqual(labels(core.commonItems(object, { secret: true, map: true }, {})), ['Copy name', 'Copy namespace/name', 'Copy as kubectl', 'Show only this namespace', 'Map']);
 });
 
+test('an object known to be in a cluster behind an address only can be copied, and nothing else', () => {
+  const [calls, act] = recorder('copy');
+  const list = core.remoteItems({ kind: 'Deployment', name: 'web', namespace: 'shop' }, 'prod.example.com:6443', act);
+  assert.equal(list[0].cluster, 'prod.example.com:6443');
+  assert.deepEqual(labels(list), ['Copy name', 'Copy namespace/name']);
+  run(list, 'Copy namespace/name'); assert.deepEqual(calls, [['copy', 'shop/web']]);
+});
+
 test('a cluster-scoped object offers nothing about a namespace', () => {
   assert.deepEqual(labels(core.commonItems({ resource: 'nodes', name: 'node-1', namespace: '', context: 'prod' }, { timeline: true }, {})), ['Copy name', 'Copy as kubectl', 'Copy YAML', 'Compare…', 'Timeline of this object']);
 });

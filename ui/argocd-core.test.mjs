@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { syncDefaults, syncOptionsSent, autoSync } from './argocd-core.js';
+import { syncDefaults, syncOptionsSent, autoSync, runsHere, destinationCluster } from './argocd-core.js';
 
 const app = syncPolicy => ({ metadata: { name: 'storefront' }, spec: { syncPolicy } });
 // What a form answers for its boxes and fields: a ticked box is 'on', an unticked one is not there.
@@ -46,4 +46,19 @@ test('auto-sync is on when it is declared and not switched off with enabled: fal
   for (const none of [undefined, null, {}, { automated: null }]) assert.equal(autoSync(app(none)).on, false);
   assert.equal(autoSync(app({ automated: { prune: true, selfHeal: true } })).text, 'On · prune · self-heal');
   assert.equal(autoSync(app({ automated: { enabled: false, prune: true } })).text, 'Off');
+});
+
+test('the resources of an application are here only when its destination is the cluster Argo CD runs in', () => {
+  const to = destination => ({ spec: { destination } });
+  for (const [destination, here, cluster] of [
+    [{ server: 'https://kubernetes.default.svc', namespace: 'shop' }, true, 'in-cluster'],
+    [{ name: 'in-cluster', namespace: 'shop' }, true, 'in-cluster'],
+    [{ server: 'https://prod.example.com:6443', namespace: 'shop' }, false, 'prod.example.com:6443'],
+    [{ name: 'prod', namespace: 'shop' }, false, 'prod'],
+    [{ server: 'https://kubernetes.default.svc.example.com', namespace: 'shop' }, false, 'kubernetes.default.svc.example.com'],
+    [undefined, false, 'no cluster'],
+  ]) {
+    assert.equal(runsHere(to(destination)), here, JSON.stringify(destination));
+    assert.equal(destinationCluster(to(destination)), cluster);
+  }
 });
