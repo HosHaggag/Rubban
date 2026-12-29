@@ -27,7 +27,7 @@ Rubban (رُبّان) is Arabic for a ship's captain, a nod to Kubernetes, which
 
 - **Careful with production.** Tag a cluster as production and destructive actions ask you to type the resource name first. Edited YAML is applied only after you have reviewed the diff and a server-side dry run, and a kubeconfig import whose cluster or user names clash with your own, or whose contexts use a cluster or user it does not define, or whose users read credentials from files on your computer, is refused, so a command cannot quietly reach the wrong cluster. An earlier import that breaks these rules is left out and listed on Clusters with the reason, and when the kubeconfig behind a context name changes, Rubban drops its old connection and reads from the cluster the name points at now.
 - **Made for many clusters at once.** Every tab keeps its own cluster and namespace, so production and staging sit side by side. Ctrl+K finds resources in every open cluster, the Problems page shows what is wrong in all of them, and any resource can be compared with its twin in another cluster.
-- **The everyday tools are built in.** Argo CD, Helm, Prometheus metrics, terminals, logs of whole workloads, port forwards that survive, and RabbitMQ consoles that open already signed in. There are no plugins to find and install.
+- **The everyday tools are built in.** Helm, Prometheus metrics, terminals, logs of whole workloads, port forwards that survive, and add-ons for what else runs in your cluster: Argo CD, RabbitMQ, SeaweedFS, Grafana, cert-manager and more. They all come with Rubban; there is nothing to download.
 - **Signs you back in.** When a cluster's credentials expire, Rubban says which cluster it is and starts the right sign-in for GKE, EKS or AKS with one click.
 - **Free and light.** MIT-licensed, with no account and no paid tier. It is one small Go program that uses the system's web view, and it never changes your kubeconfig.
 
@@ -94,13 +94,16 @@ CPU and memory are shown for pods, workloads, namespaces and nodes against their
 - **Port forwards that survive.** A forward restarts on the same local port when kubectl loses its connection, and comes back when Rubban starts again.
 - **Helm.** Browse charts, and manage releases: values, history, upgrade, rollback and uninstall.
 - **Argo CD › Manage.** Refresh, hard refresh, sync, terminate, set auto-sync, roll back and delete applications, with every app's error messages listed together.
-- **RabbitMQ.** Open the management console of each RabbitMQ in the cluster inside Rubban, already signed in with its initial login.
+- **Add-ons.** Rubban looks at what a cluster runs and offers the pages for it: Argo CD, Flux, RabbitMQ, SeaweedFS, the Prometheus Operator, Grafana, Loki, Tempo, Istio, cert-manager, External Secrets, Keycloak, KEDA, Velero and some 25 more. You choose what each cluster's sidebar shows. An add-on has an overview (version, workloads, Services with their addresses), its web consoles and its kinds, with their status in colour. Nothing is installed in the cluster.
+- **Consoles inside Rubban.** The consoles of RabbitMQ, SeaweedFS and Grafana open already signed in with the login of their deployment, those of Prometheus and Alertmanager as they are. The others, such as Kibana, Kiali or the Vault UI, open in your browser through a port forward.
+- **SeaweedFS.** Leader, volume slots, under-replicated and read-only volumes, disk use and disk errors at a glance, the volume servers one by one, and the addresses for S3, the filer and the master.
+- **What a product can be asked to do.** Renew a cert-manager Certificate, sync an ExternalSecret, reconcile, suspend and resume Flux objects, pause and resume KEDA scaling, from the row's menu.
 - **Settings › Access.** See which of the permissions Rubban's features need your identity has in the current cluster and namespace, and copy the result for an administrator.
 - **Light and dark.** Follows the system theme, or pick one. A short tour shows the way around on first launch.
 - **Installer and updates.** A Windows installer that needs no administrator rights. Rubban checks GitHub Releases, accepts only releases signed with its Ed25519 release key, verifies each download's SHA-256 and installs updates in place.
 - **Also included.** Gateway API views, an AI CLI assistant and a read-only MCP bridge for AI tools.
 
-Secret values never appear in resource lists. They are fetched when you press **Reveal**, or when you open RabbitMQ to sign in automatically using its deployment Secret.
+Secret values never appear in resource lists. They are fetched when you press **Reveal**, or when you open a console that Rubban signs in to (RabbitMQ, SeaweedFS, Grafana) with the Secret of its deployment.
 
 *The screenshots show two demo clusters running a sample shop.*
 
@@ -256,10 +259,11 @@ To turn the start-up check off, set `RUBBAN_SKIP_SHELL_ENV=1` (for example with 
 1. **Choose a cluster** in the selector at the top left. Rubban lists the contexts from your kubeconfig and does not contact any cluster before you pick one.
 2. **Choose a namespace** in the top bar, or keep *All namespaces*.
 3. **Use the sidebar:**
-   - Overview, Applications, Topology, Argo CD, RabbitMQ, Fleet and Nodes;
+   - Overview, Applications, Topology, Fleet, Nodes and Advisor;
+   - **Add-ons**: the pages, consoles and kinds of the products you added for this cluster, and **All add-ons**, where you add and remove them. A number beside it counts what Rubban found in the cluster and you have not looked at yet. Argo CD and RabbitMQ are there from the start in a cluster that runs them. Removing one takes it out of the sidebar only: nothing changes in the cluster, and its objects stay on Problems, on the Timeline and under Custom Resources;
    - Workloads, Config, Network and Storage;
    - Namespaces, Capacity (node fill, pod tiles and the drain simulator), Events, Timeline, Helm and Access Control;
-   - Flux, Gateway API and Custom Resources.
+   - Custom Resources, by API group.
    Ctrl-click (⌘-click on macOS) opens a view in a new tab.
 4. **Tabs work like a browser's.** Each tab remembers its cluster, namespace and view, so two clusters can be open side by side. **+** at the end of the tab bar (or Ctrl+T) opens another cluster in a new tab; the selector at the top left switches the *current* tab's cluster. Last session's tabs come back on the next launch, and so do the sidebar's open groups, filters and list settings, also when Rubban had to start on another port ([section 7](#7-where-rubban-keeps-its-data)).
 5. **Problems.** The triangle button at the bottom of the left rail lists what is wrong in every cluster you have open, with a red or amber count on the button and a dot on each affected cluster's tab. Click a row to open the resource (switching the current tab to that cluster), or use **Logs** and **Snooze 1 h**. Closing the last tab of a cluster removes its problems.
@@ -471,6 +475,7 @@ Rubban never writes to your own kubeconfig; imported kubeconfigs are separate co
 | Metrics tabs are empty | No Prometheus was found. Pick the service in **Settings › Metrics**, or check `services/proxy` permission. |
 | RabbitMQ: "Could not open the RabbitMQ console" | Check that the management plugin is enabled (port 15672), that you have `pods/portforward` permission, and that a RabbitMQ pod is Ready. Press **Try again**. |
 | RabbitMQ: the console asks for a login | The row above the console says why. "Could not be read" names what you may not read; "refused the login" means the user was changed after install. Put it right and press **Reload console**, or sign in by hand. |
+| A product is missing under **Add-ons › Found in this cluster** | The line above the lists says what your sign-in may not read. The add-on's **Overview** lists what Rubban looks for, and you can add it from **Everything else** all the same. After an install press **Look again**; otherwise the answer is up to five minutes old. |
 | A console says "Reconnecting" or "Waiting for …" | Its port forward was lost. Rubban starts it again by itself, and the console goes on where it was. **Network › Port Forwarding** shows the error meanwhile. |
 | macOS: "Rubban is damaged" / "can't be opened" / "killed" | Run `Install-Rubban.command` again, or the three commands in [3.2](#32-install-rubban). |
 | Windows: "Windows protected your PC" | Choose **More info**, then **Run anyway**. Rubban is not code-signed. |
@@ -514,7 +519,7 @@ The bridge offers four tools, all read-only: `list_contexts`, `list_resources` (
 - **Secrets.** Lists, watches and object reads never carry Secret values; you see key names only. Values are fetched one Secret at a time when you press **Reveal**.
 - **Actions.** Actions execute directly when selected or when their form is submitted, without confirmation prompts. kubectl and helm run without a shell, and their arguments are validated.
 - **Cluster terminals.** A cluster-scoped terminal gets a kubeconfig with only that context, deleted when the terminal closes.
-- **Embedded consoles** (RabbitMQ). Each runs on its own loopback port, a different origin from Rubban, so it cannot read Rubban's token or window, and only Rubban's window can show it. Another site, or the page of another console, can at most open its address, as a link does; every other request from there is refused, and each console sees only its own cookies. When a console shows its sign-in form, a script that Rubban adds to its page asks that port for the login, with a random token only this page is given, and fills the form: the login is read from the Secret at that moment, is never in an address, and is not kept by Rubban. A program on this computer that speaks to the port as that page does gets the same answers. The port is kept in `consoles.json`, so that the login and settings a console keeps in the browser are found again after a restart. A console belongs to the cluster it was opened on: when its context name points elsewhere, it is neither reconnected nor signed in there.
+- **Embedded consoles** (RabbitMQ, SeaweedFS, Grafana, Prometheus, Alertmanager). Each runs on its own loopback port, a different origin from Rubban, so it cannot read Rubban's token or window, and only Rubban's window can show it. Another site, or the page of another console, can at most open its address, as a link does; every other request from there is refused, and each console sees only its own cookies. When a console shows its sign-in form, a script that Rubban adds to its page asks that port for the login, with a random token only this page is given, and fills the form: the login is read from the Secret at that moment, is never in an address, and is not kept by Rubban. A program on this computer that speaks to the port as that page does gets the same answers. The port is kept in `consoles.json`, so that the login and settings a console keeps in the browser are found again after a restart. A console belongs to the cluster it was opened on: when its context name points elsewhere, it is neither reconnected nor signed in there.
 - **No telemetry.** Rubban contacts only your clusters and the services you open.
 
 ---
@@ -528,7 +533,7 @@ cmd/fakeapi/       A fake Kubernetes API server for load tests, the browser test
 cmd/benchproxy/    Measures kubectl proxy against a direct connection to one cluster (reads only)
 internal/app/      Desktop shell: window, menus, dialogs, theme and the updates bridge (Wails, built with -tags desktop)
 internal/server/   Backend core: HTTP and WebSocket API, kubectl runner, cluster reads, actions and apply, credentials, preferences, live socket
-internal/features/ One package per feature, registered with the core: access check, add-ons (the catalog and the scan), Argo CD,
+internal/features/ One package per feature, registered with the core: access check, add-ons (the catalog, the scan, consoles, actions, SeaweedFS), Argo CD,
                    compare, Prometheus queries and the AI assistant (extras), port forwards and consoles, console logins
                    (consolelogin), Helm, logs, metrics and rightsizing (prometheus), RabbitMQ, search, snapshot, terminals,
                    timeline, volume usage
@@ -538,7 +543,8 @@ internal/apierr/, validate/, kobj/, textutil/, procutil/, yamlutil/, tlsinfo/, l
                    process start and stop, YAML output, TLS certificate fields, log files, the build version
 internal/updater/  In-app updater and its helper scripts
 internal/mcp/      MCP bridge
-ui/                The interface (plain ES modules, no build step) and its styles, embedded into the binary
+ui/                The interface (plain ES modules, no build step) and its styles, embedded into the binary (addons*.js: the Add-ons
+                   page and an add-on's overview; what an add-on is stands in internal/features/addons/catalog.go)
 scripts/           Installers (Install-Rubban.ps1, Install-Rubban.command), the UI benchmark, the regression and SAST scripts
 test/e2e/          The browser test (npm run test:e2e) against the fake API server
 docs/              Performance notes and measurements (perf.md), the Diagnosis catalogue (diagnosis.md)
