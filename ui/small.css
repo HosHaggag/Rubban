@@ -10,6 +10,12 @@
   .namespace-control select{min-width:64px}
   .topbar-actions .action-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .topbar-actions .compact{padding:5px 8px}
+  .access-table td{white-space:normal}
+  /* An Argo CD error in a narrow column was one letter to a line: it is one line, cut at the end, whole in the tooltip. */
+  main td .argo-problem{display:flex}
+  main td .argo-message{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .advisor-row:not(.by-workload){grid-template-columns:minmax(130px,1fr) 80px minmax(120px,1.5fr)}
+  .advisor-row:not(.by-workload)>.advisor-actions{grid-column:1/-1;justify-content:flex-start;margin-left:-10px}
 }
 
 /* 760 or less: the sidebar is folded (small.js) and opens over the page, below the top bar, whose button closes it again. */
@@ -17,4 +23,23 @@
   #app,#app.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}
   .sidebar{position:fixed;z-index:21;left:0;top:46px;bottom:0;width:248px;padding-top:10px;border-right-color:var(--line-strong);box-shadow:16px 0 40px var(--shadow-drawer)}
   .sidebar .brand{display:none}
+}
+
+/* Lower than 620: the heading and the filters give their room to the list. */
+@media (max-height:619px){
+  main{padding-top:10px}
+  main:has(> .fill-page){padding-bottom:8px}
+  main .page-heading{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:8px}
+  main .page-heading h1{font-size:16px;margin:0}
+  main .page-heading p{display:none}
+  main .table-toolbar{gap:6px 10px;padding:6px 8px}
+  /* The health filters go under the search box and the count instead of between them. */
+  main .facet-bar{order:1;flex-basis:100%}
+  main .usage-strip{display:block;margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  main .strip-item{margin-right:12px}
+  /* A row is one line, as in every list of more than 120: the whole text is in the cell's tooltip and in the details. */
+  main .table-scroll td.wrap{white-space:nowrap;padding-top:0;padding-bottom:0}
+  main .table-scroll :is(.tags,.condition-list,.container-squares){flex-wrap:nowrap}
+  /* Review and Apply stay in view under the editor of a dialog. */
+  .action-dialog .editor{min-height:max(140px,calc(88vh - 270px))}
 }

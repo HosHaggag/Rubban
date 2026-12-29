@@ -641,7 +641,7 @@ function accessPanel() {
       el('td', { title: check.error || check.reason || (check.allowed ? 'Allowed' : 'Denied') }, el('span', { class: check.allowed ? 'access-yes' : 'access-no', text: check.allowed ? '✓' : '✗' }), check.allowed ? null : el('small', { class: 'muted', text: ` ${check.error ? 'could not check' : check.reason || 'denied'}` })))));
     body.replaceChildren(
       el('p', { class: 'muted', text: `${last.user ? `Signed in as ${last.user}${last.groups?.length ? ` · groups: ${last.groups.join(', ')}` : ''}. ` : ''}${summary(last)}` }),
-      el('table', { class: 'access-table' }, el('thead', {}, el('tr', {}, ['Feature', 'Permission', 'Result'].map(title => el('th', { text: title })))), el('tbody', {}, rows)));
+      el('div', { class: 'access-scroll' }, el('table', { class: 'access-table' }, el('thead', {}, el('tr', {}, ['Feature', 'Permission', 'Result'].map(title => el('th', { text: title })))), el('tbody', {}, rows))));
   };
   namespace.addEventListener('change', run(false));
   const copy = button('Copy as text', task(async () => { if (!last) return; await navigator.clipboard.writeText(asText(last, { label: labelFor(context), context })); toast('Copied to clipboard.'); }), 'compact quiet');
