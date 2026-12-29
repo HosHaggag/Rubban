@@ -482,7 +482,14 @@ th.sorted{color:var(--strong)}
 th.check,td.check{width:28px;padding-right:0}
 td.check input,th.check input{width:13px;height:13px;margin:0;accent-color:var(--accent);vertical-align:middle}
 tr.selected-row td{background:var(--accent-soft)}
-th.menu-col,td.menu-col{width:30px;padding:0 6px;text-align:right}
+/* The ⋮ stays in view when a list is wider than its panel. The other cells slide under it, so it has the
+   tint of its row on the colour of the panel: every translucent row colour has its line here. */
+th.menu-col,td.menu-col{width:30px;padding:0 6px;text-align:right;position:sticky;right:0}
+th.menu-col{z-index:2}
+td.menu-col{background:var(--panel)}
+tr.selected-row td.menu-col{background:linear-gradient(var(--accent-soft) 0 0),var(--panel)}
+tr.tone-bad>td.menu-col{background:linear-gradient(color-mix(in srgb,var(--bad) 7%,transparent) 0 0),var(--panel)}
+tr.clickable:hover td.menu-col{background:var(--hover)}
 .row-menu{background:transparent;border:0;color:var(--cell);padding:2px 7px;font-size:16px;line-height:1;border-radius:2px}
 .row-menu:hover{background:var(--line-strong);color:var(--strong)}
 tr:hover .row-menu{color:var(--strong)}
