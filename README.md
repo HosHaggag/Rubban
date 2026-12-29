@@ -418,7 +418,7 @@ Rubban acts with *your* Kubernetes identity, so cluster RBAC decides what works.
 | Node shell | create pods in `kube-system` (privileged debug pod) |
 | Port forwarding and consoles | `pods/portforward`: `create` (forwards you create are restarted and restored by Rubban with the same permission); the list of consoles reads services and pods |
 | Reveal a Secret, console sign-in | `secrets`: `get` in that namespace |
-| Finding add-ons | `list` on services, and on deployments, statefulsets and daemonsets (names and labels only), in all namespaces; read once when you open a cluster and kept for five minutes. When you may not list them everywhere, Rubban looks in the namespace you are in and at the kinds the cluster serves, says so, and you add the rest by hand |
+| Finding add-ons | `list` on services, and on deployments, statefulsets and daemonsets (names and labels only), in all namespaces, and on the pods behind a Service with RabbitMQ's port when nothing else says what runs there; read once when you open a cluster and kept for five minutes. When you may not list them everywhere, Rubban looks in the namespace you are in and at the kinds the cluster serves, says so, and you add the rest by hand |
 | Add-on actions | `patch` on the kind: External Secrets (**Sync now**), Flux (**Reconcile now**, **Suspend**, **Resume**), KEDA (**Pause**, **Resume**); `update` on `certificates/status` for cert-manager's **Renew now** |
 | SeaweedFS health | `pods/proxy`: `get` in its namespace (the metrics pages of its masters and of at most 20 volume servers); without it the page shows its components and addresses only |
 | Argo CD › Manage | `applications.argoproj.io`: `get`, `list`, `watch`, `patch`, `delete` in the Argo CD namespace |

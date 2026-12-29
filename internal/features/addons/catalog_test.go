@@ -80,6 +80,11 @@ func TestTheCatalogIsConsistent(t *testing.T) {
 				}
 			}
 		}
+		for _, p := range d.Pods {
+			if len(p.Ports) == 0 || !simpleRE.MatchString(p.Container) {
+				t.Errorf("%s: pods %+v", a.ID, p)
+			}
+		}
 		for _, line := range a.looksFor() {
 			if strings.ContainsAny(line, `*+?()\|`) || strings.HasSuffix(line, " ") {
 				t.Errorf("%s: %q is not in words", a.ID, line)
@@ -210,7 +215,7 @@ func TestPatternsAreWrittenOutForPeople(t *testing.T) {
 	if got := addonByID("cert-manager").looksFor(); !reflect.DeepEqual(got, []string{"API group cert-manager.io", "Workloads labelled app.kubernetes.io/name=cert-manager"}) {
 		t.Errorf("%q", got)
 	}
-	if got := addonByID("rabbitmq").looksFor(); got[len(got)-1] != "Services named …rabbit…, with a port named management or http-stats" {
+	if got := addonByID("rabbitmq").looksFor(); !reflect.DeepEqual(got[len(got)-2:], []string{"Services named …rabbit…, with a port named management or http-stats", "Services on port 15672, in front of a container named …rabbitmq…"}) {
 		t.Errorf("%q", got)
 	}
 }

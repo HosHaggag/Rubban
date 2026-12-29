@@ -129,9 +129,62 @@ func scanCluster(ctx context.Context, b Scanner, kubeContext, namespace string) 
 	if !live {
 		result.note("Workloads were not read, because this session has no live connection to the cluster. Add-ons known by their workloads only may be missing.")
 	}
-	sort.Strings(result.Notes)
 	result.Found = match(served, slices.Concat(workloads...), services)
+	for i := range Catalog {
+		if a := &Catalog[i]; result.Found[a.ID] == nil && len(a.Detect.Pods) > 0 {
+			if f := result.findByPods(ctx, b, kubeContext, a, services); f != nil {
+				result.Found[a.ID] = f
+			}
+		}
+	}
+	sort.Strings(result.Notes)
 	return result, nil
+}
+
+// findByPods looks for an add-on in the pods behind the Services that have its port, nil when none runs
+// it. One reading that fails is a note, unless another one finds it.
+func (s *scan) findByPods(ctx context.Context, b server.Cluster, kubeContext string, a *Addon, services []kobj.Obj) *finding {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	f := &finding{Workloads: []workload{}, Consoles: map[string]int{}}
+	failed := ""
+	for _, m := range a.Detect.Pods {
+		var candidates []consolelogin.Endpoint
+		for _, service := range services {
+			if e := (consolelogin.Endpoint{Service: service}); m.hasPort(service) && e.Selector() != "" {
+				candidates = append(candidates, e)
+			}
+		}
+		for _, e := range consolelogin.OnePerSelector(candidates) {
+			meta := kobj.ObjOf(e.Service["metadata"])
+			name, namespace := kobj.StrOf(meta["name"]), kobj.StrOf(meta["namespace"])
+			list, err := b.ListObjects(ctx, kubeContext, "pods", namespace, server.ListOptions{LabelSelector: e.Selector()})
+			if err != nil {
+				if ctx.Err() != nil {
+					err = errSlow
+				}
+				if failed == "" {
+					failed = fmt.Sprintf("The pods behind Service %s in %s could not be read, so %s may be missing: %s", name, namespace, a.Name, s.reason(err, int(readTimeout.Seconds())))
+				}
+				continue
+			}
+			if slices.ContainsFunc(kobj.ListOf(list["items"]), func(pod any) bool { return m.runsIn(kobj.ObjOf(pod)) }) {
+				f.Evidence = append(f.Evidence, fmt.Sprintf("Service %s in %s", name, namespace))
+				f.Namespaces = append(f.Namespaces, namespace)
+			}
+		}
+	}
+	if len(f.Evidence) == 0 {
+		if failed != "" {
+			s.note("%s", failed)
+			s.retry = true
+		}
+		return nil
+	}
+	f.Evidence = evidence(5, f.Evidence)
+	slices.Sort(f.Namespaces)
+	f.Namespaces = slices.Compact(f.Namespaces)
+	return f
 }
 
 func (r *reading) read(ctx context.Context, namespace string) {
@@ -285,6 +338,21 @@ func (m WorkloadMatch) matches(w workload) bool {
 		}
 	}
 	return matches(m.Name, w.Name)
+}
+
+// hasPort reports whether a Service has one of the ports; runsIn whether a pod has the container.
+func (m PodMatch) hasPort(service kobj.Obj) bool {
+	return slices.ContainsFunc(kobj.ListOf(kobj.ObjOf(service["spec"])["ports"]), func(item any) bool {
+		p := kobj.ObjOf(item)
+		return slices.ContainsFunc(m.Ports, func(n int) bool { return consolelogin.IsInt(p["port"], n) || consolelogin.IsInt(p["targetPort"], n) })
+	})
+}
+
+func (m PodMatch) runsIn(pod kobj.Obj) bool {
+	return slices.ContainsFunc(kobj.ListOf(kobj.ObjOf(pod["spec"])["containers"]), func(item any) bool {
+		c := kobj.ObjOf(item)
+		return matches(m.Container, kobj.StrOf(c["image"])) || matches(m.Container, kobj.StrOf(c["name"]))
+	})
 }
 
 // matches reports whether a Service fits, and which of its ports does (nil when the match asks for

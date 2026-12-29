@@ -81,11 +81,13 @@ var Catalog = []Addon{
 		ID: "rabbitmq", Name: "RabbitMQ", Category: "Messaging and streaming", Icon: "queue", Page: "rabbitmq",
 		Summary: "Message broker, with its management console and the kinds of its operators.",
 		Docs:    "https://www.rabbitmq.com/kubernetes/operator/operator-overview",
-		Detect: Detect{ // port 15672 alone says nothing: the page tells a RabbitMQ from another program by its image
+		Detect: Detect{
 			Resources: []string{"rabbitmqclusters.rabbitmq.com"},
 			Workloads: []WorkloadMatch{{Labels: map[string]string{"app.kubernetes.io/name": "rabbitmq"}}, {Labels: map[string]string{"app.kubernetes.io/part-of": "rabbitmq"}}},
 			Services: []ServiceMatch{{Labels: map[string]string{"app.kubernetes.io/name": "rabbitmq"}}, {Labels: map[string]string{"app.kubernetes.io/part-of": "rabbitmq"}},
 				{Name: ".*rabbit.*", PortName: "management|http-stats"}},
+			// Its port alone says nothing: like its page, tell a RabbitMQ from another program by the container.
+			Pods: []PodMatch{{Ports: []int{15672, 15671}, Container: ".*rabbitmq.*"}},
 		},
 		Resources: kinds("rabbitmq.com", "rabbitmqclusters", "Clusters", "queues", "Queues", "exchanges", "Exchanges", "bindings", "Bindings",
 			"vhosts", "Virtual Hosts", "users", "Users", "permissions", "Permissions", "topicpermissions", "Topic Permissions",

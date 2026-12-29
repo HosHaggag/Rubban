@@ -447,3 +447,44 @@ func TestFoundIsNilWhenTheClusterCannotBeRead(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// A RabbitMQ from a plain manifest: neither its labels nor its name say so, only the container behind
+// its port. Its console page finds it the same way.
+func TestAServiceThatSaysNothingIsKnownByItsPods(t *testing.T) {
+	api := cluster(t)
+	pod := func(namespace, name, container, image string) {
+		add(api, "Pod", namespace, name+"-0", labels{"app": name}, kobj.Obj{"spec": kobj.Obj{"containers": []any{kobj.Obj{"name": container, "image": image}}}})
+	}
+	addService(api, svc("web", "nginx", nil, labels{"app": "nginx"}, "management:15672"))
+	pod("web", "nginx", "nginx", "nginx:1.29")
+	addService(api, svc("web", "nothing-behind", nil, labels{"app": "gone"}, "management:15672"))
+	addService(api, svc("web", "no-selector", nil, nil, "management:15672"))
+	f := servertest.NewLive(t, api, nil)
+	if r := f.Get("/api/addons?context=dev"); r.Status != 200 || len(foundIDs(r)) != 0 || r.Value["partial"] != false {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+
+	addService(api, svc("msg", "mq", labels{"app": "mq"}, labels{"app": "mq"}, "amqp:5672", "management:15672"))
+	pod("msg", "mq", "broker", "registry.example/library/rabbitmq:3.13-management")
+	addService(api, svc("own", "events", nil, labels{"app": "events"}, "http:80:15672"))
+	pod("own", "events", "rabbitmq", "registry.example/events:7")
+	want := map[string]any{"evidence": []any{"Service events in own", "Service mq in msg"}, "namespaces": []any{"msg", "own"}, "version": "", "workloads": []any{}, "consoles": map[string]any{}}
+	r := f.Get("/api/addons?context=dev&refresh=1")
+	if !reflect.DeepEqual(r.Value["found"], map[string]any{"rabbitmq": want}) || r.Value["partial"] != false {
+		t.Fatalf("%s", r.Raw)
+	}
+
+	api.Forbid("pods", true)
+	r = f.Get("/api/addons?context=dev&refresh=1")
+	if notes := fmt.Sprint(r.Value["notes"]); len(foundIDs(r)) != 0 || r.Value["partial"] != true || !strings.HasPrefix(notes, "[The pods behind Service ") || !strings.Contains(notes, " could not be read, so RabbitMQ may be missing: ") {
+		t.Fatalf("%s", r.Raw)
+	}
+
+	// With one that says what it is there is nothing to look up.
+	addService(api, svc("shop", "my-rabbit", nil, labels{"app": "r"}, "management:15672"))
+	before := api.Count(func(request string) bool { return strings.Contains(request, "/pods") })
+	r = f.Get("/api/addons?context=dev&refresh=1")
+	if after := api.Count(func(request string) bool { return strings.Contains(request, "/pods") }); after != before || !reflect.DeepEqual(foundIDs(r), []string{"rabbitmq"}) || r.Value["partial"] != false {
+		t.Fatalf("%d pod readings, %s", after-before, r.Raw)
+	}
+}

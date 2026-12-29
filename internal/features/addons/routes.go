@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -118,6 +119,9 @@ func (a *Addon) looksFor() []string {
 	}
 	for _, s := range a.Detect.Services {
 		out = append(out, "Services"+inWords(s.Labels, s.Name, s.PortName))
+	}
+	for _, p := range a.Detect.Pods {
+		out = append(out, fmt.Sprintf("Services on port %d, in front of a container named %s", p.Ports[0], patternInWords(p.Container)))
 	}
 	return out
 }

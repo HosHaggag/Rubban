@@ -38,6 +38,14 @@ type Detect struct {
 	Groups    []string        // found when any kind of one of these API groups is served
 	Workloads []WorkloadMatch // Deployments, StatefulSets, DaemonSets, by metadata only
 	Services  []ServiceMatch
+	Pods      []PodMatch // looked at only when nothing above fits
+}
+
+// PodMatch matches a Service that says nothing by itself, by the pods behind it: one of its ports has
+// one of these numbers (or leads to it), and a container has the product in its image or its name.
+type PodMatch struct {
+	Ports     []int
+	Container string // a regular expression that matches the whole image or name
 }
 
 // WorkloadMatch matches a workload when every field that is set matches: each label has that value,
@@ -213,6 +221,9 @@ func init() {
 		for _, s := range a.Detect.Services {
 			add(s.Name)
 			add(s.PortName)
+		}
+		for _, p := range a.Detect.Pods {
+			add(p.Container)
 		}
 		for _, c := range a.Consoles {
 			for _, s := range c.services() {

@@ -40,8 +40,8 @@ func TestTheFakeClusterRunsTheAddonsItNames(t *testing.T) {
 		f := item.(map[string]any)
 		consoles[id] = fmt.Sprint(f["namespaces"], f["version"], f["consoles"])
 	}
-	// The RabbitMQ in billing has nothing but its port to be known by, and a port is no evidence: its
-	// console page, which looks at the container, lists it all the same.
+	// The RabbitMQ in billing has nothing but its container to be known by, and containers are looked at
+	// only where nothing else says that the product runs: its console page lists it all the same.
 	for id, want := range map[string]string{
 		"argocd": "[]map[]", "rabbitmq": "[mq]map[]", "seaweedfs": "[seaweedfs]4.59.0map[admin:1 master:1]", "cert-manager": "[cert-manager]v1.18.2map[]",
 		"prometheus-operator": "[monitoring]0.85.0map[alertmanager:1 prometheus:1]", "grafana": "[monitoring]9.4.4map[grafana:1]", "loki": "[monitoring]6.40.0map[]", "alloy": "[monitoring]1.2.1map[ui:1]",
