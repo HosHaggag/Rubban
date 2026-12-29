@@ -1,10 +1,13 @@
 package livetest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +43,8 @@ func (s *Server) SetHistoryLimit(n int) {
 	s.historyLimit = n
 }
 
-func (s *Server) extraDiscovery(group string) []any {
+// extraDiscovery lists the kinds registered in a group, or in one of its versions.
+func (s *Server) extraDiscovery(group string, version ...string) []any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var names []string
@@ -48,7 +52,7 @@ func (s *Server) extraDiscovery(group string) []any {
 		if _, builtin := resources[plural]; builtin && resources[plural].prefix == r.prefix {
 			continue
 		}
-		if r.group == group {
+		if r.group == group && (len(version) == 0 || r.version == version[0]) {
 			names = append(names, plural)
 		}
 	}
@@ -66,25 +70,36 @@ func (s *Server) extraDiscovery(group string) []any {
 	return out
 }
 
-// extraGroups lists the registered groups other than core and apps, one discovery entry each.
+// extraGroups lists the registered groups other than core and apps, one discovery entry each. A group
+// whose kinds were registered in several versions lists them all, the preferred one first: stable, then
+// beta, then alpha.
 func (s *Server) extraGroups() []any {
 	s.mu.Lock()
-	versions := map[string]string{}
+	versions := map[string][]string{}
 	for _, r := range s.extra {
-		if r.group != "" && r.group != "apps" {
-			versions[r.group] = r.version
+		if r.group != "" && r.group != "apps" && !slices.Contains(versions[r.group], r.version) {
+			versions[r.group] = append(versions[r.group], r.version)
 		}
 	}
 	metrics := s.metrics
 	s.mu.Unlock()
-	var groups []string
-	for g := range versions {
-		groups = append(groups, g)
+	rank := func(version string) int {
+		switch {
+		case strings.Contains(version, "alpha"):
+			return 2
+		case strings.Contains(version, "beta"):
+			return 1
+		}
+		return 0
 	}
-	sort.Strings(groups)
 	out := []any{}
-	for _, g := range groups {
-		out = append(out, Object{"metadata": Object{"name": g}, "versions": []any{Object{"version": versions[g], "resources": s.extraDiscovery(g)}}})
+	for _, g := range slices.Sorted(maps.Keys(versions)) {
+		slices.SortFunc(versions[g], func(a, b string) int { return cmp.Or(rank(a)-rank(b), strings.Compare(b, a)) })
+		served := []any{}
+		for _, v := range versions[g] {
+			served = append(served, Object{"version": v, "resources": s.extraDiscovery(g, v)})
+		}
+		out = append(out, Object{"metadata": Object{"name": g}, "versions": served})
 	}
 	if metrics {
 		listOnly := []any{"get", "list"}

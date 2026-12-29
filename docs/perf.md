@@ -101,6 +101,23 @@ handler behind a pod's port with `Server.ServePod`; `livetest.FormConsole` is a 
 server signs in with a form post and a cookie. What reaches such a handler is in the request log as
 `/_fakeapi/pods/<namespace>/<pod>:<port>/<path>`.
 
+### Add-ons (`-addons`)
+
+`-addons` adds the products Rubban's add-ons are found by (`livetest.SeededAddons`): RabbitMQ as with
+`-consoles` plus two kinds of its operators, SeaweedFS as its chart installs it, cert-manager with one
+Certificate that is ready, one being issued and one that failed (namespace `certs`), the kinds of the
+Prometheus Operator with a Prometheus and an Alertmanager, and Grafana, Loki and Alloy, which bring no
+kinds. With `-gitops` there is Argo CD as well. Behind the forwarded ports answer stand-ins for their
+consoles: the SeaweedFS admin signs in with a form post, Grafana with a script, the SeaweedFS master
+has the calls that change data next to its status page, so the request log shows whether one of them
+was ever reached. The SeaweedFS pods serve metrics through
+`GET /api/v1/namespaces/<ns>/pods/<pod>:<port>/proxy/<path>`, which any handler of `Server.ServePod`
+answers. The logins are in `livetest.SeaweedLogin` and `livetest.GrafanaLogin`. These namespaces are
+left alone by the churn.
+
+A kind added with `Server.Register` also serves GET, PUT and PATCH of its `/status`, and a list asked
+for as `PartialObjectMetadataList` carries metadata only, as from the API server.
+
 ### Credentials (`-tls`, `-token`)
 
 `-tls` serves HTTPS with a self-signed certificate (the kubeconfig it writes sets

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,6 +38,7 @@ func main() {
 	prometheus := flag.Bool("prometheus", false, "also serve a Prometheus (Service monitoring/prometheus-operated) through the service proxy: query and query_range answers for the Metrics tabs and Rightsizing's history")
 	promHistory := flag.Duration("prometheus-history", 0, "how far back the fake Prometheus's data reaches (default 9 days; e.g. 72h to see Rightsizing with less history than its window)")
 	pageDelay := flag.Duration("page-delay", 0, "extra time every list page after the first takes, like a loaded API server (e.g. 150ms)")
+	addons := flag.Bool("addons", false, "also serve what Rubban's add-ons are found by: RabbitMQ (as with -consoles), SeaweedFS, cert-manager, the Prometheus Operator, Grafana, Loki and Alloy, with stand-ins for their consoles")
 	consoles := flag.Bool("consoles", false, "also serve two RabbitMQ instances (namespaces mq and billing) with a stand-in for their management console behind the forwarded port")
 	printIncidents := flag.Bool("print-incidents", false, "print the incidents scenario (name, kind, expected Problems title) as JSON and exit")
 	printSecrets := flag.Bool("print-secret-shapes", false, "print the canaries of the incidents scenario's leaky-app (LEAKnn: where the credential sits) as JSON and exit")
@@ -97,7 +99,11 @@ func main() {
 			livetest.SeedPrometheus(server, time.Now(), *promHistory)
 			what += fmt.Sprintf(", a Prometheus at %s/%s", livetest.MonitoringNamespace, livetest.PrometheusService)
 		}
-		if *consoles {
+		switch {
+		case *addons:
+			livetest.SeedAddons(server, time.Now())
+			what += fmt.Sprintf(", the add-ons %s", strings.Join(livetest.SeededAddons, ", "))
+		case *consoles:
 			livetest.SeedRabbitMQ(server, time.Now())
 			what += ", RabbitMQ consoles in mq and billing"
 		}
