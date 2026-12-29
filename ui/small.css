@@ -23,6 +23,7 @@
   /* An Argo CD error in a narrow column was one letter to a line: it is one line, cut at the end, whole in the tooltip. */
   main td .argo-problem{display:flex}
   main td .argo-message{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .advisor-category{grid-template-columns:70px minmax(40px,1fr) 52px 76px;gap:8px}
   .advisor-row:not(.by-workload){grid-template-columns:minmax(130px,1fr) 80px minmax(120px,1.5fr)}
   .advisor-row:not(.by-workload)>.advisor-actions{grid-column:1/-1;justify-content:flex-start;margin-left:-10px}
 }

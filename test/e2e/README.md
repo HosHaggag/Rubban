@@ -76,6 +76,11 @@ dark theme:
 - the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
   while the rest of the list arrives, the count says it is still loading, health counts and
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
+- the page in a small window (`small`): at 900x600, at 800x560 (the desktop window's minimum, with the
+  sidebar open) and at 640x480 the top bar's controls can be reached, no page scrolls sideways, Pods has five
+  rows in view and its ⋮ on top of them, the details, dialogs and menus are inside the window, and the log
+  dock leaves the page its room; at 640x480 the sidebar folds by itself, opens over the page and remembers
+  nothing of that, and every card of the tour points at something in view;
 - what the page remembers (`scenarios/store.mjs`): a folded sidebar, a hidden column and two more tabs
   are back in a browser with a new profile; two browsers on one Rubban keep each other's choices and
   preferences; a change made in the moment of a reload is kept; the page opens when the saved state
@@ -149,5 +154,6 @@ interrupted) it stops the processes it started, with their children, and removes
 | `scenarios/advisor.mjs` | Fix… changes what the finding names, and the next apply of the manifest keeps an autoscaler's replicas. |
 | `scenarios/undo.mjs` | The rollout card offers Undo after an apply only when the pod template changed. |
 | `drive.mjs` | For the scenarios: find by text, open a view or an object's details, wait, read and write the fake cluster. |
+| `scenarios/small.mjs` | The page at 900x600, 800x560 and 640x480: nothing cut off, covered or out of reach. |
 | `scenarios/timeline-start.mjs` | Argo CD entries on a Timeline that is the first view drawn. |
 | `cdp.mjs` | The browser driver: navigate, wait, click, type, keys, screenshots, console and network problems. |
