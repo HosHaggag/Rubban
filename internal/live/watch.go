@@ -811,6 +811,22 @@ func (w *ResourceWatch) flush() {
 	w.emit(func(l Listener) { l.Changes(upserts, deletes) })
 }
 
+// current is what the watch holds, when that is the cluster's present state: the first list is complete,
+// no other is asked for (resync, Forget), and events or polls are coming in.
+func (w *ResourceWatch) current() (items []any, resourceVersion string, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped || !w.synced || w.resourceVersion == "" || (w.status.State != "live" && w.status.State != "polling") {
+		return nil, "", false
+	}
+	held := w.items.values()
+	items = make([]any, len(held))
+	for i, item := range held {
+		items[i] = item
+	}
+	return items, w.resourceVersion, true
+}
+
 // snapshot is used by Stats.
 func (w *ResourceWatch) snapshot() WatchStat {
 	w.mu.Lock()

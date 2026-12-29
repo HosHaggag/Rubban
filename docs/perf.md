@@ -381,3 +381,24 @@ Ctrl+K to the first drawn row and to the final count), `fakeapi -pods 10000 -nam
 
 The whole list takes as long as before: the pages are the same, only drawn earlier. The e2e test
 checks this view (`test/e2e/firstload.mjs`).
+
+### A search in Ctrl+K
+
+A search looks through fourteen kinds in all namespaces and keeps what it needs of each (names, the app
+label, a status word, addresses, images) for 20 seconds. It used to list all of them again after that,
+the pods and every Helm release Secret in full, and a key pressed meanwhile dropped the lists in flight
+so that they started over. Now a kind that some view watches is read from that watch (`Live.Watched`;
+Problems watches most of them in every open cluster), ConfigMaps and Secrets are listed by their
+metadata only, and a list once begun goes on for the searches after it. Measured with `fakeapi -pods
+10000 -namespaces 20 -churn 5 -gitops` and the cluster open in a tab, from the last key of a pod's name to
+the pod in the palette (which waits 250 ms for more keys), twice, 25 seconds apart:
+
+| | before | after |
+|---|---|---|
+| Shown after the last key | 3.4 s, 2.4 s | 0.42 s, 0.41 s |
+| Requests to the API server | 37, 20 of them pod pages | 7 |
+| CPU time of `rubban web` | 2.0 s, 1.5 s | 0.17 s, 0.12 s |
+| Its memory: at rest, then after each search | 370, 616, 740 MB | 372, 392, 423 MB |
+
+Without a tab on the cluster there is no watch to read, and a search lists as before; typing in five
+parts 700 ms apart then takes one list of each kind instead of up to five.

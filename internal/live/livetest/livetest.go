@@ -567,10 +567,11 @@ func (s *Server) Put(typ string, object Object) Object {
 		s.history = append([]event(nil), s.history[drop:]...)
 	}
 	line, _ := json.Marshal(e)
+	line = append(line, '\n') // once: every watcher reads the same bytes
 	for wt := range s.watchers {
 		if matches(wt, stored) {
 			select {
-			case wt.lines <- append(line, '\n'):
+			case wt.lines <- line:
 			default:
 			}
 		}

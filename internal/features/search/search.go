@@ -22,6 +22,10 @@ import (
 
 // Global search: GET /api/search finds resources by name (and the app labels) in one cluster. The UI asks
 // once per cluster that has a tab open, so Ctrl+K reaches pods, deployments and services everywhere.
+//
+// It is built not to cost a big cluster much: a kind that a view keeps watching (Problems watches most of
+// them in every open cluster) is read from that watch and not listed again, ConfigMaps and Secrets are
+// listed by their metadata only, and a list once begun serves every search that waits for it.
 
 const (
 	searchMinLen   = 2
@@ -30,6 +34,7 @@ const (
 	searchDefault  = 20
 	searchIndexTTL = 20 * time.Second
 	searchParallel = 6
+	searchReadTime = 2 * time.Minute // the longest one kind may take to list
 )
 
 // searchKind is a resource the search looks through, in result order.
@@ -46,6 +51,9 @@ var searchKinds = []searchKind{
 }
 
 var argoSearchKind = searchKind{"applications.argoproj.io", "Application"}
+
+// searchedByName are the kinds of which only names and labels are searched, and whose objects are large.
+var searchedByName = map[string]bool{"configmaps": true, "secrets": true}
 
 // searchEntry is the small, secret-free record kept per object: names and one status word, never the
 // object itself (a Secret's data is never copied).
@@ -67,6 +75,14 @@ type kindIndex struct {
 	mu      sync.Mutex
 	at      time.Time
 	entries []searchEntry
+	reading *kindReading // the read in flight, or nil
+}
+
+// kindReading is one read of a kind, shared by every search that waits for it.
+type kindReading struct {
+	done    chan struct{}
+	entries []searchEntry
+	err     error
 }
 
 type searchIndex struct {
@@ -74,9 +90,11 @@ type searchIndex struct {
 	m  map[string]*kindIndex
 }
 
-// deps is what the search needs from the Backend: list reads and whether the cluster has Argo CD.
+// deps is what the search needs from the Backend: list reads, what the live layer watches already and
+// whether the cluster has Argo CD.
 type deps interface {
 	server.Cluster
+	server.Watches
 	server.ArgoCDPresence
 }
 
@@ -323,20 +341,55 @@ func shortImage(image string) string {
 	return "…/" + strings.Join(parts[len(parts)-2:], "/")
 }
 
-// indexOf returns the (at most 20 s old) name index of one kind. Concurrent callers share one list.
+// indexOf returns the (at most 20 s old) name index of one kind. Concurrent callers share one read, and
+// that read goes on when the search that began it is dropped, as each key does to the one before it: the
+// next search waits for the same read instead of starting over.
 func indexOf(b deps, ctx context.Context, kubeContext string, k searchKind) ([]searchEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	slot := indexFor(b).slot(kubeContext + "\x00" + k.resource)
 	slot.mu.Lock()
-	defer slot.mu.Unlock()
 	if !slot.at.IsZero() && searchNow().Sub(slot.at) < searchIndexTTL {
+		defer slot.mu.Unlock()
 		return slot.entries, nil
 	}
-	doc, err := b.ListObjects(ctx, kubeContext, k.resource, "*", server.ListOptions{})
+	r := slot.reading
+	if r == nil {
+		r = &kindReading{done: make(chan struct{})}
+		slot.reading = r
+		go func() {
+			readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), searchReadTime)
+			defer cancel()
+			r.entries, r.err = readKind(b, readCtx, kubeContext, k)
+			slot.mu.Lock()
+			if r.err == nil {
+				slot.entries, slot.at = r.entries, searchNow()
+			}
+			slot.reading = nil
+			slot.mu.Unlock()
+			close(r.done)
+		}()
+	}
+	slot.mu.Unlock()
+	select {
+	case <-r.done:
+		return r.entries, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// readKind reads one kind for the index, from a watch that is open on it if there is one.
+func readKind(b deps, ctx context.Context, kubeContext string, k searchKind) ([]searchEntry, error) {
+	if doc, ok := b.Watched(ctx, kubeContext, k.resource); ok {
+		return entriesOf(k, doc), nil
+	}
+	doc, err := b.ListObjects(ctx, kubeContext, k.resource, "*", server.ListOptions{MetadataOnly: searchedByName[k.resource]})
 	if err != nil {
 		return nil, err
 	}
-	slot.entries, slot.at = entriesOf(k, doc), searchNow()
-	return slot.entries, nil
+	return entriesOf(k, doc), nil
 }
 
 // matchRank is 0 for a prefix, 1 for the start of a word (after - _ . / : or a space), 2 for any other

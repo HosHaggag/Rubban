@@ -44,6 +44,12 @@ type TextReader interface {
 	RawText(ctx context.Context, kubeContext, apiPath string, o RawOptions) (string, error)
 }
 
+// Watches gives what a watch of the live layer already holds, so that a feature that reads a whole
+// resource need not list it again.
+type Watches interface {
+	Watched(ctx context.Context, kubeContext, resource string) (list kobj.Obj, ok bool)
+}
+
 // Secrets reads the data of one Secret; nothing else ever returns Secret values.
 type Secrets interface {
 	ReadSecretData(ctx context.Context, kubeContext, namespace, name string) (map[string]any, error)
@@ -138,6 +144,7 @@ var (
 	_ Runner         = (*Backend)(nil)
 	_ Cluster        = (*Backend)(nil)
 	_ TextReader     = (*Backend)(nil)
+	_ Watches        = (*Backend)(nil)
 	_ Secrets        = (*Backend)(nil)
 	_ Preferences    = (*Backend)(nil)
 	_ Tools          = (*Backend)(nil)

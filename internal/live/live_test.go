@@ -481,6 +481,78 @@ func TestAListCancelledBetweenTwoPagesIsAnErrorNotAPart(t *testing.T) {
 	}
 }
 
+// What is searched by name only is listed without the objects: every Helm release is a large Secret.
+func TestAListOfMetadataOnlyHasNoObjects(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, name := range []string{"a", "b", "c"} {
+		h.api.Put("ADDED", configMap(name, "key", "value"))
+	}
+	h.api.SetPageSize(2)
+	list, err := h.live.List(context.Background(), "fake", "configmaps", "", ListOptions{MetadataOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := listOf(list["items"])
+	if len(items) != 3 {
+		t.Fatalf("%d items", len(items))
+	}
+	for _, it := range items {
+		if item := objOf(it); strOf(objOf(item["metadata"])["name"]) == "" || item["data"] != nil {
+			t.Fatalf("item %v", item)
+		}
+	}
+}
+
+// Ctrl+K reads what a watch already holds instead of listing it again. It may only while that watch
+// follows the whole resource, in the cluster the context names now.
+func TestWatchedIsTheWholeResourceWhileItsWatchIsCurrent(t *testing.T) {
+	h := newHarness(t, nil)
+	h.api.Put("ADDED", configMap("a"))
+	watched := func() ([]string, bool) {
+		list, ok := h.live.Watched(context.Background(), "fake", "configmaps")
+		var items []Object
+		for _, it := range listOf(list["items"]) {
+			items = append(items, objOf(it))
+		}
+		return names(items), ok
+	}
+	if got, ok := watched(); ok {
+		t.Fatalf("nothing is watched, got %v", got)
+	}
+	one, unsubOne := h.watch("configmaps", "default", WatchOptions{})
+	defer unsubOne()
+	some, unsubSome := h.watch("configmaps", "*", WatchOptions{LabelSelector: "app=x"})
+	defer unsubSome()
+	one.next(t, 0, isState("live"))
+	some.next(t, 0, isState("live"))
+	if got, ok := watched(); ok {
+		t.Fatalf("one namespace and a selection are not the whole resource, got %v", got)
+	}
+	all, unsubAll := h.watch("configmaps", "*", WatchOptions{})
+	defer unsubAll()
+	_, pos := all.next(t, 0, isState("live"))
+	requests := h.api.Count(func(string) bool { return true })
+	h.api.Put("ADDED", configMap("b"))
+	_, pos = all.next(t, pos, isKind("changes"))
+	if got, ok := watched(); !ok || strings.Join(got, " ") != "a b" {
+		t.Fatalf("watched %v %v", got, ok)
+	}
+	if after := h.api.Count(func(string) bool { return true }); after != requests {
+		t.Fatalf("%d requests to read what is already here", after-requests)
+	}
+	// The context names another cluster now: what the watch holds is the old one's until it has listed.
+	h.api.SetPageSize(1)
+	release := h.api.HoldPages(true)
+	h.live.Forget("fake")
+	if got, ok := watched(); ok {
+		t.Fatalf("after Forget, before the new list: %v", got)
+	}
+	release <- struct{}{} // the second page of the watch of one namespace, and of the whole
+	release <- struct{}{}
+	all.next(t, pos, isKind("reset"))
+	waitFor(t, "the new cluster's list", func() bool { _, ok := watched(); return ok })
+}
+
 func TestRequestRawKeepsBodyAndMethod(t *testing.T) {
 	var gotMethod, gotType, gotAccept, gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

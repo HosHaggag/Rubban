@@ -21,10 +21,13 @@ import (
 // with an error, including a failed proxy handshake (502).
 
 // ListOptions filters a list request.
-type ListOptions struct{ LabelSelector, FieldSelector string }
+type ListOptions struct {
+	LabelSelector, FieldSelector string
+	MetadataOnly                 bool // names, labels and the rest of the metadata; the kubectl fallback reads the objects
+}
 
 // MetadataOnlyAccept asks the API server for a PartialObjectMetadataList: names and metadata only.
-const MetadataOnlyAccept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
+const MetadataOnlyAccept = live.MetadataOnlyAccept
 
 // RawOptions tunes a raw API request.
 type RawOptions struct {
@@ -88,8 +91,17 @@ func (b *Backend) ListObjects(ctx context.Context, kubeContext, resource, namesp
 		return nil, err
 	}
 	return viaLive(b, func(l *live.Live) (kobj.Obj, error) {
-		return l.List(ctx, kubeContext, resource, namespace, live.ListOptions{LabelSelector: o.LabelSelector, FieldSelector: o.FieldSelector})
+		return l.List(ctx, kubeContext, resource, namespace, live.ListOptions{LabelSelector: o.LabelSelector, FieldSelector: o.FieldSelector, MetadataOnly: o.MetadataOnly})
 	}, func() (kobj.Obj, error) { return b.listObjectsKubectl(ctx, kubeContext, resource, namespace, o) })
+}
+
+// Watched is a resource in every namespace as a watch some view keeps open already holds it, without
+// asking the cluster; ok is false when there is none, and the resource has to be listed.
+func (b *Backend) Watched(ctx context.Context, kubeContext, resource string) (list kobj.Obj, ok bool) {
+	if b.live == nil {
+		return nil, false
+	}
+	return b.live.Watched(ctx, kubeContext, resource)
 }
 
 func (b *Backend) listObjectsKubectl(ctx context.Context, kubeContext, resource, namespace string, o ListOptions) (kobj.Obj, error) {

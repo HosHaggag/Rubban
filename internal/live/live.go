@@ -66,7 +66,15 @@ func New(cfg Config) *Live {
 func (l *Live) Done() <-chan struct{} { return l.root.Done() }
 
 // ListOptions filters a list request.
-type ListOptions struct{ LabelSelector, FieldSelector string }
+type ListOptions struct {
+	LabelSelector, FieldSelector string
+	// MetadataOnly lists names, labels and the rest of the metadata without the objects, for a reader that
+	// needs no more: a list of every Secret holds every Helm release.
+	MetadataOnly bool
+}
+
+// MetadataOnlyAccept asks the API server for a PartialObjectMetadataList: names and metadata only.
+const MetadataOnlyAccept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"
 
 // RawOptions tunes a raw API request.
 type RawOptions struct {
@@ -107,15 +115,19 @@ func scopeOf(t Resource, namespace string) string {
 
 // listAll reads a collection page by page. A context that ends between two pages fails the request for
 // the next one: the pages read so far are never returned as if they were the whole list.
-func (l *Live) listAll(ctx context.Context, lease *Lease, path string, secret bool, fallbackKind string, selectors []kv) (Object, error) {
+func (l *Live) listAll(ctx context.Context, lease *Lease, path string, secret bool, fallbackKind string, o ListOptions) (Object, error) {
 	items := []any{}
 	token, resourceVersion := "", ""
+	opts := reqOpts{Timeout: listPageTimeout}
+	if o.MetadataOnly {
+		opts.Headers = map[string]string{"Accept": MetadataOnlyAccept}
+	}
 	for {
-		query := append([]kv{{"limit", itoa(listPageSize)}}, selectors...)
+		query := append([]kv{{"limit", itoa(listPageSize)}}, o.pairs()...)
 		if token != "" {
 			query = append(query, kv{"continue", token})
 		}
-		v, err := l.tx.requestJSON(ctx, lease.BaseURL, path+"?"+buildQuery(query), reqOpts{Timeout: listPageTimeout})
+		v, err := l.tx.requestJSON(ctx, lease.BaseURL, path+"?"+buildQuery(query), opts)
 		if err != nil {
 			return nil, err
 		}
@@ -147,10 +159,32 @@ func (l *Live) List(ctx context.Context, kubeContext, resource, namespace string
 	var out Object
 	err = l.withConnection(ctx, kubeContext, func(lease *Lease) error {
 		var err error
-		out, err = l.listAll(ctx, lease, collectionPath(target, scopeOf(target, namespace)), isSecretTarget(target), target.Kind, o.pairs())
+		out, err = l.listAll(ctx, lease, collectionPath(target, scopeOf(target, namespace)), isSecretTarget(target), target.Kind, o)
 		return err
 	})
 	return out, err
+}
+
+// Watched is a resource in every namespace as a shared watch holds it, in the shape List answers, without
+// asking the cluster. ok is false when no watch follows the whole resource, or the one that does is not
+// current (still listing, reconnecting, or left on the cluster the context named before). The objects are
+// the watch's own: read them, never change them.
+func (l *Live) Watched(ctx context.Context, kubeContext, resource string) (list Object, ok bool) {
+	target, err := l.discovery.resolve(ctx, kubeContext, resource)
+	if err != nil {
+		return nil, false
+	}
+	l.mu.Lock()
+	w := l.watches[watchKey(kubeContext, target, "", nil)]
+	l.mu.Unlock()
+	if w == nil {
+		return nil, false
+	}
+	items, resourceVersion, ok := w.current()
+	if !ok {
+		return nil, false
+	}
+	return Object{"apiVersion": "v1", "kind": "List", "metadata": Object{"resourceVersion": resourceVersion}, "items": items}, true
 }
 
 func (l *Live) objectPath(ctx context.Context, kubeContext, resource, namespace, name string) (string, error) {
@@ -346,8 +380,7 @@ func (l *Live) Watch(ctx context.Context, kubeContext, resource, namespace strin
 	}
 	scoped := scopeOf(target, namespace)
 	selectors := ListOptions{LabelSelector: o.LabelSelector, FieldSelector: o.FieldSelector}.pairs()
-	keyBytes, _ := json.Marshal([]any{kubeContext, target.Group, target.Version, target.Name, scoped, selectors2map(selectors)})
-	key := string(keyBytes)
+	key := watchKey(kubeContext, target, scoped, selectors)
 	for attempt := 0; attempt < 3; attempt++ {
 		l.mu.Lock()
 		if l.closed {
@@ -379,6 +412,12 @@ func (l *Live) Watch(ctx context.Context, kubeContext, resource, namespace strin
 		}
 	}
 	return nil, newError("Unable to start the watch", 502)
+}
+
+// watchKey names the shared watch of a resource, namespace ("" = all) and set of selectors.
+func watchKey(kubeContext string, target Resource, scoped string, selectors []kv) string {
+	key, _ := json.Marshal([]any{kubeContext, target.Group, target.Version, target.Name, scoped, selectors2map(selectors)})
+	return string(key)
 }
 
 func selectors2map(pairs []kv) map[string]string {

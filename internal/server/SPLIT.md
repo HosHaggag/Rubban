@@ -37,8 +37,8 @@ Steps 1 to 3 of the order below are done:
   `ListObjects`, `GetObject`, `RawGet`, `ReadSecretData`, `ReadPreferences`, `RequireTool`,
   `KubeEnv`, `TagCredentials`, `ClearAuth`, `SignInPlan`, `AcceptWS`, `IsClosed`, `TrackRun`,
   `HasArgoCD`, `DiscoverViaKubectl`, `SpawnChild`), and `capabilities.go` names the slices a
-  feature asks for: `Kubectl`, `Helm`, `Runner`, `Cluster`, `Secrets`, `Preferences`, `Tools`,
-  `Credentials`, `WebSockets`, `Lifecycle`, `ArgoCDPresence`, `Discovery`. A feature that needs
+  feature asks for: `Kubectl`, `Helm`, `Runner`, `Cluster`, `Watches`, `Secrets`, `Preferences`,
+  `Tools`, `Credentials`, `WebSockets`, `Lifecycle`, `ArgoCDPresence`, `Discovery`. A feature that needs
   two of them declares a small local `backend` interface that embeds both.
 - Shared helpers the leaf features needed are exported from the core: `Settle`, `Settled`,
   `TrimOutput` (actions_util.go), `LogArgs` (ws_logs.go; now `logs.Args`), `FindExecutable` (tools.go),
@@ -107,7 +107,7 @@ the interface a feature package asks for is the row, not the whole Backend.
 | rabbitmq, done: `internal/features/rabbitmq` (rabbitmq.go) | `ListObjects`, `ReadSecretData` | – | `Cluster` + `Secrets`; the console opens through `forwards.OpenEmbedded`, a plain function of the forwards package |
 | addons: `internal/features/addons` (catalog.go, detect.go, scans.go, consoles.go, actions.go, seaweedfs.go) | `ServedResources`, `ServedNamespaced`, `ForgetServed`, `ListObjects`, `GetObject`, `RawGet`, `RawText`, `ReadSecretData`, `Kube`, `LiveReady`, `TrackRun` | – (the scans are `stateOf(b)` in the package) | `Served` + `Cluster` + `TextReader` + `Secrets` + `Kubectl` + `LiveAPI` + `Lifecycle`; consoles open through `forwards.OpenEmbedded`, and accesscheck asks `addons.Found` which rows apply |
 | consolelogin: `internal/features/consolelogin` | `ListObjects`, `ReadSecretData` | – | `Cluster` + `Secrets`; no routes: rabbitmq and addons find a console's Service, pod and login with it |
-| search, done: `internal/features/search` (search.go, commands.go) | `ListObjects`, `HasArgoCD` | – (the index is `indexFor(b)` in the package) | `Cluster` + `ArgoCDPresence` |
+| search, done: `internal/features/search` (search.go, commands.go) | `ListObjects`, `Watched`, `HasArgoCD` | – (the index is `indexFor(b)` in the package) | `Cluster` + `Watches` + `ArgoCDPresence` |
 | timeline (`timeline.go`) | `helm`, `rawGet`, `requireTool` | – | `Helm` + `Cluster` + `Tools` |
 | compare (`compare.go`) | `getObject`, `tagCredentials` | – | `Cluster` + `Credentials` |
 | accesscheck, done: `internal/features/accesscheck` | `Kube`, `ReadPreferences`, `HasArgoCD`, `LiveReady`, `LiveSend` | – (the memo is `memoFor(b)` in the package) | `Kubectl` + `Preferences` + `ArgoCDPresence` + `LiveAPI`; `HasArgoCD` stayed in the core (`access.go`) because search asks it too, so `Discovery` is not used by any feature |
