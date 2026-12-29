@@ -1,7 +1,8 @@
 // Package addons is Rubban's built-in support for products that run in a cluster: a catalog that ships
 // with Rubban (catalog.go), a scan that says which of them a cluster runs and what it found them by
-// (detect.go), and their web consoles and logins (consoles.go). GET /api/addons/catalog, /api/addons
-// and /api/addons/consoles; POST /api/addons/console/credentials and /api/addons/console/open.
+// (detect.go), their web consoles and logins (consoles.go), and the few actions their kinds take
+// (actions.go). GET /api/addons/catalog, /api/addons and /api/addons/consoles; POST
+// /api/addons/console/credentials, /api/addons/console/open and /api/addons/action.
 //
 // The scan runs when a cluster is selected, so it is kept cheap: discovery, which the live layer has
 // anyway, the metadata of Deployments, StatefulSets and DaemonSets, and the Services. It reads no pods,

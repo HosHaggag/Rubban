@@ -23,6 +23,8 @@ func init() {
 			v, err = routeCredentials(b, q)
 		case "POST /api/addons/console/open":
 			v, err = routeOpen(b, q)
+		case "POST /api/addons/action":
+			v, err = routeAction(b, q)
 		default:
 			return nil, 0, false, nil
 		}
