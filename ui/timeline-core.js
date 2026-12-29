@@ -42,6 +42,8 @@ export const CORRELATION_WINDOW = 30 * MINUTE;
 export const CORRELATION_SLACK = 2 * MINUTE;
 // Incidents on one workload further apart than this start a new burst.
 export const BURST_GAP = 15 * MINUTE;
+// A revision this close to its workload's own creation was made with it.
+export const CREATED_WITH = 10_000;
 // Changes this close after a healthy baseline revision were part of rolling it out.
 export const BASELINE_GRACE = 10_000;
 // "What changed?" from the Problems page looks this far back from when the problem started.
@@ -344,7 +346,7 @@ function changesSince(previous, current) {
 }
 
 // Rollouts of Deployments (ReplicaSets) and of StatefulSets and DaemonSets (ControllerRevisions).
-export function rolloutEntries({ replicaSets = [], controllerRevisions = [], deployments = [] } = {}) {
+export function rolloutEntries({ replicaSets = [], controllerRevisions = [], deployments = [], statefulSets = [], daemonSets = [] } = {}) {
   const groups = new Map();
   const add = (ownerKind, item, template) => {
     const owner = controller(item);
@@ -355,7 +357,7 @@ export function rolloutEntries({ replicaSets = [], controllerRevisions = [], dep
   };
   for (const rs of replicaSets) add('Deployment', rs, rs.spec?.template);
   for (const cr of controllerRevisions) { const kind = controller(cr)?.kind; if (kind === 'StatefulSet' || kind === 'DaemonSet') add(kind, cr, cr.data?.spec?.template); }
-  const deploymentByKey = new Map(deployments.map(d => [workloadKey('Deployment', meta(d).namespace, meta(d).name), d]));
+  const workloads = new Map([['Deployment', deployments], ['StatefulSet', statefulSets], ['DaemonSet', daemonSets]].flatMap(([kind, list]) => list.map(item => [workloadKey(kind, meta(item).namespace, meta(item).name), item])));
   const out = [];
   for (const [key, list] of groups) {
     list.sort((x, y) => x.revision - y.revision);
@@ -369,7 +371,7 @@ export function rolloutEntries({ replicaSets = [], controllerRevisions = [], dep
       // An old ReplicaSet brought back by a rollback keeps its creation time; the newest revision's
       // real time is when the Deployment last progressed.
       if (history && index === list.length - 1) {
-        const progressing = (deploymentByKey.get(key)?.status?.conditions || []).find(c => c.type === 'Progressing');
+        const progressing = (workloads.get(key)?.status?.conditions || []).find(c => c.type === 'Progressing');
         const moved = ms(progressing?.lastUpdateTime || progressing?.lastTransitionTime);
         if (Number.isFinite(moved) && moved > created) time = moved;
         detail.push(`Rolled back: this template was revision ${history} before.`);
@@ -377,8 +379,11 @@ export function rolloutEntries({ replicaSets = [], controllerRevisions = [], dep
       if (!Number.isFinite(time)) return;
       const changes = previous ? changesSince(previous, current) : [];
       const rollback = Boolean(history);
-      const title = !previous ? `${name} created` : rollback ? `${name} rolled back (revision ${current.revision})` : `${name} rolled out revision ${current.revision}`;
-      const summary = previous ? changes.join(' · ') || 'No pod template change' : `${kind} created · ${imagesOf(current.template).join(', ')}`;
+      // The first one kept is the creation only when it is revision 1 or as old as the workload:
+      // revisionHistoryLimit forgets the ones before it.
+      const isCreation = !previous && (current.revision <= 1 || Math.abs(created - ms(meta(workloads.get(key)).creationTimestamp)) < CREATED_WITH);
+      const title = isCreation ? `${name} created` : rollback ? `${name} rolled back (revision ${current.revision})` : `${name} rolled out revision ${current.revision}`;
+      const summary = previous ? changes.join(' · ') || 'No pod template change' : `${isCreation ? `${kind} created` : 'The revision before it is no longer kept'} · ${imagesOf(current.template).join(', ')}`;
       detail.push(`${kind === 'Deployment' ? 'ReplicaSet' : 'ControllerRevision'} ${meta(current.item).name} · revision ${current.revision}`);
       if (previous) detail.push(...changes.map(change => `• ${change}`));
       out.push({

@@ -158,6 +158,26 @@ test('revisions are compared once while their objects stay the same, and a diff 
   assert.equal(rolledOut([first, changed]).summary, 'web 1 → 3', 'a revision that is another object is compared again');
 });
 
+test('the oldest revision still kept is a rollout, not the creation, unless the workload is as old', () => {
+  // revisionHistoryLimit 2: of 43 revisions three are left, all of today; the Deployment is from last year.
+  const version = v => template([container('api', `r/api:4.${v}`)]);
+  const replicaSets = [rs('s-41', 41, at(0), version(1)), rs('s-42', 42, at(60), version(2)), rs('s-43', 43, at(120), version(3))];
+  const owned = created => ({ ...deployment('storefront'), metadata: { name: 'storefront', namespace: 'shop', creationTimestamp: created } });
+  const titles = sources => rolloutEntries(sources).map(entry => [entry.title, entry.summary]);
+  const kept = [['storefront rolled out revision 41', 'The revision before it is no longer kept · api 4.1'], ['storefront rolled out revision 42', 'api 4.1 → 4.2'], ['storefront rolled out revision 43', 'api 4.2 → 4.3']];
+  assert.deepEqual(titles({ replicaSets, deployments: [owned('2025-03-01T00:00:00Z')] }), kept);
+  assert.deepEqual(titles({ replicaSets }), kept, 'nor when the Deployments cannot be read');
+  // Restored from a backup with its revision numbers: made together, two seconds apart.
+  assert.deepEqual(titles({ replicaSets: replicaSets.slice(0, 1), deployments: [owned(new Date(T0 - 2000).toISOString())] }), [['storefront created', 'Deployment created · api 4.1']]);
+  // Brought back by a rollback, with the revision before it gone.
+  const back = rs('s-41', 44, at(0), version(1), { annotations: { 'deployment.kubernetes.io/revision-history': '41' } });
+  assert.equal(titles({ replicaSets: [back], deployments: [owned('2025-03-01T00:00:00Z')] })[0][0], 'storefront rolled back (revision 44)');
+  const cr = (revision, created) => ({ metadata: { name: `db-${revision}`, namespace: 'shop', creationTimestamp: created, ownerReferences: owner('StatefulSet', 'db') }, revision, data: { spec: { template: version(revision) } } });
+  const db = { metadata: { name: 'db', namespace: 'shop', creationTimestamp: at(0) } };
+  assert.deepEqual(titles({ controllerRevisions: [cr(7, at(500))], statefulSets: [db] }).map(([title]) => title), ['db rolled out revision 7']);
+  assert.deepEqual(titles({ controllerRevisions: [cr(1, at(0))], statefulSets: [db] }).map(([title]) => title), ['db created']);
+});
+
 test('a rollback is dated by the Deployment progressing, not by the old ReplicaSet creation', () => {
   const v1 = template([container('web', 'r/web:1')]); const v2 = template([container('web', 'r/web:2')]);
   const replicaSets = [rs('web-a', 3, at(0), v1, { annotations: { 'deployment.kubernetes.io/revision-history': '1' } }), rs('web-b', 2, at(10), v2)];
