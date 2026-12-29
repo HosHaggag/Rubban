@@ -8,7 +8,8 @@ const sum = (list, key) => list.reduce((total, item) => total + (item[key] || 0)
 const count = value => value.toLocaleString('en-US');
 const NOT_KNOWN = { value: '—', tone: '', detail: 'Not known' };
 
-// The tiles of one installation: [{ title, value, detail, tone }]. Without health there are none.
+// The tiles of one installation: [{ title, value, detail, tone }]. Without health there are none. Six fit
+// in a row of the smallest usual window, so Growth is there only while it is frozen.
 export function healthTiles(health) {
   if (!health) return [];
   const servers = health.volumeServers;
@@ -25,7 +26,7 @@ export function healthTiles(health) {
     { title: 'Read-only volumes', ...ofServers({ value: count(readOnly), tone: readOnly ? 'warn' : 'good', detail: readOnly ? 'They take no writes' : 'None' }) },
     { title: 'Disk used', ...ofServers({ value: disk ? formatPercent(used, disk) : '—', tone: fillTone(used, disk), detail: disk ? `${formatBytes(used)} of ${formatBytes(disk)}` : 'Not known' }) },
     { title: 'Disk errors', ...ofServers({ value: count(errors), tone: errors ? 'bad' : quarantined ? 'warn' : 'good', detail: quarantined ? `${count(quarantined)} volume${quarantined === 1 ? '' : 's'} set aside after read errors` : from }) },
-    { title: 'Growth', value: health.growthFrozen ? 'Frozen' : 'Allowed', tone: health.growthFrozen ? 'bad' : 'good', detail: health.growthFrozen ? 'No new volumes are made' : 'New volumes are made when needed' },
+    ...(health.growthFrozen ? [{ title: 'Growth', value: 'Frozen', tone: 'bad', detail: 'No new volumes are made' }] : []),
   ];
 }
 

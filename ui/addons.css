@@ -52,7 +52,7 @@ main:has(> .addon-line .callout)>.fill-page{height:calc(100% - 48px)}
 .addon-tiles .card.bad{--card-accent:var(--bad)}
 .addon-tiles .card.warn .card-value{color:var(--warn-text)}
 .addon-tiles .card.bad .card-value{color:var(--bad-text)}
-.addon-tiles .card-value.text{font-size:13px;line-height:25px;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.addon-tiles .card-value.text{font-size:13px;line-height:17px;padding:4px 0;letter-spacing:-.2px;overflow-wrap:anywhere}
 .addon-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:0 16px;align-items:start}
 
 @media (max-width:760px){

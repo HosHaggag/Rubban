@@ -6,9 +6,9 @@ const server = (extra = {}) => ({ pod: 'seaweedfs-volume-0', volumes: 12, maxVol
 const health = (extra = {}) => ({ leader: 'seaweedfs-master-0', growthFrozen: false, underReplicated: 0, writable: 12, crowded: 0, volumeServers: [server(), server()], notes: [], ...extra });
 const tile = (title, extra) => healthTiles(health(extra)).find(item => item.title === title);
 
-test('a healthy installation: seven tiles, none of them amber or red', () => {
+test('a healthy installation: six tiles, none of them amber or red', () => {
   const tiles = healthTiles(health());
-  assert.deepEqual(tiles.map(item => [item.title, item.value]), [['Leader', 'seaweedfs-master-0'], ['Volumes', '24 of 790 slots'], ['Under-replicated', '0'], ['Read-only volumes', '0'], ['Disk used', '<1%'], ['Disk errors', '0'], ['Growth', 'Allowed']]);
+  assert.deepEqual(tiles.map(item => [item.title, item.value]), [['Leader', 'seaweedfs-master-0'], ['Volumes', '24 of 790 slots'], ['Under-replicated', '0'], ['Read-only volumes', '0'], ['Disk used', '<1%'], ['Disk errors', '0']]);
   assert.ok(tiles.every(item => item.tone === 'good'));
   assert.equal(tiles[1].detail, 'on 2 volume servers · 12 writable');
 });
@@ -16,7 +16,7 @@ test('a healthy installation: seven tiles, none of them amber or red', () => {
 test('what is wrong is red, what is close to it amber', () => {
   assert.deepEqual([tile('Leader', { leader: '' }).value, tile('Leader', { leader: '' }).tone], ['None', 'bad']);
   assert.equal(tile('Under-replicated', { underReplicated: 1 }).tone, 'bad');
-  assert.equal(tile('Growth', { growthFrozen: true }).tone, 'bad');
+  assert.deepEqual([tile('Growth', { growthFrozen: true }).value, tile('Growth', { growthFrozen: true }).tone, tile('Growth')], ['Frozen', 'bad', undefined]);
   assert.equal(tile('Read-only volumes', { volumeServers: [server({ readOnly: 2 })] }).tone, 'warn');
   assert.equal(tile('Disk errors', { volumeServers: [server({ diskErrors: 1 })] }).tone, 'bad');
   assert.equal(tile('Disk errors', { volumeServers: [server({ quarantined: 1 })] }).tone, 'warn');
