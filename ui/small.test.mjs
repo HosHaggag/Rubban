@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarFolded, setupSidebar } from './small.js';
+import { sidebarFolded, setupSidebar, dockHeight } from './small.js';
 
 test('a narrow window folds the sidebar whatever was chosen, any other shows the choice', () => {
   assert.equal(sidebarFolded({ narrow: false, opened: false, stored: false }), false);
@@ -108,4 +108,18 @@ test('the tour opens it for what is in it and folds it for the rest', () => {
   const wide = sidebarOn({ narrow: false, stored: true });
   wide.revealFor(wide.entry); assert.equal(wide.folded(), false, 'also in a wide window where it is folded');
   wide.revealFor(null); assert.equal(wide.folded(), true); assert.deepEqual(wide.writes, [], 'and the choice stays');
+});
+
+test('the dock keeps the height it was given where there is room and leaves the page its own in a low window', () => {
+  const bars = 46 + 34 + 26;
+  const height = (windowHeight, wanted) => dockHeight({ wanted, page: windowHeight - bars, windowHeight });
+  assert.equal(height(900, 300), 300); assert.equal(height(900, 800), 740, 'as before: 160 stay free'); assert.equal(height(700, 500), 500);
+  assert.equal(height(600, 300), 296, '60 % of the 494 the two share');
+  assert.equal(height(560, 300), 272);
+  for (const low of [699, 660, 620, 600, 560, 520, 480]) {
+    const page = low - bars; const dock = height(low, 1000);
+    assert.ok(dock <= page * 0.6 && page - dock >= 180, `${low}: ${dock} of ${page}`);
+  }
+  assert.equal(height(560, 120), 150, 'never lower than its own bar and a few lines');
+  assert.equal(height(420, 300), 150);
 });

@@ -10,6 +10,15 @@
   .namespace-control select{min-width:64px}
   .topbar-actions .action-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .topbar-actions .compact{padding:5px 8px}
+  /* The log dock's controls share as few lines as they fit on; the pod's name is on the tab above them. */
+  .dock-toolbar{flex-flow:row wrap;align-items:center;gap:4px 6px}
+  .dock-row:not(.extras){display:contents}
+  .dock-row.extras{order:2;flex-basis:100%}
+  .dock-row>.dock-target,.dock-row>.spacer,.dock-search-count:empty{display:none}
+  .dock-row .dock-more{order:1;margin-left:0}
+  .dock-row>.dock-select{max-width:110px}
+  .dock-row>.dock-search{flex:1 1 90px;width:90px;max-width:220px}
+  .dock-row>.dock-search.narrow{flex:0 1 76px;width:76px}
   .access-table td{white-space:normal}
   /* An Argo CD error in a narrow column was one letter to a line: it is one line, cut at the end, whole in the tooltip. */
   main td .argo-problem{display:flex}

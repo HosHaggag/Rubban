@@ -1,5 +1,5 @@
-// The page in a small window: when the sidebar folds by itself. small.css has the rest; both use the
-// same sizes.
+// The page in a small window: when the sidebar folds by itself, and how much room the log dock may
+// take. small.css has the rest; both use the same sizes.
 
 // As wide as this or less, the sidebar would leave a list half of the window.
 export const NARROW = '(max-width: 760px)';
@@ -54,4 +54,12 @@ export function setupSidebar({ app, sidebar, toggle, main, read, write, media = 
   draw();
   const unfold = () => { if (media.matches) open(true); else if (folded()) { write(false); open(false); } };
   return { flip, unfold, revealFor: node => open(Boolean(node && sidebar.contains(node))) };
+}
+
+const DOCK_MIN = 150; // style.css has the same
+// The height of the log dock: what the user gave it, as far as the window has room. page is what the
+// dock and the page share. In a low window the dock takes at most 60 % of that and leaves the page 180.
+export function dockHeight({ wanted, page, windowHeight }) {
+  const most = windowHeight < 700 ? Math.min(page * 0.6, page - 180) : windowHeight - 160;
+  return Math.floor(Math.max(DOCK_MIN, Math.min(most, wanted)));
 }

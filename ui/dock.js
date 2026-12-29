@@ -6,6 +6,7 @@ import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, read
 import { createLogPatterns } from './logpatterns-view.js';
 import { inputPieces, PASTE_LIMIT, terminalSize } from './terminal-core.js';
 import { serverChangedText, serverChangedTitle } from './forwards.js';
+import { dockHeight } from './small.js';
 
 const sessions = [];
 let active = null;
@@ -20,11 +21,18 @@ const terminals = new Set();
 onThemeChange(() => { for (const terminal of terminals) { try { terminal.options.theme = xtermTheme(); } catch { /* Disposed. */ } } });
 
 const dock = () => $('#dock');
-function show() {
-  dock().classList.remove('hidden');
-  const height = readStore('rubban.dock.height', 300);
-  if (!dock().classList.contains('maximized')) dock().style.height = `${Math.max(150, Math.min(window.innerHeight - 160, height))}px`;
+// What the dock and the page above it share: the workspace without its bars.
+function sharedHeight() {
+  const workspace = dock().parentElement;
+  if (!workspace?.clientHeight) return window.innerHeight;
+  return [...workspace.children].reduce((left, node) => (node === dock() || node.matches('main, #console-host') ? left : left - node.offsetHeight), workspace.clientHeight);
 }
+// Only the height the user asked for is remembered, never what a low window made of it.
+const rememberedHeight = () => readStore('rubban.dock.height', 300);
+function setHeight(wanted) {
+  if (!dock().classList.contains('maximized')) dock().style.height = `${dockHeight({ wanted, page: sharedHeight(), windowHeight: window.innerHeight })}px`;
+}
+function show() { dock().classList.remove('hidden'); setHeight(rememberedHeight()); }
 function renderTabs() {
   $('#dock-tabs').replaceChildren(...sessions.map(session => {
     const tab = el('div', { class: `dock-tab${session === active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(session === active), title: session.title, tabindex: '0' },
@@ -468,14 +476,14 @@ export function setupDock() {
   const handle = $('#dock-resize');
   handle.addEventListener('pointerdown', event => {
     event.preventDefault(); handle.setPointerCapture(event.pointerId);
-    const startY = event.clientY; const startHeight = dock().getBoundingClientRect().height;
+    const startY = event.clientY; const startHeight = dock().getBoundingClientRect().height; let asked = 0;
     dock().classList.remove('maximized');
-    const move = moveEvent => { const height = Math.max(150, Math.min(window.innerHeight - 160, startHeight + startY - moveEvent.clientY)); dock().style.height = `${height}px`; active?.fit?.(); };
-    const up = () => { handle.removeEventListener('pointermove', move); writeStore('rubban.dock.height', Math.round(dock().getBoundingClientRect().height)); active?.onShow?.(); };
+    const move = moveEvent => { asked = Math.max(150, Math.round(startHeight + startY - moveEvent.clientY)); setHeight(asked); active?.fit?.(); };
+    const up = () => { handle.removeEventListener('pointermove', move); if (asked) writeStore('rubban.dock.height', asked); active?.onShow?.(); };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', up, { once: true });
   });
-  window.addEventListener('resize', () => active?.fit?.());
+  window.addEventListener('resize', () => { if (active && !dock().classList.contains('hidden')) setHeight(rememberedHeight()); active?.fit?.(); });
   window.addEventListener('beforeunload', closeAll);
 }
 export const hasSessions = () => sessions.length > 0;
