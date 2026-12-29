@@ -447,6 +447,9 @@ test('an autoscaler that scales on CPU utilization needs a CPU request on every 
   assert.ok(findingOf(v1, 'hpa-request-missing'));
   const average = [{ type: 'Resource', resource: { name: 'cpu', target: { type: 'AverageValue', averageValue: '200m' } } }];
   assert.equal(findingOf(analyze(baseObjects({ deployments: [deployment('api', { pod: bare })], horizontalpodautoscalers: [hpaOn('api', average)] })), 'hpa-request-missing'), undefined);
+  // A pod gets a request equal to its limit when it sets the limit alone, and that is what is divided by.
+  const limited = goodPod({ containers: [goodContainer('app', { resources: { limits: { cpu: '500m', memory: '256Mi' } } })] });
+  assert.equal(findingOf(analyze(baseObjects({ deployments: [deployment('api', { pod: limited })], horizontalpodautoscalers: [hpaOn('api', cpuUtil)] })), 'hpa-request-missing'), undefined);
   // A missing target is hpa-target-missing's finding, not this one.
   assert.equal(findingOf(analyze(baseObjects({ horizontalpodautoscalers: [hpaOn('ghost', cpuUtil)] })), 'hpa-request-missing'), undefined);
 });

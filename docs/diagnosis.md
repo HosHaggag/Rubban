@@ -117,7 +117,7 @@ A Job's refused pods give `failed-create` as for workloads.
 |---|---|---|
 | `hpa-no-target` | Its target does not exist | `AbleToScale` is False and the message says the target was not found. |
 | `hpa-cannot-scale` | It cannot change the replica count | `AbleToScale` is False for another reason. |
-| `hpa-no-metrics` | It cannot read its metrics | `ScalingActive` is False, or a metrics failure event: a missing CPU or memory request, metrics-server missing or without samples, or a custom metrics adapter. |
+| `hpa-no-metrics` | It cannot read its metrics | `ScalingActive` is False (but not with the reason `ScalingDisabled`, which is a target scaled to zero), or a metrics failure event: a missing CPU or memory request, metrics-server missing or without samples, or a custom metrics adapter. |
 | `hpa-at-max` | Pinned at its maximum | `ScalingLimited` is True with reason `TooManyReplicas`. |
 
 ## Stuck deletions

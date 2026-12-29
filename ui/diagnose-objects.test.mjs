@@ -103,6 +103,7 @@ test('autoscalers: missing target, missing request, no metrics API, pinned at ma
   const max = diagnoseHPA(hpa([{ type: 'AbleToScale', status: 'True' }, { type: 'ScalingActive', status: 'True' }, { type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas', message: 'the desired replica count is more than the maximum replica count' }]));
   assert.deepEqual(max.map(f => f.code), ['hpa-at-max']); assert.equal(max[0].title, 'Pinned at its maximum (10 replicas)');
   assert.deepEqual(diagnoseHPA(hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooFewReplicas', message: 'the desired replica count is less than the minimum replica count' }])), [], 'resting at the minimum is normal');
+  assert.deepEqual(diagnoseHPA(hpa([{ type: 'AbleToScale', status: 'True', reason: 'SucceededGetScale' }, { type: 'ScalingActive', status: 'False', reason: 'ScalingDisabled', message: 'scaling is disabled since the replica count of the target is zero' }, { type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas', message: 'the desired replica count is more than the maximum replica count' }])), [], 'switched off while its target is scaled to zero');
   const fromEvent = diagnoseHPA({ ...hpa(undefined), status: {} }, { events: [{ reason: 'FailedGetResourceMetric', type: 'Warning', message: 'failed to get cpu utilization: unable to get metrics for resource cpu: no metrics returned from resource metrics API', lastTimestamp: ago(1) }] });
   assert.match(fromEvent[0].hints[0], /no samples for its pods yet/);
 });

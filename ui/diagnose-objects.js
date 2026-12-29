@@ -215,6 +215,10 @@ export function hpaMetricHint(message = '') {
   return 'The message says which metric failed and why.';
 }
 
+// Kubernetes switches an autoscaler off while its target is scaled to zero, and says so in the condition
+// that otherwise reports metrics that cannot be read. Its other conditions stay as they were.
+export const autoscalingOff = hpa => { const active = condition(hpa, 'ScalingActive'); return active?.status === 'False' && active.reason === 'ScalingDisabled'; };
+
 export function diagnoseHPA(hpa, { events = [] } = {}) {
   const findings = [];
   const target = hpa?.spec?.scaleTargetRef || {};
@@ -223,6 +227,7 @@ export function diagnoseHPA(hpa, { events = [] } = {}) {
     const missing = /not found/i.test(able.message || '');
     findings.push({ tone: 'bad', code: missing ? 'hpa-no-target' : 'hpa-cannot-scale', title: missing ? 'Its target does not exist' : 'It cannot change the replica count', text: able.message || able.reason, hints: [missing ? `${target.kind || 'The target'} \`${target.name}\` is not in this namespace: create it, or fix scaleTargetRef.` : 'The controller could not read or update the target\'s scale; the message says why.'], actions: ['events', 'yaml'] });
   }
+  if (autoscalingOff(hpa)) return findings;
   const metricEvent = events.filter(e => /^FailedGet(Resource|External|Object|Pods)Metric$|^FailedComputeMetricsReplicas$/.test(e.reason || '')).sort((a, b) => time(b.lastTimestamp || b.eventTime) - time(a.lastTimestamp || a.eventTime))[0];
   if (active?.status === 'False' && able?.status !== 'False') {
     const message = active.message || metricEvent?.message || active.reason;

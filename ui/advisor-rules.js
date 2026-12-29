@@ -555,7 +555,7 @@ export const RULES = [
       return max !== undefined && min >= max ? { detail: `minReplicas ${min}, maxReplicas ${max}`, patch: { spec: { maxReplicas: Math.max(min * 2, min + 1) } } } : null;
     } },
   { id: 'hpa-request-missing', category: 'Reliability', severity: 'warning', title: 'Autoscaler scales on usage its target does not request', scope: 'hpa', needs: ['deployments', 'statefulsets'],
-    why: 'CPU and memory utilization are measured as a share of the request. A container without that request gives the autoscaler nothing to divide by: it reports that it cannot compute the utilization and does not scale.',
+    why: 'CPU and memory utilization are measured as a share of the request (or the limit, when only that is set). A container without either gives the autoscaler nothing to divide by: it reports that it cannot compute the utilization and does not scale.',
     fix: 'Set the request (CPU or memory, as the autoscaler names) on every container of the target, or scale on an average value instead of a utilization.',
     applies: hpa => ['Deployment', 'StatefulSet'].includes(hpa.spec?.scaleTargetRef?.kind),
     check: (hpa, ctx) => {
@@ -563,7 +563,7 @@ export const RULES = [
       const target = ctx.workloads.get(`${meta(hpa).namespace}/${ref.kind}/${ref.name}`);
       if (!target) return null;
       const containers = list(target.spec?.template?.spec?.containers);
-      const missing = utilizationResources(hpa).flatMap(resource => containers.filter(c => !c.resources?.requests?.[resource]).map(c => `${c.name} (${resource})`));
+      const missing = utilizationResources(hpa).flatMap(resource => containers.filter(c => !(c.resources?.requests?.[resource] ?? c.resources?.limits?.[resource])).map(c => `${c.name} (${resource})`));
       return missing.length ? { detail: `${ref.kind} ${ref.name}: no request in ${missing.join(', ')}` } : null;
     } },
   { id: 'namespace-no-quota', category: 'Efficiency', severity: 'info', title: 'Namespace has no ResourceQuota', scope: 'namespace', needs: ['resourcequotas'],

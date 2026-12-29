@@ -259,6 +259,8 @@ test('autoscalers: cannot read metrics, target missing, at maximum; resting at m
   assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'AbleToScale', status: 'False', message: 'deployments/scale.apps "web" not found' }])], ctx())[0].title, 'Autoscaler target missing');
   assert.equal(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas' }])], ctx())[0].detail, 'Wants more than maxReplicas (10)');
   assert.deepEqual(evaluate('horizontalpodautoscalers', [hpa([{ type: 'ScalingLimited', status: 'True', reason: 'TooFewReplicas' }])], ctx()), []);
+  // Kubernetes switches an autoscaler off while its target has no replicas, and leaves the last ScalingLimited as it was.
+  assert.deepEqual(evaluate('horizontalpodautoscalers', [hpa([{ type: 'AbleToScale', status: 'True', reason: 'SucceededGetScale' }, { type: 'ScalingActive', status: 'False', reason: 'ScalingDisabled', message: 'scaling is disabled since the replica count of the target is zero' }, { type: 'ScalingLimited', status: 'True', reason: 'TooManyReplicas', message: 'the desired replica count is more than the maximum replica count' }])], ctx()), [], 'a target scaled to zero on purpose');
 });
 
 test('every kind Problems watches has a singular display name', async () => {

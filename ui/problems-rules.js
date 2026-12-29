@@ -8,7 +8,7 @@ import { formatDuration, parseQuantity, formatCPU, formatBytes } from './format.
 import { volumeProblem } from './volumes-core.js';
 import { missedRun } from './cronjobs-core.js';
 import { secretCertProblem, certificateProblem } from './certs-core.js';
-import { workloadOf } from './diagnose-objects.js';
+import { workloadOf, autoscalingOff } from './diagnose-objects.js';
 import { diagnosePod, diagnoseWorkload, failedCreateReason } from './diagnose.js';
 
 const MINUTE = 60_000;
@@ -184,6 +184,7 @@ function certificateProblems(cert, ctx) {
 function hpaProblems(hpa, ctx) {
   const able = condition(hpa, 'AbleToScale'); const active = condition(hpa, 'ScalingActive'); const limited = condition(hpa, 'ScalingLimited');
   if (able?.status === 'False') return [make(ctx, 'horizontalpodautoscalers', hpa, 'cannot-scale', 'warning', /not found/i.test(able.message || '') ? 'Autoscaler target missing' : 'Autoscaler cannot scale', (able.message || able.reason || '').slice(0, 300), able.lastTransitionTime || null)];
+  if (autoscalingOff(hpa)) return [];
   if (active?.status === 'False') return [make(ctx, 'horizontalpodautoscalers', hpa, 'no-metrics', 'warning', 'Autoscaler cannot read metrics', (active.message || active.reason || '').slice(0, 300), active.lastTransitionTime || null)];
   if (limited?.status === 'True' && limited.reason === 'TooManyReplicas') return [make(ctx, 'horizontalpodautoscalers', hpa, 'at-max', 'warning', 'Autoscaler at its maximum', `Wants more than maxReplicas (${hpa.spec?.maxReplicas})`, limited.lastTransitionTime || null)];
   return [];
