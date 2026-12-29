@@ -435,6 +435,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	start, _ := strconv.Atoi(r.URL.Query().Get("continue"))
+	if limit, _ := strconv.Atoi(r.URL.Query().Get("limit")); limit > 0 {
+		pageSize = min(pageSize, limit)
+	}
 	end := start + pageSize
 	if start > len(matching) {
 		start = len(matching)

@@ -137,17 +137,17 @@ func scopeOf(t Resource, namespace string) string {
 // the next one: the pages read so far are never returned as if they were the whole list.
 func (l *Live) listAll(ctx context.Context, lease *Lease, path string, secret bool, fallbackKind string, o ListOptions) (Object, error) {
 	items := []any{}
-	token, resourceVersion := "", ""
+	token, resourceVersion, size := "", "", listPageSize
 	opts := reqOpts{Timeout: listPageTimeout}
 	if o.MetadataOnly {
 		opts.Headers = map[string]string{"Accept": MetadataOnlyAccept}
 	}
 	for {
-		query := append([]kv{{"limit", itoa(listPageSize)}}, o.pairs()...)
+		query := o.pairs()
 		if token != "" {
 			query = append(query, kv{"continue", token})
 		}
-		v, err := l.tx.requestJSON(ctx, lease.BaseURL, path+"?"+buildQuery(query), opts)
+		v, err := l.tx.requestPage(ctx, lease.BaseURL, path, query, &size, opts)
 		if err != nil {
 			return nil, err
 		}

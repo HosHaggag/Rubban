@@ -455,3 +455,44 @@ func TestTheWaitForASignInOutlivesTheWatchThatTries(t *testing.T) {
 		t.Fatal("done ends the wait once")
 	}
 }
+
+// 500 large objects (Helm release Secrets, dashboards in ConfigMaps) can be more than one answer may
+// hold. The page is asked for again with fewer objects, and the list keeps that size to its end.
+func TestAPageLargerThanAnAnswerMayBeIsReadInSmallerOnes(t *testing.T) {
+	h := newHarness(t, nil)
+	h.live.tx.limit = 20_000
+	h.api.SetPageSize(500)
+	for _, name := range strings.Split("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", "") {
+		h.api.Put("ADDED", configMap(name, "blob", strings.Repeat("x", 1000))) // 40 KB together
+	}
+	pages := func() (sizes []string) {
+		for _, r := range h.api.Requests() {
+			if _, query, ok := strings.Cut(r, "configmaps?limit="); ok {
+				size, _, _ := strings.Cut(query, "&")
+				sizes = append(sizes, size)
+			}
+		}
+		return sizes
+	}
+	list, err := h.live.List(context.Background(), "fake", "configmaps", "default", ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(listOf(list["items"])); n != 40 {
+		t.Fatalf("%d of 40 objects", n)
+	}
+	if got := strings.Join(pages(), " "); got != "500 125 31 7 7 7 7 7 7" {
+		t.Fatalf("pages asked for: %s", got)
+	}
+	rec, unsub := h.watch("configmaps", "default", WatchOptions{})
+	defer unsub()
+	reset, _ := rec.next(t, 0, isKind("reset"))
+	if len(reset.items) != 40 || rec.count("status") > 2 {
+		t.Fatalf("%d objects, events %+v", len(reset.items), rec.count("status"))
+	}
+	// One object that is too large by itself stays an error.
+	h.live.tx.limit = 500
+	if _, err := h.live.List(context.Background(), "fake", "configmaps", "default", ListOptions{}); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("an object above the limit: %v", err)
+	}
+}

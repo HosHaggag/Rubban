@@ -36,10 +36,13 @@ func buildQuery(pairs []kv) string {
 }
 
 // transport talks HTTP to a kubectl proxy.
-type transport struct{ client *http.Client }
+type transport struct {
+	client *http.Client
+	limit  int // bytes of an answer, unless the request says otherwise
+}
 
 func newTransport() *transport {
-	return &transport{client: &http.Client{Transport: &http.Transport{
+	return &transport{limit: responseLimit, client: &http.Client{Transport: &http.Transport{
 		Proxy:               nil, // the proxy is on loopback; never route it through an environment proxy
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     90 * time.Second,
@@ -54,7 +57,7 @@ type reqOpts struct {
 	Headers map[string]string
 	Body    []byte
 	Timeout time.Duration
-	Limit   int // bytes of the answer; 0 = responseLimit
+	Limit   int // bytes of the answer; 0 = the transport's limit
 }
 
 // open sends a request and returns the response with its body unread. ctx governs the whole exchange,
@@ -107,7 +110,9 @@ func readBody(ctx context.Context, body io.Reader, limit int) ([]byte, error) {
 		return nil, e
 	}
 	if len(data) > limit {
-		return nil, newError("Kubernetes API response exceeded the size limit", 502)
+		e := newError("Kubernetes API response exceeded the size limit", 502)
+		e.TooLarge = true
+		return nil, e
 	}
 	return data, nil
 }
@@ -120,7 +125,7 @@ func (t *transport) fetch(ctx context.Context, baseURL, apiPath string, o reqOpt
 		timeout = defaultTimeout
 	}
 	if limit <= 0 {
-		limit = responseLimit
+		limit = t.limit
 	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -180,6 +185,19 @@ func (t *transport) requestJSON(ctx context.Context, baseURL, apiPath string, o 
 		return nil, newError("Kubernetes API returned invalid JSON", 502)
 	}
 	return parsed, nil
+}
+
+// requestPage reads one page of a list, of at most *size objects. Large objects can make a page more
+// than an answer may hold: it is asked for again with a quarter of them, down to one, and size keeps
+// what worked for the pages that follow.
+func (t *transport) requestPage(ctx context.Context, baseURL, path string, query []kv, size *int, o reqOpts) (any, error) {
+	for {
+		v, err := t.requestJSON(ctx, baseURL, path+"?"+buildQuery(append([]kv{{"limit", itoa(*size)}}, query...)), o)
+		if e, ok := asError(err); !ok || !e.TooLarge || *size <= 1 {
+			return v, err
+		}
+		*size = max(*size/4, 1)
+	}
 }
 
 // requestRaw is requestJSON without decoding: it validates the body and returns it untouched, so key

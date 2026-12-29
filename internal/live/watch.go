@@ -195,6 +195,7 @@ type ResourceWatch struct {
 	onStopped func(*ResourceWatch)
 	secret    bool
 	path      string
+	pageSize  int // objects per list page; only the loop uses it
 
 	// Shared with the other watches of the context (Live.Watch sets them; see signin.go).
 	signIns   *signIns
@@ -239,7 +240,7 @@ func newResourceWatch(parent context.Context, key, kubeContext string, target Re
 	w := &ResourceWatch{
 		key: key, context: kubeContext, target: target, namespace: namespace, selectors: selectors, pool: pool, tx: tx, tm: tm,
 		onStopped: onStopped, secret: isSecretTarget(target), path: collectionPath(target, namespace),
-		signIns: &signIns{}, signedOut: func(string) bool { return false }, answered: func() {},
+		pageSize: listPageSize, signIns: &signIns{}, signedOut: func(string) bool { return false }, answered: func() {},
 		root: root, stopRoot: cancel,
 		listeners: map[*listenerEntry]struct{}{}, items: newOmap[Object](), mode: "watch",
 		status:         Status{State: "connecting", Message: "Connecting to the cluster…"},
@@ -598,11 +599,11 @@ func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 	gen, first := w.listGen, !w.synced
 	w.mu.Unlock()
 	for pageIndex := 0; ; pageIndex++ {
-		query := append([]kv{{"limit", itoa(listPageSize)}}, w.selectorPairs()...)
+		query := w.selectorPairs()
 		if token != "" {
 			query = append(query, kv{"continue", token})
 		}
-		v, err := w.tx.requestJSON(ctx, lease.BaseURL, w.path+"?"+buildQuery(query), reqOpts{Timeout: listPageTimeout})
+		v, err := w.tx.requestPage(ctx, lease.BaseURL, w.path, query, &w.pageSize, reqOpts{Timeout: listPageTimeout})
 		if err != nil {
 			if e, ok := asError(err); ok {
 				switch e.KubeStatus {

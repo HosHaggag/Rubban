@@ -31,6 +31,7 @@ type Error struct {
 	Gone             bool // 410: the resourceVersion expired
 	Fatal            bool // the watch cannot recover
 	WatchForbidden   bool // the watch verb is denied; fall back to polling
+	TooLarge         bool // the answer is larger than one may be
 	Unauthorized     bool // 401: the watch cannot recover when the next request is refused too
 }
 
