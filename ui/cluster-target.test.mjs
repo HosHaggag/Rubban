@@ -65,6 +65,16 @@ test('Edit in a row menu opened on staging names staging after the tab in front 
   assert.deepEqual(opened, [['deployments', 'payments', 'staging']], 'showResource then opens nothing in production');
 });
 
+test('Edit in an Argo CD application menu opened on staging names staging too', () => {
+  reset('staging');
+  const opened = [];
+  hooks.showResource = (item, resource, options) => opened.push([item.metadata.name, options.context]);
+  const menu = argo.appMenu({ metadata: { name: 'shop', namespace: 'argocd' }, spec: {}, status: {} });
+  state.context = 'prod';
+  menuAction(menu, 'Edit')();
+  assert.deepEqual(opened, [['shop', 'staging']]);
+});
+
 test('a Helm release menu opened on staging uninstalls on staging after the tab in front moved to production', { timeout: 2000 }, async () => {
   reset('staging');
   const menu = helm.releaseMenu({ name: 'shop', namespace: 'shop', revision: 3 });

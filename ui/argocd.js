@@ -171,7 +171,7 @@ export function appMenu(app) {
     running ? { icon: '■', label: 'Terminate operation', action: task(() => terminate(app)) } : null,
     { icon: '⚙', label: `Auto-sync: ${autoSync(app).text}…`, action: () => autoSyncDialog(app) },
     '-',
-    { icon: '✎', label: 'Edit', action: () => hooks.showResource(app, APPS, { tab: 'yaml' }) },
+    { icon: '✎', label: 'Edit', action: () => hooks.showResource(app, APPS, { tab: 'yaml', context: clusterOf(app) }) },
     ...deleteOptions(app),
   ];
 }

@@ -340,7 +340,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
       { icon: '⧉', label: 'Copy as kubectl', disabled: !a.applicable, action: () => copy(() => core.kubectlCommand(a, { context }), 'kubectl command copied.') },
       { icon: '{}', label: 'Copy patch', disabled: !a.applicable, action: () => copy(JSON.stringify(core.strategicPatch(a)), 'Strategic-merge patch copied.') },
       '-',
-      { icon: '☰', label: 'Open workload', action: () => hooks.showResource({ ...a.item, kind: a.kind }, RESOURCE_OF[a.kind]) },
+      { icon: '☰', label: 'Open workload', action: () => hooks.showResource({ ...a.item, kind: a.kind }, RESOURCE_OF[a.kind], { context }) },
     ];
   }
   // Per container: request, limit, what was used (and how it was measured) and the recommendation.
