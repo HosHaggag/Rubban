@@ -621,7 +621,7 @@ function comparePage(tab) {
 // Opens the access panel of a cluster (the current one by default).
 async function showAccess(context = state.context) {
   if (context && context !== state.context) await selectContext(context, { namespace: '*' });
-  state.scrollTarget = 'access-panel';
+  state.scrollTarget = 'settings-access';
   openView('settings', undefined, 'Settings');
 }
 hooks.showAccess = showAccess;
@@ -648,7 +648,6 @@ function accessPanel() {
   namespace.addEventListener('change', run(false));
   const copy = button('Copy as text', task(async () => { if (!last) return; await navigator.clipboard.writeText(asText(last, { label: labelFor(context), context })); toast('Copied to clipboard.'); }), 'compact quiet');
   const node = panel(`Access · ${labelFor(context)}`, [info('What your identity may do in this cluster, asked of the API server (SelfSubjectAccessReview). Nothing is changed.'), el('div', { class: 'form-actions start', style: 'margin:10px 0' }, el('label', { class: 'inline-label', text: 'Namespace ' }, namespace), button('Re-check', run(true), 'compact'), copy), body]);
-  node.id = 'access-panel';
   run(false)();
   return node;
 }
