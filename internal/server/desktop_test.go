@@ -141,7 +141,7 @@ func TestEveryRouteOfTheDesktopBridgeIsServed(t *testing.T) {
 			t.Errorf("%s is not served", call[1])
 		}
 	}
-	for _, path := range []string{"/api/desktop/updates", "/api/desktop/updates/download", "/api/desktop/open-log-folder"} {
+	for _, path := range []string{"/api/desktop/updates", "/api/desktop/updates/download", "/api/desktop/updates/dismiss", "/api/desktop/open-log-folder"} {
 		if !paths[path] {
 			t.Errorf("the bridge never calls %s", path)
 		}

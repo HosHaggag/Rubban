@@ -45,7 +45,7 @@ class FakeElement extends FakeNode {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   querySelectorAll(selector) { return [...this.walk()].filter(node => matches(node, selector)); }
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
-  get isConnected() { return Boolean(this.parent); }
+  get isConnected() { let at = this; while (at.parent) at = at.parent; return at.tagName === 'BODY'; }
   get firstElementChild() { return this.children[0] || null; }
   // Every element in the subtree, depth first.
   *walk() { for (const child of this.children) { yield child; yield* child.walk(); } }

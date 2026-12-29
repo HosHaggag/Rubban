@@ -48,6 +48,7 @@
     check: function () { return call('/api/desktop/updates/check', {}); },
     download: function () { return call('/api/desktop/updates/download', {}); },
     install: function () { return call('/api/desktop/updates/install', {}); },
+    dismiss: function () { return call('/api/desktop/updates/dismiss', {}); },
     onState: function (listener) {
       listeners.push(listener);
       connect();

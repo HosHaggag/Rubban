@@ -6,7 +6,8 @@ import { renderMarkdown } from './markdown.js';
 
 const bridge = () => globalThis.rubbanDesktop?.updates;
 let current = null;
-let listeners = [];
+let panels = []; // the Updates panels that follow the state: the one on screen, and one still being built
+let failedInstall = null; // the result of an update that did not install; Settings keeps it when its toast has gone
 let reportedResult = false;
 const RING = 2 * Math.PI * 7;
 
@@ -37,8 +38,13 @@ function paint() {
   }
   const version = $('#app-version');
   if (version) { const base = `Rubban ${state.health?.version || 'Desktop'}`; version.textContent = visible && updateLabel(value) ? `${base} · ${updateLabel(value)}` : base; }
-  if (value?.result && !reportedResult) { reportedResult = true; toast(value.result.ok ? `Updated to ${value.result.version}.` : `The update could not be installed: ${value.result.error}`, !value.result.ok); }
-  for (const listener of listeners) listener(value);
+  if (value?.result && !reportedResult) {
+    reportedResult = true;
+    if (!value.result.ok) failedInstall = value.result;
+    toast(value.result.ok ? `Updated to ${value.result.version}.` : `The update could not be installed: ${value.result.error}`, !value.result.ok);
+    bridge().dismiss().catch(() => {}); // shown: without this every reload would say it again
+  }
+  for (const { body, draw } of panels) if (body.isConnected) draw(value);
 }
 
 export async function setupUpdates({ openSettings }) {
@@ -69,6 +75,7 @@ export function updatesPanel() {
       value.disabled ? info('Updates are turned off for this run (source checkout or RUBBAN_DISABLE_UPDATES=1).') : null,
       value.status === 'up-to-date' ? badge('You have the latest version', 'good') : null,
       value.status === 'error' ? info(value.error || 'The update failed.', 'error') : null,
+      failedInstall ? info(`The update to ${failedInstall.version} could not be installed: ${failedInstall.error}`, 'error') : null,
       value.latest && value.status !== 'up-to-date' && value.status !== 'idle' ? el('p', {}, el('strong', { text: `Version ${value.latest}` }), ` · ${updateLabel(value) || value.status}`) : null,
       el('div', { class: 'actions' },
         button('Check now', task(() => updates.check()), 'compact'),
@@ -81,8 +88,7 @@ export function updatesPanel() {
     body.replaceChildren(...rows);
   };
   draw(current);
-  const listener = value => { if (body.isConnected) draw(value); };
-  listeners = listeners.filter(item => item.__live !== false); listener.__live = true; listeners.push(listener);
+  panels = [...panels.filter(item => item.body.isConnected), { body, draw }];
   updates.getState().then(value => { current = value; draw(value); }).catch(() => {});
   return panel('Updates', body);
 }
