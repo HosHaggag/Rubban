@@ -33,6 +33,17 @@ var substitutionRE = regexp.MustCompile(`\$\(`)
 // literal value, <name>_FILE pointing into a mounted Secret, else the first Secret of envFrom, which
 // may or may not set one of them. It is nil when the environment says nothing.
 func FromEnv(pod, container kobj.Obj, names []string) *Source {
+	if s := fromVariables(pod, container, names); s != nil {
+		return s
+	}
+	if all := fromEnvFrom(container, names); len(all) > 0 {
+		return all[0]
+	}
+	return nil
+}
+
+// fromVariables is FromEnv without envFrom: what it finds is certain.
+func fromVariables(pod, container kobj.Obj, names []string) *Source {
 	var env []kobj.Obj
 	for _, e := range kobj.ListOf(container["env"]) {
 		if m := kobj.ObjOf(e); m != nil {
@@ -94,6 +105,15 @@ func FromEnv(pod, container kobj.Obj, names []string) *Source {
 			return &Source{Type: "secret", Secret: kobj.StrOf(secret["secretName"]), Key: key, Via: name + "_FILE"}
 		}
 	}
+	return nil
+}
+
+// fromEnvFrom lists the Secrets of a container's envFrom, each as the place one of the names may be in.
+func fromEnvFrom(container kobj.Obj, names []string) []*Source {
+	if len(names) == 0 {
+		return nil
+	}
+	var out []*Source
 	for _, item := range kobj.ListOf(container["envFrom"]) {
 		ref := kobj.ObjOf(kobj.ObjOf(item)["secretRef"])
 		if kobj.StrOf(ref["name"]) == "" {
@@ -104,9 +124,9 @@ func FromEnv(pod, container kobj.Obj, names []string) *Source {
 		for i, n := range names {
 			alternatives[i] = prefix + n
 		}
-		return &Source{Type: "secret-envfrom", Secret: kobj.StrOf(ref["name"]), Key: prefix + names[0], Alternatives: alternatives, Via: "envFrom"}
+		out = append(out, &Source{Type: "secret-envfrom", Secret: kobj.StrOf(ref["name"]), Key: prefix + names[0], Alternatives: alternatives, Via: "envFrom"})
 	}
-	return nil
+	return out
 }
 
 // Describe names the source for the user: "Secret orders-login › pass", "RABBITMQ_DEFAULT_USER on
