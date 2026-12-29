@@ -725,50 +725,6 @@ export function groupFindings(findings, by = 'rule') {
 }
 
 // ---- Patches --------------------------------------------------------------------------------------
-// Lists Kubernetes merges by a key in a strategic-merge patch; every other list is replaced.
-const MERGE_KEYS = { containers: 'name', initContainers: 'name', ephemeralContainers: 'name', volumes: 'name', env: 'name', volumeMounts: 'mountPath', ports: 'containerPort', imagePullSecrets: 'name', tolerations: null };
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-// Applies a strategic-merge patch to a copy of the object. null deletes a key.
-export function applyPatch(target, patch) {
-  if (!isObject(patch)) return structuredClone(patch);
-  const out = isObject(target) ? structuredClone(target) : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) { delete out[key]; continue; }
-    const mergeKey = MERGE_KEYS[key];
-    if (Array.isArray(value) && mergeKey && Array.isArray(out[key])) {
-      const merged = out[key].map(item => structuredClone(item));
-      for (const entry of value) {
-        const index = merged.findIndex(item => isObject(item) && item[mergeKey] === entry[mergeKey]);
-        if (index >= 0) merged[index] = applyPatch(merged[index], entry); else merged.push(structuredClone(entry));
-      }
-      out[key] = merged;
-    } else if (isObject(value)) out[key] = applyPatch(out[key], value);
-    else out[key] = structuredClone(value);
-  }
-  return out;
-}
-// What the editor shows for an object before applying: no status, no server-managed metadata.
-const DROP_META = ['uid', 'resourceVersion', 'generation', 'creationTimestamp', 'managedFields', 'selfLink', 'ownerReferences', 'finalizers', 'deletionTimestamp', 'deletionGracePeriodSeconds'];
-const DROP_ANNOTATIONS = ['kubectl.kubernetes.io/last-applied-configuration', 'deployment.kubernetes.io/revision'];
-function stripNulls(value) {
-  if (Array.isArray(value)) return value.map(stripNulls);
-  if (!isObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null).map(([k, v]) => [k, stripNulls(v)]));
-}
-export function cleanForApply(object) {
-  const out = stripNulls(structuredClone(object || {}));
-  delete out.status;
-  const m = out.metadata || {};
-  for (const key of DROP_META) delete m[key];
-  if (m.annotations) { for (const key of DROP_ANNOTATIONS) delete m.annotations[key]; if (!Object.keys(m.annotations).length) delete m.annotations; }
-  return out;
-}
-// The manifest a Fix… review applies: the live object with the patch merged in, or the object to create.
-export function fixDocument(finding, live) {
-  if (finding.manifest) return finding.manifest;
-  if (!finding.patch || !live) return null;
-  return applyPatch(cleanForApply(live), finding.patch);
-}
 // A kubectl command applying the patch, or the manifest to create, for the clipboard. The patch is
 // YAML without quotes, which every shell passes on unchanged (shell.js). Throws when a
 // value cannot be pasted safely; a patch with a value that is not a plain word is applied with Fix….
@@ -798,6 +754,7 @@ export function managedBy(object) {
 // ---- YAML -----------------------------------------------------------------------------------------
 // A small YAML writer for JSON-shaped values. Strings that could be read as anything else are written
 // as JSON strings, which YAML accepts as double-quoted scalars.
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const RESERVED = /^(true|false|yes|no|on|off|y|n|null|~)$/i;
 // Plain when it can only be read as this string: starts with a letter, '_' or '/', no ': ' or trailing ':'
 // (a mapping), not a YAML 1.1 boolean or null; or a Kubernetes quantity such as 250m or 128Mi.

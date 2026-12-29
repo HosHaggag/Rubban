@@ -5,7 +5,7 @@ import { $, state, hooks, el, button, badge, info, loading, empty, page, section
 import { reviewBar } from './review.js';
 import { advisorHistory, peakMemoryFor } from './rightsizing.js';
 import { labelFor, envFor } from './clusterui.js';
-import { RESOURCES, RESOURCE_OPTIONS, CLUSTER_SCOPED, CATEGORIES, SEVERITIES, SCORE_FORMULA, PSS_LEVELS, analyze, scoreOf, objectSummary, pssCounts, filterFindings, groupFindings, fixDocument, patchText, managedBy, toYAML } from './advisor-rules.js';
+import { RESOURCES, RESOURCE_OPTIONS, CLUSTER_SCOPED, CATEGORIES, SEVERITIES, SCORE_FORMULA, PSS_LEVELS, analyze, scoreOf, objectSummary, pssCounts, filterFindings, groupFindings, patchText, managedBy, toYAML } from './advisor-rules.js';
 
 const SUPPRESS_KEY = 'rubban.advisor.suppressed';
 const VIEW_KEY = 'rubban.advisor.view';
@@ -61,15 +61,15 @@ function openObject(finding, showResource) {
   showResource({ metadata: { name: finding.name, namespace: finding.resource === 'namespaces' ? undefined : finding.namespace } }, finding.resource);
 }
 
-// ---- Fix…: the patched object (or the new one) in an editor with Review → Apply --------------------
-async function openFix(finding, context) {
-  let live = null;
-  if (!finding.manifest) live = await get('/api/resource', { context, namespace: finding.namespace, resource: finding.resource, name: finding.name });
-  const doc = fixDocument(finding, live);
-  if (!doc) throw new Error('This finding has no automatic fix.');
-  const editor = el('textarea', { class: 'editor advisor-editor', value: toYAML(doc), spellcheck: 'false', 'aria-label': 'Manifest to apply' });
+// ---- Fix…: the patch (or the new object) in an editor with Review → Apply ---------------------------
+// A patch, not the object with the patch in it: kubectl apply records every field it is given as applied,
+// and the next apply of the team's own manifest removes those it does not name. The replicas an
+// autoscaler had set went back to 1 that way.
+export async function openFix(finding, context) {
+  const live = finding.manifest ? null : await get('/api/resource', { context, namespace: finding.namespace, resource: finding.resource, name: finding.name });
+  const editor = el('textarea', { class: 'editor advisor-editor', value: finding.manifest ? toYAML(finding.manifest) : JSON.stringify(finding.patch, null, 2), spellcheck: 'false', 'aria-label': finding.manifest ? 'Manifest to apply' : 'Patch to apply' });
   const managed = live ? managedBy(live) : '';
-  const bar = reviewBar({ editor, target: { context, namespace: finding.namespace }, destructive: true,
+  const bar = reviewBar({ editor, target: { context, namespace: finding.namespace }, patch: finding.manifest ? null : { resource: finding.resource, name: finding.name }, destructive: true,
     confirmText: `Apply the fix "${finding.title}" to ${finding.manifest ? `a new ${finding.manifest.kind}` : `${finding.kind} ${finding.name}`} on this production cluster.`,
     confirmName: finding.manifest ? finding.manifest.metadata?.name : finding.name,
     onApplied: () => hooks.afterMutation?.() });
@@ -79,8 +79,7 @@ async function openFix(finding, context) {
       managed ? info(`Managed by ${managed}: change the source as well, or the next sync puts the old value back.`, 'warn') : null,
       el('p', { class: 'advisor-fix-how', text: finding.fix }),
       el('div', { class: 'mini-title', text: finding.manifest ? 'New object' : 'Strategic-merge patch' }), change,
-      finding.manifest ? null : el('p', { class: 'muted advisor-fix-note', text: 'kubectl also rewrites its last-applied-configuration annotation, so the diff shows that annotation too.' }),
-      el('details', { class: 'advisor-fix-edit' }, el('summary', { text: finding.manifest ? 'Edit the manifest before reviewing' : 'Edit the patched object before reviewing' }), editor), bar));
+      el('details', { class: 'advisor-fix-edit' }, el('summary', { text: finding.manifest ? 'Edit the manifest before reviewing' : 'Edit the patch before reviewing' }), editor), bar));
   // Ask the cluster at once: the dialog opens on the diff.
   bar.querySelector('.form-actions button')?.click();
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { analyze, podSecurityLevel, scoreOf, gradeOf, objectSummary, pssCounts, filterFindings, groupFindings, applyPatch, cleanForApply, fixDocument, patchText, managedBy, toYAML, RULES, RULE_BY_ID, CATEGORIES, SEVERITIES, WEIGHTS, isSystemNamespace, memoryLimitPlan } from './advisor-rules.js';
+import { analyze, podSecurityLevel, scoreOf, gradeOf, objectSummary, pssCounts, filterFindings, groupFindings, patchText, managedBy, toYAML, RULES, RULE_BY_ID, CATEGORIES, SEVERITIES, WEIGHTS, isSystemNamespace, memoryLimitPlan } from './advisor-rules.js';
 import { parseMemory } from './format.js';
 
 const require = createRequire(import.meta.url);
@@ -342,34 +342,6 @@ test('filtering and grouping findings', () => {
   const byWorkload = groupFindings(all, 'workload');
   assert.deepEqual(byWorkload.map(g => g.name), ['api', 'web']);
   assert.equal(byWorkload[0].kind, 'Deployment');
-});
-
-test('strategic merge, cleaning and the Fix document', () => {
-  const live = { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'api', namespace: 'shop', uid: 'u', resourceVersion: '9', generation: 3, creationTimestamp: '2026-01-01T00:00:00Z', managedFields: [{}], annotations: { 'kubectl.kubernetes.io/last-applied-configuration': '{}', 'deployment.kubernetes.io/revision': '4', team: 'shop' }, labels: { app: 'api' } },
-    spec: { replicas: 2, template: { metadata: { creationTimestamp: null, labels: { app: 'api' } }, spec: { containers: [{ name: 'app', image: 'a:1', env: [{ name: 'A', value: '1' }], securityContext: { runAsUser: 1000 } }, { name: 'side', image: 's:1' }], volumes: [{ name: 'v', emptyDir: {} }] } } }, status: { replicas: 2 } };
-  const clean = cleanForApply(live);
-  assert.deepEqual(Object.keys(clean.metadata).sort(), ['annotations', 'labels', 'name', 'namespace']);
-  assert.deepEqual(clean.metadata.annotations, { team: 'shop' });
-  assert.equal(clean.status, undefined);
-  assert.ok(!('creationTimestamp' in clean.spec.template.metadata));
-  assert.equal(live.metadata.uid, 'u'); // the input is not changed
-  const patch = { spec: { template: { spec: { containers: [{ name: 'app', securityContext: { allowPrivilegeEscalation: false }, env: [{ name: 'B', value: '2' }] }, { name: 'new', image: 'n:1' }], securityContext: { runAsNonRoot: true } } } } };
-  const merged = applyPatch(clean, patch);
-  const [app, side, added] = merged.spec.template.spec.containers;
-  assert.deepEqual(app.securityContext, { runAsUser: 1000, allowPrivilegeEscalation: false });
-  assert.deepEqual(app.env, [{ name: 'A', value: '1' }, { name: 'B', value: '2' }]);
-  assert.equal(side.image, 's:1'); assert.equal(added.name, 'new');
-  assert.deepEqual(merged.spec.template.spec.securityContext, { runAsNonRoot: true });
-  assert.deepEqual(applyPatch({ a: { b: 1, c: 2 }, l: [1, 2] }, { a: { b: null }, l: [3] }), { a: { c: 2 }, l: [3] });
-  assert.deepEqual(applyPatch({ spec: { template: { spec: { containers: [{ name: 'a', securityContext: { capabilities: { add: ['NET_ADMIN', 'CHOWN'] } } }] } } } }, { spec: { template: { spec: { containers: [{ name: 'a', securityContext: { capabilities: { add: ['CHOWN'] } } }] } } } }).spec.template.spec.containers[0].securityContext.capabilities.add, ['CHOWN']);
-
-  const finding = { resource: 'deployments', namespace: 'shop', name: 'api', patch };
-  const doc = fixDocument(finding, live);
-  assert.equal(doc.spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation, false);
-  assert.equal(doc.metadata.resourceVersion, undefined);
-  const manifest = { apiVersion: 'v1', kind: 'LimitRange', metadata: { name: 'defaults', namespace: 'shop' } };
-  assert.equal(fixDocument({ manifest }, null), manifest);
-  assert.equal(fixDocument({ resource: 'jobs' }, live), null);
 });
 
 // T-037: every patch a rule proposes is copied without a quote of either kind, and kubectl's YAML reader

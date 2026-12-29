@@ -104,4 +104,3 @@
   .advisor-row>.badge,.advisor-row>span:empty{display:none}
   .advisor-explain{grid-template-columns:1fr}
 }
-.advisor-fix .advisor-fix-note{font-size:11px;margin:6px 0 0}
