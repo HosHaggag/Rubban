@@ -2027,11 +2027,11 @@ async function init() {
     if (node.tagName === 'SPAN') node.replaceWith(svgIcon); else if (node.childElementCount || node.textContent.trim()) node.prepend(svgIcon); else node.replaceChildren(svgIcon);
   });
   navigation(); renderTabs(); $('#main').replaceChildren(loading());
-  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), loadPreferences()]);
+  // The theme does not wait for the contexts, which wait for kubectl.
+  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), loadPreferences().then(saved => applyTheme(saved.theme || 'system'))]);
   if (results[0].status === 'fulfilled') { state.health = results[0].value; $('#app-version').textContent = `Rubban ${state.health.version || 'Desktop'}`; }
   if (results[1].status === 'fulfilled') { state.contexts = results[1].value.contexts || []; credentials.load(state.contexts); }
   else state.contextsError = results[1].reason.message;
-  if (results[2].status === 'fulfilled') applyTheme(state.preferences.theme || 'system');
   renderFavorites();
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
   restoreTabs();

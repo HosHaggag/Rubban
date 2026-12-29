@@ -76,6 +76,11 @@ async function remembers(page, tools) {
   await open(page);
   const at = await page.eval(`({ theme: window.__themeAt, paint: performance.getEntriesByName('first-paint')[0]?.startTime })`);
   if (at.theme <= at.paint) done.push('the saved theme comes before the first paint'); else fail(`the saved theme came at ${at.theme} ms, the first paint at ${at.paint} ms`);
+  // A new port has no copy of the theme: it comes with the preferences, not after kubectl listed the contexts.
+  await page.eval(`localStorage.removeItem('rubban.theme')`);
+  await open(page);
+  const fresh = await page.eval(`({ theme: window.__themeAt, contexts: performance.getEntriesByName(location.origin + '/api/contexts')[0]?.responseEnd })`);
+  if (fresh.theme < fresh.contexts) done.push('without a copy of it the theme comes with the preferences'); else fail(`on a new port the theme came at ${fresh.theme} ms, after the contexts at ${fresh.contexts} ms`);
 
   // The saved state answers an error, then not at all.
   let broken = '';
