@@ -190,3 +190,13 @@ test('Sign in again on an error offers the cluster the server names, not the tab
   [...plain.walk()].find(node => node.tagName === 'BUTTON' && [...node.walk(), node].some(part => /Sign in again/.test(part.textContent))).dispatch('click');
   assert.deepEqual(signedIn, ['staging', 'prod']);
 });
+
+test('Try again asks for what failed: the page, or the details when they say so', async () => {
+  const { displayError } = await import('./kit.js');
+  const asked = [];
+  hooks.render = () => asked.push('page');
+  const press = view => [...view.walk()].find(node => node.tagName === 'BUTTON' && [...node.walk()].some(part => part.textContent === 'Try again')).dispatch('click');
+  press(displayError(new Error('timed out')));
+  press(displayError(new Error('timed out'), '', { retry: () => asked.push('details') }));
+  assert.deepEqual(asked, ['page', 'details']);
+});

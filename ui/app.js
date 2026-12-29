@@ -1601,7 +1601,7 @@ async function showResource(item, resource, options = {}) {
     selected.item = data;
     $('#drawer-kind').textContent = `${data.kind || resource} · ${data.metadata?.namespace || 'cluster scoped'}`;
     resourceDetails(selected);
-  } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Could not load this resource')); }
+  } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Could not load this resource', { retry: () => showResource(item, resource, options) })); }
 }
 let drawerReturn = null;
 // Rows that live updates re-create: list rows and Problems rows carry a key to be found again by.
@@ -1694,7 +1694,7 @@ function resourceDetails(selected) {
       if (state.selected !== selected) return;
       selected.item = item; notice.replaceChildren();
       if (draw && selected.detailTab === 'overview') redraw();
-    } catch (error) { if (state.selected === selected) root.replaceChildren(displayError(error, 'Could not load this resource')); }
+    } catch (error) { if (state.selected === selected) root.replaceChildren(displayError(error, 'Could not load this resource', { retry: () => showResource(selected.item, selected.resource) })); }
   };
   // Called by live list views when this object changes or disappears in the cluster.
   let rerender = null;

@@ -607,11 +607,11 @@ export function table(items, columns, onRow, options = {}) {
 export function page(title, description, controls) { const root = el('div'); root.append(el('div', { class: 'page-heading' }, el('div', {}, el('h1', { text: title }), el('p', { text: description })), controls)); return root; }
 export function panel(title, content, trailing) { return el('section', { class: 'panel' }, title ? el('div', { class: 'panel-heading' }, title, trailing) : null, el('div', { class: 'panel-body' }, content)); }
 export function empty(title, description, action, icon = '◈') { return el('div', { class: 'empty-state' }, el('div', { class: 'empty-icon', text: icon }), el('h2', { text: title }), el('p', { text: description }), action); }
-export function displayError(error, title = '', { context = hooks.labelFor?.(error?.context || state.context) || error?.context || state.context } = {}) {
+// retry: what Try again does; the page is drawn again unless something else failed (the details).
+export function displayError(error, title = '', { context = hooks.labelFor?.(error?.context || state.context) || error?.context || state.context, retry = () => hooks.render?.() } = {}) {
   // Plain words first, the raw message under "Technical details"; the next step is a button.
   const explained = explainError(error, { context });
-  const retry = button('Try again', () => hooks.render?.(), 'primary compact');
-  const buttons = [retry];
+  const buttons = [button('Try again', retry, 'primary compact')];
   if (explained.kind === 'forbidden') buttons.push(button('Check my access', () => hooks.showAccess?.(), 'compact'));
   // The cluster whose sign-in failed, which the server names when one request reads two (Compare).
   const signInContext = error?.context || state.context;

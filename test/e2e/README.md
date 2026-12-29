@@ -125,6 +125,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
 | `scenarios/reconnect.mjs` | A cluster opened before it can be reached comes back whole, with Try again and by itself. |
+| `scenarios/details.mjs` | The details of a missing object say so whatever its name is, and Try again asks for it again. |
 | `scenarios/menus.mjs` | An open menu closes when a key brings another tab, cluster or view to the front. |
 | `scenarios/editors.mjs` | A RoleBinding's subjects and the data of a ConfigMap and a Secret, changed several times in a row in their details. |
 | `scenarios/live-views.mjs` | What the user is in the middle of stays while the views redraw. |
