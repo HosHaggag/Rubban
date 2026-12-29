@@ -250,6 +250,20 @@ async function run(page, { url, apiUrl, stack }) {
     await says(`Signed in as ${ORDERS.user}`);
   });
 
+  await step('in the smallest window, above the dock, there is room for the bar, its Details and the console', async () => {
+    const size = (width, height) => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }).then(() => sleep(400));
+    const room = what => page.eval(`(() => { const r = document.querySelector('.console-box.front iframe').getBoundingClientRect(); const bar = document.querySelector('#main'); return { height: Math.round(r.height), inside: r.bottom <= document.querySelector('#dock').getBoundingClientRect().top && r.right <= innerWidth, bar: bar.clientHeight, hidden: bar.scrollHeight - bar.clientHeight }; })()`)
+      .then(now => { if (now.height < 80 || !now.inside || now.bar < 70 || (now.hidden > 0) !== (what === 'Details')) fail(`${what}: ${JSON.stringify(now)}`); });
+    await size(540, 480);
+    await page.click('#local-terminal'); await page.waitFor('#dock:not(.hidden)'); await sleep(400);
+    await room('the bar');
+    await click('.console-bar button', 'Details'); await sleep(300);
+    await room('Details');
+    await click('.console-bar button', 'Details');
+    await page.click('#dock-close');
+    await size(page.b.width, page.b.height);
+  });
+
   await step('Rubban starts again: the same address and place, still signed in', async () => {
     await stack.restartRubban();
     await page.goto(url);

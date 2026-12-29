@@ -1,8 +1,9 @@
 /* The console host and the bar of an embedded web console (consoles.js). */
 
-/* While a console is on screen the page area holds only its bar, and the host takes the rest. */
-.workspace.console-view>main{flex:none;max-height:50%;padding:9px 18px 8px}
-#console-host{position:relative;flex:1 1 0;min-height:0;margin:0 18px 12px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+/* While a console is on screen the page area holds only its bar, and the host takes the rest. In a low
+   window (or above the dock) the bar and its Details scroll, so that something of the console is left. */
+.workspace.console-view>main{flex:0 1 auto;padding:9px 18px 8px}
+#console-host{position:relative;flex:1 0 92px;min-height:0;margin:0 18px 12px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
 /* Off screen the host keeps its size (set by consoles.js): laid out anew, a console loses its scroll position. */
 .workspace:not(.console-view)>#console-host{position:absolute;left:0;top:0;margin:0;visibility:hidden;pointer-events:none}
 .console-box{position:absolute;inset:0;visibility:hidden;overflow:auto;background:var(--panel)}
