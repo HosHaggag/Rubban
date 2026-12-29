@@ -286,8 +286,21 @@ async function run(page, { url, apiUrl, stack }) {
     await says(`Signed in as ${ORDERS.user}`);
   });
 
+  const forwards = async () => (await (await fetch(`${url}api/forwards`, { headers: { 'X-Rubban-Token': stack.token } })).json()).items;
+  await step('a port forward the user stops stays stopped until Reload console', async () => {
+    const mine = async () => (await forwards()).find(f => f.name === 'orders-mq');
+    const { id } = await mine();
+    await fetch(`${url}api/forwards/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-Rubban-Token': stack.token } });
+    await says('The port forward was stopped.');
+    await sleep(3000); // the page of the console still asks for its numbers every second
+    if (await mine()) fail('the console starts the port forward again by itself');
+    await click('.console-bar button', '↻ Reload console');
+    await says(`Signed in as ${ORDERS.user}`);
+    await inside(`document.querySelector('#main h1')?.textContent === 'Queue orders'`);
+    if ((await shown()).origin !== origin) fail('the console is at another address after its port forward was stopped');
+  });
+
   await step('Close ends the console and its port forward', async () => {
-    const forwards = async () => (await (await fetch(`${url}api/forwards`, { headers: { 'X-Rubban-Token': stack.token } })).json()).items;
     const before = (await forwards()).length;
     await click('.console-bar button', '✕ Close');
     await page.waitForFunction(`document.querySelector('#main h1')?.textContent !== 'RabbitMQ'`);
