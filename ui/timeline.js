@@ -4,6 +4,7 @@
 import { state, el, button, badge, get, page, empty, link, actions, loading, readStore, writeStore } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { alignRows, foldUnchanged, countDiffering, renderSideBySide } from './diff.js';
+import { placeNodes, changeCheck, setText } from './redraw.js';
 import { showRelease } from './helm.js';
 import { RANGES, CATEGORIES, buildEntries, correlate, inWindow, countByCategory, histogram, groupEntries, bucketSize, focusWindow, matchesFocus, clock, ago, keyName, MINUTE, HOUR } from './timeline-core.js';
 
@@ -43,6 +44,7 @@ const FEEDS = [
 ];
 // Which data an entry's source comes from, to tell a source's first answer from news.
 const SOURCE_KEYS = { replicasets: 'replicaSets', controllerrevisions: 'controllerRevisions', horizontalpodautoscalers: 'hpas', cronjobs: 'cronJobs' };
+const RECOMPUTE_MS = 1000; // at most one a second, as on the other views that follow every pod
 const CONFIG_POLL_MS = 60_000;
 const HELM_POLL_MS = 120_000;
 const PAGE_SIZE = 300;
@@ -116,7 +118,7 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
   const sources = {}; const synced = new Set(); const errors = new Map(); const warnings = { config: [], helm: [] };
   let all = []; let index = null; const known = new Set(); const delivered = new Set(); const fresh = new Set();
   let recomputeTimer = null;
-  const schedule = () => { if (!recomputeTimer) recomputeTimer = setTimeout(() => { recomputeTimer = null; recompute(); }, 250); };
+  const schedule = () => { if (!recomputeTimer) recomputeTimer = setTimeout(() => { recomputeTimer = null; recompute(); }, index ? RECOMPUTE_MS : 250); };
   const ready = () => FEEDS.filter(feed => feed.required).every(feed => synced.has(feed.resource) || errors.has(feed.resource));
   const resync = consumeResync();
   for (const feed of FEEDS) {
@@ -159,6 +161,9 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
   }
 
   // ---- Drawing --------------------------------------------------------------------------------------
+  // What shows the same stays as it is: on a busy cluster the page is drawn once a second, and a list
+  // built anew each time took clicks, selected text and opened sections with it.
+  const changed = changeCheck();
   const expanded = new Set();
   let limit = PAGE_SIZE; let shown = []; let windowNow = Date.now(); let activeFocus = null;
   const rowIds = new Map(); let rowSeq = 0;
@@ -185,6 +190,8 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
     node.focus({ preventScroll: true });
   }
 
+  // "3 min ago": drawList() keeps these up to date in place.
+  const since = (tag, time) => el(tag, { 'data-since': time, text: ago(time, windowNow) });
   function detailOf(entry) {
     const parts = [];
     for (const item of entry.related || []) parts.push(el('div', { class: 'tl-why' }, el('span', { class: 'tl-flag related', text: 'likely related' }), ` ${item.text}. `, el('span', { class: 'muted', text: 'Same workload, its ConfigMap or Secret, or its Helm release or Argo CD application, shortly before.' })));
@@ -192,8 +199,8 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
       const causes = entry.causes.map(id => all.find(item => item.id === id)).filter(Boolean);
       parts.push(el('div', { class: 'tl-why' }, el('span', { class: 'muted', text: 'Changed shortly before: ' }), causes.flatMap((cause, i) => [i ? ', ' : '', link(cause.title, () => jumpTo(cause.id), 'Show this change')])));
     }
-    if (entry.firstShown) parts.push(el('div', { class: 'tl-detail-line muted', text: `First seen ${clock(entry.time, { offsetMs: offsetMs(), seconds: true, day: true })}, last seen ${clock(entry.lastTime, { offsetMs: offsetMs(), seconds: true, day: true })} (${ago(entry.lastTime, windowNow)}), after this window.` }));
-    else if (entry.first && entry.first < entry.time - 1000) parts.push(el('div', { class: 'tl-detail-line muted', text: `First seen ${clock(entry.first, { offsetMs: offsetMs(), seconds: true, day: true })} (${ago(entry.first, windowNow)}) · last ${clock(entry.time, { offsetMs: offsetMs(), seconds: true, day: true })}` }));
+    if (entry.firstShown) parts.push(el('div', { class: 'tl-detail-line muted' }, `First seen ${clock(entry.time, { offsetMs: offsetMs(), seconds: true, day: true })}, last seen ${clock(entry.lastTime, { offsetMs: offsetMs(), seconds: true, day: true })} (`, since('span', entry.lastTime), '), after this window.'));
+    else if (entry.first && entry.first < entry.time - 1000) parts.push(el('div', { class: 'tl-detail-line muted' }, `First seen ${clock(entry.first, { offsetMs: offsetMs(), seconds: true, day: true })} (`, since('span', entry.first), `) · last ${clock(entry.time, { offsetMs: offsetMs(), seconds: true, day: true })}`));
     for (const line of entry.detail || []) parts.push(el('div', { class: 'tl-detail-line', text: line }));
     if (entry.target && entry.ref && keyName(entry.target) !== entry.ref.name && !entry.target.startsWith('HelmRelease/') && !entry.target.startsWith('Application/')) {
       const [kind, ns, ...rest] = entry.target.split('/');
@@ -217,7 +224,7 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
       class: `tl-entry sev-${entry.severity}${entry.related?.length ? ' related' : ''}${highlighted ? ' focused' : ''}${open ? ' open' : ''}`,
       id: rowId(entry), role: 'button', tabindex: '0', 'aria-expanded': String(open), 'aria-controls': `${rowId(entry)}-detail`,
     },
-    el('span', { class: 'tl-time', title: entry.firstShown ? `First seen ${new Date(entry.time).toLocaleString()}, last ${new Date(entry.lastTime).toLocaleString()}` : new Date(entry.time).toLocaleString() }, el('span', { text: clock(entry.time, { offsetMs: offsetMs(), seconds: true }) }), el('small', { text: entry.firstShown ? 'first seen' : ago(entry.time, windowNow) })),
+    el('span', { class: 'tl-time', title: entry.firstShown ? `First seen ${new Date(entry.time).toLocaleString()}, last ${new Date(entry.lastTime).toLocaleString()}` : new Date(entry.time).toLocaleString() }, el('span', { text: clock(entry.time, { offsetMs: offsetMs(), seconds: true }) }), entry.firstShown ? el('small', { text: 'first seen' }) : since('small', entry.time)),
     el('span', { class: `tl-icon cat-${entry.category} sev-${entry.severity}`, title: CATEGORIES.find(category => category.id === entry.category)?.label || entry.category }, svgIcon(CATEGORY_ICONS[entry.category] || CATEGORY_ICONS.warnings)),
     el('span', { class: 'tl-body' },
       el('span', { class: 'tl-line' },
@@ -230,63 +237,80 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
     el('span', { class: 'tl-chevron', 'aria-hidden': 'true', text: open ? '▾' : '▸' }));
     const toggle = () => {
       if (expanded.has(entry.id)) expanded.delete(entry.id); else expanded.add(entry.id);
-      const [nextRow, nextDetail] = entryNodes(entry);
-      if (row.nextElementSibling?.classList.contains('tl-detail')) row.nextElementSibling.remove();
-      row.replaceWith(nextRow);
-      if (nextDetail) nextRow.after(nextDetail);
-      nextRow.focus({ preventScroll: true });
+      drawList();
+      document.getElementById(rowId(entry))?.focus({ preventScroll: true });
     };
     row.addEventListener('click', event => { if (!event.target.closest('a')) toggle(); });
     row.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === row) { event.preventDefault(); toggle(); } });
-    return [row, open ? detailOf(entry) : null];
+    return open ? [row, detailOf(entry)] : [row];
   }
+  // Everything a row shows but its relative times, and the diff by its labels: its texts are written
+  // only for a row that is open.
+  const rowShows = entry => JSON.stringify([entry, expanded.has(entry.id), fresh.has(entry.id), Boolean(activeFocus && matchesFocus(entry, activeFocus))], (key, value) => (key === 'diff' && value ? [value.beforeLabel, value.afterLabel] : value));
 
+  let drawnRows = new Map(); // entry id (or group) -> { shows, nodes }
   function drawList() {
     const groups = groupEntries(shown.slice(0, limit), bucketSize(activeWindow.to - activeWindow.from), { offsetMs: offsetMs() });
     const longRange = activeWindow.to - activeWindow.from > 6 * HOUR;
-    const nodes = [];
+    const nodes = []; const next = new Map();
+    const add = (id, shows, build) => {
+      const known = drawnRows.get(id); const row = known?.shows === shows ? known : { shows, nodes: build() };
+      next.set(id, row); nodes.push(...row.nodes);
+    };
     for (const group of groups) {
       const from = clock(group.start, { offsetMs: offsetMs(), day: longRange }); const to = clock(group.end, { offsetMs: offsetMs() });
       const warningsIn = group.entries.filter(entry => entry.severity !== 'info').length;
-      nodes.push(el('div', { class: 'tl-group' }, el('strong', { text: `${from} – ${to}` }), el('span', { class: 'muted', text: `${ago(Math.min(group.end, windowNow), windowNow)} · ${group.entries.length} entr${group.entries.length === 1 ? 'y' : 'ies'}${warningsIn ? ` · ${warningsIn} warning${warningsIn === 1 ? '' : 's'}` : ''}` })));
-      for (const entry of group.entries) nodes.push(...entryNodes(entry).filter(Boolean));
+      const what = `${ago(Math.min(group.end, windowNow), windowNow)} · ${group.entries.length} entr${group.entries.length === 1 ? 'y' : 'ies'}${warningsIn ? ` · ${warningsIn} warning${warningsIn === 1 ? '' : 's'}` : ''}`;
+      add(`group|${group.start}`, `${from}|${to}|${what}`, () => [el('div', { class: 'tl-group' }, el('strong', { text: `${from} – ${to}` }), el('span', { class: 'muted', text: what }))]);
+      for (const entry of group.entries) add(entry.id, rowShows(entry), () => entryNodes(entry));
     }
-    if (shown.length > limit) nodes.push(el('div', { class: 'tl-more' }, button(`Show ${Math.min(PAGE_SIZE, shown.length - limit)} more of ${shown.length - limit}`, () => { limit += PAGE_SIZE; drawList(); }, 'compact')));
-    // A redraw (live data, the clock) keeps the keyboard where it was.
+    if (shown.length > limit) add('more', `${limit}|${shown.length}`, () => [el('div', { class: 'tl-more' }, button(`Show ${Math.min(PAGE_SIZE, shown.length - limit)} more of ${shown.length - limit}`, () => { limit += PAGE_SIZE; drawList(); }, 'compact'))]);
+    drawnRows = next;
+    // A row that did change is another node: the keyboard goes to it when it was in the one before.
     const focusedId = list.contains(document.activeElement) ? document.activeElement.id : '';
-    list.replaceChildren(...nodes);
-    if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+    placeNodes(list, nodes);
+    for (const node of list.querySelectorAll('[data-since]')) setText(node, ago(Number(node.dataset.since), windowNow));
+    if (focusedId && document.activeElement?.id !== focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
   }
 
   let activeWindow = { from: 0, to: 0 };
+  // The bars of the strip are 60 buttons that stay; what each one says and holds follows the data and the clock.
+  let bins = [];
+  const bars = Array.from({ length: 60 }, (_, i) => {
+    const node = el('button', { type: 'button', class: 'tl-bin' });
+    node.addEventListener('click', () => { const target = shown.find(entry => entry.time >= bins[i].start && entry.time <= bins[i].end); if (target) jumpTo(target.id); });
+    return node;
+  });
+  const axisTexts = [el('span'), el('span'), el('span')];
   function drawStrip() {
-    const bins = histogram(shown, { from: activeWindow.from, to: activeWindow.to, bins: 60 });
+    bins = histogram(shown, { from: activeWindow.from, to: activeWindow.to, bins: bars.length });
     const max = Math.max(1, ...bins.map(bin => bin.total));
-    strip.replaceChildren(...bins.map(bin => {
-      const label = `${clock(bin.start, { offsetMs: offsetMs(), day: activeWindow.to - activeWindow.from > 6 * HOUR })} – ${clock(bin.end, { offsetMs: offsetMs() })}: ${bin.total ? `${bin.total} entr${bin.total === 1 ? 'y' : 'ies'}${bin.warnings ? `, ${bin.warnings} warning${bin.warnings === 1 ? '' : 's'}` : ''}${bin.rollouts ? `, ${bin.rollouts} rollout${bin.rollouts === 1 ? '' : 's'}` : ''}` : 'nothing'}`;
-      const node = el('button', { type: 'button', class: `tl-bin${bin.total ? '' : ' empty'}`, title: label, 'aria-label': label, disabled: !bin.total },
-        el('span', { class: 'tl-bar' },
-          bin.changes ? el('span', { class: 'tl-bar-info', style: `height:${Math.max(8, (bin.changes / max) * 100)}%` }) : null,
-          bin.warnings ? el('span', { class: 'tl-bar-warn', style: `height:${Math.max(8, (bin.warnings / max) * 100)}%` }) : null),
-        bin.rollouts ? el('span', { class: 'tl-mark', title: 'Rollout' }) : null);
-      node.addEventListener('click', () => { const target = shown.find(entry => entry.time >= bin.start && entry.time <= bin.end); if (target) jumpTo(target.id); });
-      return node;
-    }));
-    if (activeFocus) {
-      const left = ((activeFocus.start - activeWindow.from) / (activeWindow.to - activeWindow.from)) * 100;
-      if (left >= 0 && left <= 100) strip.append(el('span', { class: 'tl-problem-mark', style: `left:${left}%`, title: 'The problem started here' }));
-    }
     const long = activeWindow.to - activeWindow.from > 6 * HOUR;
-    axis.replaceChildren(el('span', { text: clock(activeWindow.from, { offsetMs: offsetMs(), day: long }) }), el('span', { text: clock((activeWindow.from + activeWindow.to) / 2, { offsetMs: offsetMs(), day: long }) }), el('span', { text: activeFocus ? clock(activeWindow.to, { offsetMs: offsetMs(), day: long }) : 'now' }));
+    bins.forEach((bin, i) => {
+      const label = `${clock(bin.start, { offsetMs: offsetMs(), day: long })} – ${clock(bin.end, { offsetMs: offsetMs() })}: ${bin.total ? `${bin.total} entr${bin.total === 1 ? 'y' : 'ies'}${bin.warnings ? `, ${bin.warnings} warning${bin.warnings === 1 ? '' : 's'}` : ''}${bin.rollouts ? `, ${bin.rollouts} rollout${bin.rollouts === 1 ? '' : 's'}` : ''}` : 'nothing'}`;
+      const height = count => `height:${Math.max(8, (count / max) * 100)}%`;
+      if (!changed(`bar ${i}`, [label, max])) return;
+      const node = bars[i];
+      node.title = label; node.setAttribute('aria-label', label); node.disabled = !bin.total; node.classList.toggle('empty', !bin.total);
+      node.replaceChildren(el('span', { class: 'tl-bar' },
+        bin.changes ? el('span', { class: 'tl-bar-info', style: height(bin.changes) }) : null,
+        bin.warnings ? el('span', { class: 'tl-bar-warn', style: height(bin.warnings) }) : null), ...(bin.rollouts ? [el('span', { class: 'tl-mark', title: 'Rollout' })] : []));
+    });
+    const left = activeFocus ? ((activeFocus.start - activeWindow.from) / (activeWindow.to - activeWindow.from)) * 100 : -1;
+    if (changed('strip', left)) strip.replaceChildren(...bars, ...(left >= 0 && left <= 100 ? [el('span', { class: 'tl-problem-mark', style: `left:${left}%`, title: 'The problem started here' })] : []));
+    [clock(activeWindow.from, { offsetMs: offsetMs(), day: long }), clock((activeWindow.from + activeWindow.to) / 2, { offsetMs: offsetMs(), day: long }), activeFocus ? clock(activeWindow.to, { offsetMs: offsetMs(), day: long }) : 'now'].forEach((text, i) => setText(axisTexts[i], text));
+    placeNodes(axis, axisTexts);
   }
 
   function drawNotes() {
     const missing = [...errors].map(([resource, error]) => `${resource === 'config' ? 'ConfigMaps and Secrets' : resource === 'helm' ? 'Helm releases' : resource}: ${error.status === 403 || /forbidden/i.test(error.message) ? 'not permitted' : error.message}`);
     const lines = [...missing, ...warnings.config, ...warnings.helm];
-    notes.replaceChildren(...(lines.length ? [el('details', { class: 'tl-sources' }, el('summary', { text: `${lines.length} source${lines.length === 1 ? ' is' : 's are'} incomplete` }), el('ul', {}, lines.map(line => el('li', { text: line }))))] : []));
+    if (!changed('notes', lines)) return;
+    notes.replaceChildren(...(lines.length ? [el('details', { class: 'tl-sources', ...(notes.firstElementChild?.open ? { open: '' } : {}) }, el('summary', { text: `${lines.length} source${lines.length === 1 ? ' is' : 's are'} incomplete` }), el('ul', {}, lines.map(line => el('li', { text: line }))))] : []));
   }
 
   function drawFocusBar() {
+    if (!changed('focus', activeFocus && [activeFocus, view.range])) return;
     if (!activeFocus) { focusBar.classList.add('hidden'); focusBar.replaceChildren(); return; }
     const problem = focus.problem;
     focusBar.classList.remove('hidden');
@@ -305,7 +329,7 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
     drawNotes();
     if (!ready()) { activeFocus = null; drawFocusBar(); return; }
     const required = FEEDS.filter(feed => feed.required);
-    if (required.every(feed => errors.has(feed.resource))) { list.replaceChildren(empty('The timeline could not be read', errors.get('events')?.message || 'The cluster did not answer.', button('Try again', refreshView, 'primary compact'), '⚠')); return; }
+    if (required.every(feed => errors.has(feed.resource))) { drawInstead('The timeline could not be read', errors.get('events')?.message || 'The cluster did not answer.', button('Try again', refreshView, 'primary compact'), '⚠'); return; }
     if (focus) {
       activeFocus = focusWindow(focus.problem, all, index, { now: windowNow });
       activeWindow = { from: activeFocus.from, to: activeFocus.to };
@@ -317,18 +341,19 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
     drawFocusBar();
     const base = inWindow(all, { from: activeWindow.from, to: activeWindow.to, text: view.text, relatedOnly: view.relatedOnly });
     const counts = countByCategory(base);
-    for (const [id, { count }] of categoryChips) count.textContent = String(counts[id] || 0);
+    for (const [id, { count }] of categoryChips) setText(count, String(counts[id] || 0));
     shown = base.filter(entry => !view.hidden.has(entry.category));
     drawStrip();
     if (!shown.length) {
-      const filtered = base.length || view.text || view.relatedOnly;
-      list.replaceChildren(filtered
-        ? empty('Nothing matches these filters', base.length ? `${base.length} entr${base.length === 1 ? 'y is' : 'ies are'} hidden by the category, text or "likely related" filters.` : 'Clear the text filter or the "likely related" toggle to see everything in this range.', undefined, '⌕')
-        : empty(activeFocus ? 'Nothing changed in that window' : `Nothing changed in the last ${rangeLabel(activeWindow.to - activeWindow.from)}`, activeFocus ? 'No rollout, config change, scaling, Helm or Argo CD operation in the 30 minutes before this problem. The cause may be outside the cluster, or older: try a longer range.' : 'No rollouts, config changes, restarts or warnings in this range. Try a longer one.', undefined, '✓'));
+      if (base.length || view.text || view.relatedOnly) drawInstead('Nothing matches these filters', base.length ? `${base.length} entr${base.length === 1 ? 'y is' : 'ies are'} hidden by the category, text or "likely related" filters.` : 'Clear the text filter or the "likely related" toggle to see everything in this range.', undefined, '⌕');
+      else drawInstead(activeFocus ? 'Nothing changed in that window' : `Nothing changed in the last ${rangeLabel(activeWindow.to - activeWindow.from)}`, activeFocus ? 'No rollout, config change, scaling, Helm or Argo CD operation in the 30 minutes before this problem. The cause may be outside the cluster, or older: try a longer range.' : 'No rollouts, config changes, restarts or warnings in this range. Try a longer one.', undefined, '✓');
       return;
     }
+    changed('instead', null);
     drawList();
   }
+  // Words in place of the list, when there is nothing to list.
+  function drawInstead(title, text, action, icon) { if (changed('instead', [title, text])) list.replaceChildren(empty(title, text, action, icon)); }
 
   draw();
   // Relative times and the window move with the clock.

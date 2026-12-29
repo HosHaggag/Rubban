@@ -305,6 +305,19 @@ at most once a second and remember each object's health. After: Topology 258 / 1
 under 200 ms per 5 s. The next item on any of these views is under 10 % of the time, which is
 where this round stopped.
 
+The Timeline had never been measured with the ReplicaSets a real cluster keeps (ten per Deployment by
+default; the fake server has one). With 741 Deployments of ten revisions, 3,700 pods and 20 changes a
+second, the window was busy all the time: 4.4 to 7.7 s of long tasks per 5 s, one recompute 2.6 to
+4.3 s. Every change in any of its feeds, 250 ms later, compared the pod template of every revision
+with the one before, wrote both as YAML for a diff nobody had opened, looked through all entries for
+each burst of warnings, and built the whole list again, so a click held for 150 ms was lost every
+second time. A comparison is now remembered by its two ReplicaSets, a diff is written when its row is
+opened, a burst looks at the entries of its own workload, the page recomputes at most once a second
+and only rows that show something else are touched (`ui/redraw.js`). After: 0.4 to 0.8 s of long tasks
+per 5 s, the longest 0.14 to 0.31 s, no row replaced and no click lost (both on a machine busy with other
+tests). In Node, `buildEntries` plus `correlate` over 500 Deployments of ten two-container revisions and
+5,000 pods: 1,875 ms before, 121 ms after.
+
 ### Memory over a session
 
 The heaps above are of a page just opened. Every 15 seconds the page also keeps what metrics.k8s.io

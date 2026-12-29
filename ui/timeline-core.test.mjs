@@ -140,6 +140,24 @@ test('rollouts: one entry per revision with the change from the previous one and
   assert.equal(healthy[0].healthy, true, 'a ReplicaSet with every replica available is a baseline');
 });
 
+test('revisions are compared once while their objects stay the same, and a diff is written when it is read', () => {
+  // A template that counts how often its containers are looked at.
+  let reads = 0;
+  const counted = image => ({ metadata: {}, get spec() { reads++; return { containers: [container('web', image)] }; } });
+  const first = rs('storefront-1', 1, at(0), counted('r/web:1')); const second = rs('storefront-2', 2, at(10), counted('r/web:2'));
+  const rolledOut = replicaSets => rolloutEntries({ replicaSets }).find(entry => entry.title.endsWith('revision 2'));
+  const reading = work => { reads = 0; const value = work(); return [value, reads]; };
+  assert.equal(reading(() => rolledOut([first, second]))[0].summary, 'web 1 → 2');
+  const [again, whenAgain] = reading(() => rolledOut([first, second]));
+  assert.equal(again.summary, 'web 1 → 2');
+  assert.equal(whenAgain, 1, 'only the images of the first revision are read, for its summary');
+  const [text, whenOpened] = reading(() => again.diff.before + again.diff.after);
+  assert.match(text, /r\/web:1[^]*r\/web:2/);
+  assert.equal(whenOpened > 0, true, 'the texts of the diff are written now');
+  const changed = rs('storefront-2', 2, at(10), counted('r/web:3'));
+  assert.equal(rolledOut([first, changed]).summary, 'web 1 → 3', 'a revision that is another object is compared again');
+});
+
 test('a rollback is dated by the Deployment progressing, not by the old ReplicaSet creation', () => {
   const v1 = template([container('web', 'r/web:1')]); const v2 = template([container('web', 'r/web:2')]);
   const replicaSets = [rs('web-a', 3, at(0), v1, { annotations: { 'deployment.kubernetes.io/revision-history': '1' } }), rs('web-b', 2, at(10), v2)];

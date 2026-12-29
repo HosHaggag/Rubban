@@ -332,6 +332,15 @@ function imagesOf(template) { return (template?.spec?.containers || []).map(c =>
 const fullyAvailable = item => (item.spec?.replicas ?? 0) > 0 && (item.status?.availableReplicas ?? 0) >= item.spec.replicas;
 const revisionOf = item => Number(meta(item).annotations?.['deployment.kubernetes.io/revision'] ?? item.revision) || 0;
 
+// What a revision changed, worked out once: a live list hands back the same object until it changes, and
+// comparing every revision a cluster keeps (ten per Deployment) was most of what a recompute cost.
+const changesOf = new WeakMap(); // item -> { since: the item of the revision before, changes }
+function changesSince(previous, current) {
+  let known = changesOf.get(current.item);
+  if (known?.since !== previous.item) { known = { since: previous.item, changes: summarizeTemplateChange(previous.template, current.template) }; changesOf.set(current.item, known); }
+  return known.changes;
+}
+
 // Rollouts of Deployments (ReplicaSets) and of StatefulSets and DaemonSets (ControllerRevisions).
 export function rolloutEntries({ replicaSets = [], controllerRevisions = [], deployments = [] } = {}) {
   const groups = new Map();
@@ -364,7 +373,7 @@ export function rolloutEntries({ replicaSets = [], controllerRevisions = [], dep
         detail.push(`Rolled back: this template was revision ${history} before.`);
       }
       if (!Number.isFinite(time)) return;
-      const changes = previous ? summarizeTemplateChange(previous.template, current.template) : [];
+      const changes = previous ? changesSince(previous, current) : [];
       const rollback = Boolean(history);
       const title = !previous ? `${name} created` : rollback ? `${name} rolled back (revision ${current.revision})` : `${name} rolled out revision ${current.revision}`;
       const summary = previous ? changes.join(' · ') || 'No pod template change' : `${kind} created · ${imagesOf(current.template).join(', ')}`;
@@ -374,7 +383,8 @@ export function rolloutEntries({ replicaSets = [], controllerRevisions = [], dep
         id: `rollout|${key}|${meta(current.item).uid || meta(current.item).name}`,
         time, category: 'rollouts', severity: 'info', change: true, title, summary: clip(summary, 220), detail,
         ref: { kind, namespace, name }, namespace, target: key, affects: [key],
-        diff: previous ? { before: toYaml(redactTemplate(previous.template)), after: toYaml(redactTemplate(current.template)), beforeLabel: `revision ${previous.revision}`, afterLabel: `revision ${current.revision}` } : null,
+        // The texts are written when the entry is opened, not for every revision each time.
+        diff: previous ? { get before() { return toYaml(redactTemplate(previous.template)); }, get after() { return toYaml(redactTemplate(current.template)); }, beforeLabel: `revision ${previous.revision}`, afterLabel: `revision ${current.revision}` } : null,
         count: 1, source: kind === 'Deployment' ? 'replicasets' : 'controllerrevisions', healthy: fullyAvailable(current.item), revisionName: meta(current.item).name,
       });
     });
@@ -737,13 +747,18 @@ const minutesText = delta => { const m = Math.round(delta / MINUTE); return m <=
 export function correlate(entries, { window = CORRELATION_WINDOW, slack = CORRELATION_SLACK, gap = BURST_GAP } = {}) {
   const found = bursts(entries, { gap });
   const related = new Map(); const causes = new Map();
-  const changes = entries.filter(entry => entry.change && entry.affects?.length);
+  // By workload, so that a burst looks at the entries of its own and not at every entry there is.
+  const changesOn = new Map(); const healthyOn = new Map();
+  const put = (map, key, entry) => { if (!map.has(key)) map.set(key, []); map.get(key).push(entry); };
+  for (const entry of entries) {
+    if (entry.change) for (const key of new Set(entry.affects)) put(changesOn, key, entry);
+    if (entry.category === 'rollouts' && entry.healthy) put(healthyOn, entry.target, entry);
+  }
   for (const burst of found) {
     // The newest revision of the workload that is fully available and older than the burst ran with
     // everything changed before it: only what changed after it can explain the burst.
-    const baseline = Math.max(-Infinity, ...entries.filter(entry => entry.category === 'rollouts' && entry.healthy && entry.target === burst.target && entry.time < burst.start).map(entry => entry.time));
-    for (const change of changes) {
-      if (!change.affects.includes(burst.target)) continue;
+    const baseline = Math.max(-Infinity, ...(healthyOn.get(burst.target) || []).filter(entry => entry.time < burst.start).map(entry => entry.time));
+    for (const change of changesOn.get(burst.target) || []) {
       if (change.time < burst.start - window || change.time > burst.start + slack) continue;
       if (change.time <= baseline + BASELINE_GRACE) continue;
       // A change is not the cause of the symptoms it reports itself (an autoscaler reacting to a crash).
