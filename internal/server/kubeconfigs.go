@@ -659,10 +659,10 @@ func (s *kubeconfigStore) definedElsewhere() map[string]bool {
 }
 
 // removeImport deletes an import and forgets what was saved for the contexts only it defined: their
-// label, colour, icon and environment tag, their pin and their Metrics setting. A context name is not
-// an identity: a later import that reuses the name must not inherit "staging" for a production
-// cluster (and skip the production guard). A name the user's own kubeconfig or another import also
-// defines keeps its preferences.
+// label, colour, icon and environment tag, their pin, their Metrics setting and their add-ons. A
+// context name is not an identity: a later import that reuses the name must not inherit "staging"
+// for a production cluster (and skip the production guard). A name the user's own kubeconfig or
+// another import also defines keeps its preferences.
 func (b *Backend) removeImport(id string) error {
 	removed, err := b.kubecfgs.removeEntry(id)
 	if err != nil {
@@ -696,7 +696,7 @@ func (b *Backend) removeImport(id string) error {
 // whether there was anything.
 func forgetContexts(prefs map[string]any, names []string) bool {
 	changed := false
-	for _, key := range []string{"clusters", "prometheusByContext"} {
+	for _, key := range []string{"clusters", "prometheusByContext", "addonsByContext"} {
 		if m, ok := prefs[key].(map[string]any); ok {
 			for _, name := range names {
 				if _, has := m[name]; has {

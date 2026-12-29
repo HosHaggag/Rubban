@@ -867,6 +867,7 @@ func TestRemovingAnImportForgetsItsContextsPreferences(t *testing.T) {
 		"clusters":            map[string]any{"swap": map[string]any{"env": "staging", "label": "Vendor"}, "shared": map[string]any{"env": "production"}, "mine": map[string]any{"color": "#112233"}},
 		"favoriteContexts":    []any{"swap", "shared", "mine"},
 		"prometheusByContext": map[string]any{"swap": map[string]any{"mode": "off"}},
+		"addonsByContext":     map[string]any{"swap": map[string]any{"added": []any{"argocd"}}, "mine": map[string]any{"added": []any{"loki"}}},
 	}
 	if r := f.do("PUT", "/api/preferences", prefs, nil); r.Status != 200 {
 		t.Fatalf("prefs %d %v", r.Status, r.Value)
@@ -887,6 +888,9 @@ func TestRemovingAnImportForgetsItsContextsPreferences(t *testing.T) {
 	}
 	if _, kept := got["prometheusByContext"].(map[string]any)["swap"]; kept {
 		t.Fatal("swap kept its Metrics setting")
+	}
+	if !reflect.DeepEqual(got["addonsByContext"], map[string]any{"mine": map[string]any{"added": []any{"loki"}}}) {
+		t.Fatalf("add-ons %v", got["addonsByContext"])
 	}
 }
 

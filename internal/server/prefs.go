@@ -100,6 +100,9 @@ func checkPreferences(value, old map[string]any) ([]byte, error) {
 	if err := validateSettings(value, old); err != nil {
 		return nil, err
 	}
+	if err := validateAddons(value, old); err != nil {
+		return nil, err
+	}
 	if theme, ok := value["theme"]; ok {
 		s, isString := theme.(string)
 		if !isString || (s != "system" && s != "light" && s != "dark") {

@@ -123,6 +123,56 @@ func TestAWindowWithAnOldCopyDoesNotEraseAnothersChoice(t *testing.T) {
 	}
 }
 
+func TestAddonChoicesAreCheckedWhenTheyChange(t *testing.T) {
+	f := newFixture(t, nil)
+	list := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("a%d", i)
+		}
+		return out
+	}
+	entry := map[string]any{"added": []any{"argocd", "cert-manager"}, "removed": []any{"grafana"}, "seen": list(100)}
+	r := f.merge(set(map[string]any{"added": entry["added"], "removed": entry["removed"], "seen": entry["seen"], "note": "x", "more": map[string]any{}}, "addonsByContext", "prod"))
+	if r.Status != 200 || !reflect.DeepEqual(r.Value["addonsByContext"], map[string]any{"prod": entry}) {
+		t.Fatalf("saved %d %.300s", r.Status, r.Raw)
+	}
+	for name, value := range map[string]any{
+		"a list":             []any{"argocd"},
+		"text":               "argocd",
+		"a list that is not": map[string]any{"added": "argocd"},
+		"an id in capitals":  map[string]any{"added": []any{"ArgoCD"}},
+		"an id with a slash": map[string]any{"seen": []any{"a/b"}},
+		"a long id":          map[string]any{"seen": []any{strings.Repeat("a", 42)}},
+		"an id that is not":  map[string]any{"removed": []any{7}},
+		"too many":           map[string]any{"seen": list(101)},
+	} {
+		if r := f.merge(set(value, "addonsByContext", "staging")); r.Status != 400 || !strings.Contains(fmt.Sprint(r.Value["error"]), `Add-ons of "staging"`) {
+			t.Errorf("%s: %d %.200s", name, r.Status, r.Raw)
+		}
+	}
+	if r := f.merge(set([]any{}, "addonsByContext")); r.Status != 400 {
+		t.Errorf("a list in place of the object: %d", r.Status)
+	}
+	clusters := map[string]any{}
+	for i := 0; i < maxAddonClusters+1; i++ {
+		clusters[fmt.Sprintf("c%d", i)] = map[string]any{}
+	}
+	if r := f.merge(set(clusters, "addonsByContext")); r.Status != 400 || !strings.Contains(fmt.Sprint(r.Value["error"]), "500 clusters") {
+		t.Errorf("501 clusters: %d %.200s", r.Status, r.Raw)
+	}
+	// What an older or newer version left in the file does not stop the user from saving something else.
+	if err := os.WriteFile(f.b.preferencesPath(), []byte(`{"addonsByContext":{"old":{"added":["Not An Id"],"later":1}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.merge(set("dark", "theme"), set(map[string]any{"added": []any{"loki"}}, "addonsByContext", "prod")); r.Status != 200 {
+		t.Fatalf("an unchanged old entry blocked the save: %d %s", r.Status, r.Raw)
+	}
+	if r := f.merge(set([]any{"argocd"}, "addonsByContext", "old", "seen")); r.Status != 400 {
+		t.Fatalf("the old entry was not checked when it changed: %d %s", r.Status, r.Raw)
+	}
+}
+
 func TestDamagedPreferencesAreMovedAsideByTheNextSave(t *testing.T) {
 	f := newFixture(t, nil)
 	f.b.logger = logging.New(filepath.Join(t.TempDir(), "logs"), 0, 0)
