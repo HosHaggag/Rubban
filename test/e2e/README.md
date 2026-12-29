@@ -61,6 +61,10 @@ dark theme:
 - the Pods view at 10,000 pods on a slow API server (`-page-delay 100ms`): the first rows are drawn
   while the rest of the list arrives, the count says it is still loading, health counts and
   select-all wait, and a filter typed meanwhile shows every matching row once the list is complete.
+- what the page remembers (`scenarios/store.mjs`): a folded sidebar, a hidden column and two more tabs
+  are back in a browser with a new profile; two browsers on one Rubban keep each other's choices and
+  preferences; a change made in the moment of a reload is kept; the page opens when the saved state
+  answers an error or nothing at all; the saved theme is there before the first paint.
 
 ```bash
 npm run test:e2e                          # about ten minutes
