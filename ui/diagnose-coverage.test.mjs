@@ -105,6 +105,38 @@ test('preemption: a pod removed for a higher-priority pod is explained', () => {
   assert.deepEqual(diagnosePod(pod, { now: NOW }).map(x => x.code), ['preempted'], 'nothing about crash loops or exit codes');
 });
 
+// A pod in phase Failed is final: nothing starts its containers again, whatever its restartPolicy. The
+// reasons and messages are the kubelet's.
+const ended = (reason, message, { exitCode = 137, spec = {}, owned = true } = {}) => ({ metadata: { name: 'web-1', namespace: 'shop', ...(owned ? { ownerReferences: [{ kind: 'ReplicaSet', name: 'web-5d8f7c9b8', controller: true }] } : {}) }, spec: { nodeName: 'spot-1', restartPolicy: 'Always', containers: [{ name: 'app' }], ...spec },
+  status: { phase: 'Failed', ...(reason ? { reason, message } : {}), containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { terminated: { exitCode, reason: 'Error', finishedAt: at(7200) } } }] } });
+
+test('a pod its node ended is no crash loop: the Diagnosis says what ended it and that it is replaced', () => {
+  for (const [reason, message, exitCode] of [['Terminated', 'Pod was terminated in response to imminent node shutdown.', 143], ['Terminated', 'Pod was terminated in response to imminent node shutdown.', 137], ['NodeShutdown', 'Pod was rejected as the node is shutting down.', 143]]) {
+    const findings = diagnosePod(ended(reason, message, { exitCode }), { now: NOW });
+    assert.deepEqual(findings.map(f => f.code), ['node-shutdown'], `${reason}, exit ${exitCode}`);
+    assert.equal(findings[0].text, message);
+    assert.match(findings[0].hints[0], /not started again.*controller creates a replacement/);
+    assert.deepEqual(findings[0].actions, ['events'], 'there is no crashed run to read');
+  }
+  const [deadline, ...none] = diagnosePod(ended('DeadlineExceeded', 'Pod was active on the node longer than the specified deadline', { spec: { activeDeadlineSeconds: 600 } }), { now: NOW });
+  assert.equal(deadline.code, 'pod-deadline'); assert.deepEqual(none, []);
+  assert.match(deadline.text, /longer than the specified deadline \(activeDeadlineSeconds: 600 s\)/);
+  assert.deepEqual(diagnosePod(ended('Evicted', 'The node was low on resource: memory.'), { now: NOW }).map(f => f.code), ['evicted'], 'and nothing about its exit code');
+  // Any other reason is said in Kubernetes's words; a pod without a controller is not replaced.
+  const [refused] = diagnosePod(ended('UnexpectedAdmissionError', 'Pod was rejected: Allocate failed due to no healthy devices present', { owned: false }), { now: NOW });
+  assert.equal(refused.code, 'ended'); assert.match(refused.text, /^UnexpectedAdmissionError: Pod was rejected/); assert.match(refused.hints[0], /nothing replaces it/);
+  const [bare] = diagnosePod(ended('', '', { exitCode: 1 }), { now: NOW });
+  assert.equal(bare.code, 'ended'); assert.match(bare.text, /Container app exited with code 1 \(Error\)/);
+});
+
+test('containers that fail by themselves are explained as before: restarting, between restarts, or not restarted by policy', () => {
+  const between = { ...ended('', '', { exitCode: 1 }) }; between.status = { ...between.status, phase: 'Running' };
+  assert.deepEqual(diagnosePod(between, { now: NOW }).map(f => f.code), ['crashloop']);
+  assert.deepEqual(diagnosePod(ended('', '', { exitCode: 1, spec: { restartPolicy: 'Never' } }), { now: NOW }).map(f => f.code), ['failed']);
+  // A Job's pod that the node ended did not fail by itself either.
+  assert.deepEqual(diagnosePod(ended('Terminated', 'Pod was terminated in response to imminent node shutdown.', { exitCode: 143, spec: { restartPolicy: 'Never' } }), { now: NOW }).map(f => f.code), ['node-shutdown']);
+});
+
 import { diagnoseWorkload } from './diagnose.js';
 
 const deployment = { metadata: { name: 'web', namespace: 'shop', uid: 'd-1' }, spec: { replicas: 3 }, status: {} };

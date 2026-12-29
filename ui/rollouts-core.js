@@ -13,7 +13,7 @@ export const SETTLE_MS = 4000;
 // A completed rollout's card folds itself after this long.
 export const COLLAPSE_AFTER_MS = 20000;
 // Pod problems that make a rollout "Failing" (from diagnose.js finding codes).
-const FAILING = new Set(['image', 'crashloop', 'oom', 'config', 'unschedulable', 'failed', 'evicted']);
+const FAILING = new Set(['image', 'crashloop', 'oom', 'config', 'unschedulable', 'failed', 'evicted', 'ended']);
 
 export const ACTION_LABELS = { restart: 'Restart', scale: 'Scale', rollback: 'Roll back', undo: 'Undo', pause: 'Pause', resume: 'Resume', apply: 'Apply', create: 'Create', watch: 'Watching' };
 

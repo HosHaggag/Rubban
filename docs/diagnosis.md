@@ -23,11 +23,14 @@ listed, the ones that stop the pod (red) first.
 |---|---|---|
 | `pod-node-down` | Its node … is not ready / stopped reporting | The pod's Ready condition is False with reason `NodeNotReady` and the pod has not finished. Says when it will be evicted (its `tolerationSeconds`, 300 s by default) and opens the node. |
 | `evicted` | Evicted from its node | `status.reason` is `Evicted`. |
-| `preempted` | Removed for a higher-priority pod | A `DisruptionTarget` condition with reason `PreemptionByScheduler`, or a `Preempted` event. Its containers' exits are then not reported as failures. |
+| `node-shutdown` | Ended by a node shutdown | The pod is Failed with the kubelet's reason `Terminated` (or `Shutdown`, `NodeShutdown`): a spot node taken back, an upgrade, a reboot. Says whether a controller replaces it. |
+| `pod-deadline` | Stopped at its deadline | The pod is Failed with reason `DeadlineExceeded`: its `activeDeadlineSeconds`. |
+| `ended` | The pod failed and is not started again | The pod is Failed for any other reason and none of its containers explains it: Kubernetes's own reason and message, or the exit codes. |
+| `preempted` | Removed for a higher-priority pod | A `DisruptionTarget` condition with reason `PreemptionByScheduler`, or a `Preempted` event. Its containers' exits are then not reported as failures, as for an evicted pod and the ones above. |
 | `image` | Image cannot be pulled | A container waits with `ImagePullBackOff`, `ErrImagePull` or `InvalidImageName`. |
 | `start` | The container cannot start | The runtime's message (`RunContainerError`, `CreateContainerError`, or the last run of a crash loop) says the command is not on the PATH, does not exist, is not executable, or was built for another CPU architecture (`exec format error`). |
 | `config` | Configuration is missing | A container waits with `CreateContainerConfigError` or `CreateContainerError`: names the missing ConfigMap or Secret, or the missing key in one. |
-| `oom` | Out of memory, restarting | A container keeps restarting (`CrashLoopBackOff`, or it has just exited non-zero under `restartPolicy: Always`) and its last run ended `OOMKilled`. Gives its memory limit. |
+| `oom` | Out of memory, restarting | A container keeps restarting (`CrashLoopBackOff`, or it has just exited non-zero under `restartPolicy: Always`; a pod in phase Failed does not restart) and its last run ended `OOMKilled`. Gives its memory limit. |
 | `crashloop` | Crash loop: the container keeps exiting | The same, for any other exit: the exit code and what it usually means, and when the kubelet restarted it because the liveness probe failed. |
 | `failed` | Container failed | A container exited non-zero under `restartPolicy: Never` or `OnFailure`. |
 | `oom-past` | Was killed for using too much memory | A running container was OOM-killed before and has restarted since. |

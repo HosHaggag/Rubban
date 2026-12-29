@@ -133,6 +133,18 @@ function startupFinding(recent) {
   return { tone: 'bad', code: 'volume', title: 'A volume cannot be mounted', text: message, hints: [hint], actions: missing || claim ? ['events', 'yaml'] : ['events'] };
 }
 
+// A pod in phase Failed is final: nothing starts its containers again. In words that read right for one pod
+// or a folded row of many.
+const notStartedAgain = pod => `A pod that has ended is not started again${(pod.metadata?.ownerReferences || []).length ? ': its controller creates a replacement, and the ended one stays listed until it is deleted.' : ', and without a controller nothing replaces it.'}`;
+// What the kubelet says ended a failed pod (status.reason), when that was not the containers themselves, or null.
+function endedFinding(pod) {
+  const { reason, message } = pod.status;
+  if (['Terminated', 'Shutdown', 'NodeShutdown'].includes(reason)) return { tone: 'warn', code: 'node-shutdown', title: 'Ended by a node shutdown', text: message || 'Its node was shutting down.', hints: [`Its node was shutting down: a spot node taken back, an upgrade, a reboot. ${notStartedAgain(pod)}`], actions: ['events'] };
+  if (reason !== 'DeadlineExceeded') return null;
+  const limit = pod.spec?.activeDeadlineSeconds;
+  return { tone: 'bad', code: 'pod-deadline', title: 'Stopped at its deadline', text: `${message || 'The pod was active longer than its deadline'}${limit ? ` (activeDeadlineSeconds: ${limit} s)` : ''}`, hints: [`Make the work finish sooner, or raise activeDeadlineSeconds. ${notStartedAgain(pod)}`], actions: ['events'] };
+}
+
 // Findings for one pod, worst first. `events` are the pod's own events (any order).
 export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } = {}) {
   if (!pod?.status) return [];
@@ -159,14 +171,18 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   const preempted = (status.conditions || []).find(c => c.type === 'DisruptionTarget' && c.status === 'True' && c.reason === 'PreemptionByScheduler');
   const preemptedEvent = recent.find(e => e.reason === 'Preempted');
   if (preempted || preemptedEvent) findings.push({ tone: 'warn', code: 'preempted', title: 'Removed for a higher-priority pod', text: preemptedEvent?.message || preempted.message || 'The scheduler preempted this pod.', hints: ['The scheduler removed this pod to make room for a pod with a higher priority. Its controller creates a replacement, which may have to wait for room. Give this workload a higher PriorityClass, or add capacity.'], actions: ['events'] });
+  const final = status.phase === 'Failed' || status.phase === 'Succeeded';
+  const ended = status.phase === 'Failed' ? endedFinding(pod) : null;
+  if (ended) findings.push(ended);
   const livenessKill = recent.find(e => (e.reason === 'Unhealthy' && /Liveness probe/i.test(e.message || '')) || (e.reason === 'Killing' && /failed liveness probe/i.test(e.message || '')));
   const livenessFailure = recent.find(e => e.reason === 'Unhealthy' && /Liveness probe/i.test(e.message || ''));
   for (const cs of statuses) {
     const waiting = cs.state?.waiting; const terminated = cs.state?.terminated;
-    // A preempted pod's containers were killed by the preemption: their exit is not the app's fault.
-    if ((preempted || preemptedEvent) && terminated) continue;
+    // The containers of a pod that was preempted, evicted or ended were killed by that: their exit is not
+    // the app's fault.
+    if ((preempted || preemptedEvent || status.reason === 'Evicted' || ended) && terminated) continue;
     // Between two restarts a crash-looping container shows as terminated: that run is the one to explain.
-    const restarting = terminated && terminated.exitCode !== 0 && pod.spec?.restartPolicy !== 'Never' && pod.spec?.restartPolicy !== 'OnFailure';
+    const restarting = !final && terminated && terminated.exitCode !== 0 && pod.spec?.restartPolicy !== 'Never' && pod.spec?.restartPolicy !== 'OnFailure';
     const last = restarting ? terminated : cs.lastState?.terminated;
     const spec = specOf(cs.name);
     const label = `${cs.init ? 'Init container' : 'Container'} ${cs.name}`;
@@ -203,7 +219,11 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
     }
     // Liveness probe failures that cause restarts.
     const liveness = recent.find(e => e.reason === 'Unhealthy' && /Liveness probe/i.test(e.message || '') && (e.message || '').length);
-    if (liveness && cs.restartCount > 0 && !findings.some(f => f.container === cs.name && f.code === 'crashloop')) findings.push({ tone: 'warn', code: 'liveness', container: cs.name, title: 'Liveness probe restarts it', text: liveness.message, hints: ['The kubelet restarts the container when this probe fails. Give the app more time (initialDelaySeconds, failureThreshold) or fix the probe.'], actions: ['events', 'previous-logs'] });
+    if (liveness && !final && cs.restartCount > 0 && !findings.some(f => f.container === cs.name && f.code === 'crashloop')) findings.push({ tone: 'warn', code: 'liveness', container: cs.name, title: 'Liveness probe restarts it', text: liveness.message, hints: ['The kubelet restarts the container when this probe fails. Give the app more time (initialDelaySeconds, failureThreshold) or fix the probe.'], actions: ['events', 'previous-logs'] });
+  }
+  if (status.phase === 'Failed' && !findings.some(f => f.code !== 'oom-past')) {
+    const exits = statuses.filter(cs => cs.state?.terminated).map(({ name, state: { terminated: { exitCode, reason } } }) => `Container ${name} exited with code ${exitCode}${reason ? ` (${reason})` : ''}.`);
+    findings.push({ tone: 'bad', code: 'ended', title: 'The pod failed and is not started again', text: status.reason ? `${status.reason}${status.message ? `: ${status.message}` : ''}` : exits.join(' ') || 'Kubernetes gives no reason.', hints: [notStartedAgain(pod)], actions: ['events'] });
   }
   if (status.phase === 'Pending') {
     const scheduled = (status.conditions || []).find(c => c.type === 'PodScheduled');

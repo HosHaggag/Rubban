@@ -47,6 +47,7 @@ var Incidents = []Incident{
 	{"unschedulable", "pods", "Cannot be scheduled", true, "scheduled", "no node has enough CPU"},
 	{"not-ready", "pods", "Not ready", true, "not ready", "running, but the readiness probe fails"},
 	{"preempted", "pods", "higher-priority", true, "higher-priority", "removed for a higher-priority pod"},
+	{"node-shutdown", "pods", "Failed", true, "node shutdown", "ended by the shutdown of its spot node"},
 	{"quota-refused", "deployments", "Pods cannot be created", true, "cannot be created", "FailedCreate: exceeded quota"},
 	{"pod-security-refused", "deployments", "Pods cannot be created", true, "cannot be created", "FailedCreate: violates PodSecurity"},
 	{"webhook-refused", "deployments", "Pods cannot be created", true, "cannot be created", "FailedCreate: an admission webhook denies the pods"},
@@ -154,6 +155,10 @@ func SeedIncidents(s *Server, now time.Time) {
 				for mk, mv := range v.(Object) {
 					meta[mk] = mv
 				}
+			case "status":
+				for sk, sv := range v.(Object) {
+					st[sk] = sv
+				}
 			}
 		}
 		s.seed(obj)
@@ -220,6 +225,10 @@ func SeedIncidents(s *Server, now time.Time) {
 	uid = pod(podSpec{name: "preempted", phase: "Failed", age: 50 * time.Minute, container: Object{"state": Object{"terminated": Object{"exitCode": 137, "reason": "Error", "finishedAt": ts(3 * time.Minute)}}},
 		conditions: []any{Object{"type": "DisruptionTarget", "status": "True", "reason": "PreemptionByScheduler", "message": "default-scheduler: preempting to accommodate a higher priority pod", "lastTransitionTime": ts(4 * time.Minute)}}})
 	event("Pod", "preempted", uid, "Normal", "Preempted", "Preempted by pod 8d0b3c2e-1f4a-4b6c-9d7e-2a3b4c5d6e7f on node node-03", 4*time.Minute, 1)
+
+	// The kubelet of a node that shuts down ends its pods; they stay listed as Failed.
+	pod(podSpec{name: "node-shutdown", phase: "Failed", age: 3 * time.Hour, container: Object{"state": Object{"terminated": Object{"exitCode": 143, "reason": "Error", "finishedAt": ts(2 * time.Hour)}}},
+		extra: Object{"status": Object{"reason": "Terminated", "message": "Pod was terminated in response to imminent node shutdown."}}})
 
 	// Deployments whose ReplicaSet cannot create pods.
 	refused := map[string]string{
