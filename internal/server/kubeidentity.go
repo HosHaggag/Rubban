@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -100,20 +101,38 @@ func contextPrints(doc kobj.Obj) map[string]contextIdentity {
 		}
 		c := kobj.ObjOf(item["context"])
 		// The default namespace is not part of where the context leads: kubens and
-		// `kubectl config set-context --namespace` rewrite only that.
-		where := kobj.Obj{}
-		for key, value := range c {
-			if key != "namespace" {
-				where[key] = value
-			}
-		}
+		// `kubectl config set-context --namespace` rewrite only that. Nor are extensions, the notes of
+		// other programs: minikube writes the time of each start there.
+		cluster := kobj.ObjOf(clusters[kobj.StrOf(c["cluster"])])
+		where, reached := without(c, "namespace", "extensions"), without(cluster, "extensions")
 		user := kobj.ObjOf(kobj.DeepCopy(users[kobj.StrOf(c["user"])]))
 		if ap := kobj.ObjOf(user["auth-provider"]); len(ap) > 0 {
 			user["auth-provider"] = kobj.Obj{"name": ap["name"]}
 		}
-		out[name] = contextIdentity{Server: digest([]any{where, clusters[kobj.StrOf(c["cluster"])]}), User: digest(user)}
+		out[name] = contextIdentity{Server: digest([]any{where, reached}), User: digest([]any{user, execSettings(cluster)})}
 	}
 	return out
+}
+
+func without(o kobj.Obj, drop ...string) kobj.Obj {
+	out := kobj.Obj{}
+	for key, value := range o {
+		if !slices.Contains(drop, key) {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// execSettings is the one extension of a cluster entry that client-go reads: it is handed to the user's
+// sign-in command.
+func execSettings(cluster kobj.Obj) any {
+	for _, it := range kobj.ListOf(cluster["extensions"]) {
+		if e := kobj.ObjOf(it); kobj.StrOf(e["name"]) == "client.authentication.k8s.io/exec" {
+			return e["extension"]
+		}
+	}
+	return nil
 }
 
 // changedContexts compares two readings. moved lists the names whose server differs, including

@@ -61,6 +61,35 @@ func TestContextPrintsFollowTheClusterAndUserNotTheName(t *testing.T) {
 	}
 }
 
+// minikube writes the time of its last start into an extension of the context and of the cluster:
+// `minikube start` on the same cluster is not a move. A new address is one, also on the same host with
+// the same certificate authority: a deleted and re-created minikube looks exactly like that.
+func TestExtensionsAreNotWhereAContextLeads(t *testing.T) {
+	doc := func(server, started, audience string) map[string]contextIdentity {
+		var v kobj.Obj
+		if err := json.Unmarshal(fmt.Appendf(nil, `{"contexts":[{"name":"minikube","context":{"cluster":"minikube","user":"minikube",
+				"extensions":[{"name":"context_info","extension":{"last-update":%q,"provider":"minikube.sigs.k8s.io"}}]}}],
+			"clusters":[{"name":"minikube","cluster":{"server":%q,"certificate-authority":"/home/me/.minikube/ca.crt",
+				"extensions":[{"name":"cluster_info","extension":{"last-update":%q}},{"name":"client.authentication.k8s.io/exec","extension":{"audience":%q}}]}}],
+			"users":[{"name":"minikube","user":{"client-certificate":"/home/me/.minikube/client.crt"}}]}`, started, server, started, audience), &v); err != nil {
+			t.Fatal(err)
+		}
+		return contextPrints(v)
+	}
+	const address = "https://192.168.49.2:8443"
+	first := doc(address, "Mon, 28 Dec 2026 10:00:00 +03", "a")
+	if moved, refreshed := changedContexts(first, doc(address, "Mon, 28 Dec 2026 18:30:00 +03", "a")); len(moved)+len(refreshed) != 0 {
+		t.Fatalf("the same cluster started again: moved %v, refreshed %v", moved, refreshed)
+	}
+	if moved, _ := changedContexts(first, doc("https://192.168.49.2:32771", "Mon, 28 Dec 2026 10:00:00 +03", "a")); len(moved) != 1 {
+		t.Fatal("another port is another server")
+	}
+	// client-go hands this one extension to the sign-in command: other credentials, the same server.
+	if moved, refreshed := changedContexts(first, doc(address, "Mon, 28 Dec 2026 10:00:00 +03", "b")); len(moved) != 0 || len(refreshed) != 1 {
+		t.Fatalf("a new setting of the sign-in command: moved %v, refreshed %v", moved, refreshed)
+	}
+}
+
 func TestForgetKeysDropsOnlyThatContext(t *testing.T) {
 	m := map[string]int{"swap": 1, "swap\x00ns": 2, "swapped\x00ns": 3, "other\x00swap": 4}
 	ForgetKeys(m, "swap")
