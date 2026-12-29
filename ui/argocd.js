@@ -273,7 +273,7 @@ export function argoDetails(selected) {
 
 // ---- Manage view ------------------------------------------------------------------------------
 const FILTERS = { sync: ['Synced', 'OutOfSync', 'Unknown'], health: ['Healthy', 'Progressing', 'Degraded', 'Suspended', 'Missing', 'Unknown'] };
-export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshView, syncSelected, tickAges }) {
+export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshView, tickAges }) {
   const signal = state.pageAbort.signal;
   const status = liveBadge();
   const saved = readStore('rubban.argo.filters', {});
@@ -351,7 +351,7 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
   root.insertBefore(notice, root.querySelector('.argo-cards'));
   // Applications usually live in the argocd namespace; without cluster-wide list rights, fall back to it.
   const subscribe = (namespace, resync) => liveList({ resource: APPS, namespace, signal, resync, onStatus: value => status.track('apps', value),
-    onData: (items, change) => { apps = items.sort((a, b) => a.metadata.name.localeCompare(b.metadata.name)); apply(change); syncSelected(change); },
+    onData: (items, change) => { apps = items.sort((a, b) => a.metadata.name.localeCompare(b.metadata.name)); apply(change); },
     onError: error => {
       if (error.status === 404 || /doesn't have a resource type|could not find the requested resource/.test(error.message)) notInstalled(empty('Argo CD is not installed in this cluster', 'Rubban manages Argo CD through its Application resources. Install Argo CD here, or switch to the cluster where Argo CD runs.', null, '⑂'));
       else if (namespace === '*' && (error.status === 403 || /forbidden/i.test(error.message))) { notice.replaceChildren(info('You cannot list Argo CD applications in all namespaces, so this view shows the argocd namespace.')); subscribe('argocd', false); }

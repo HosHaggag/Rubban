@@ -1,5 +1,6 @@
 // The details panel by itself, on objects the page behind it does not list: an object that does not exist
-// is called missing whatever its name is, and Try again asks for that object again.
+// is called missing whatever its name is, Try again asks for that object again, and the details follow
+// their object: what is done from them, what others change, and its deletion.
 import { drive, cluster } from '../drive.mjs';
 
 async function run(page, { apiUrl }) {
@@ -23,6 +24,24 @@ async function run(page, { apiUrl }) {
     await expect('the details show', () => page.eval(`document.querySelector('#drawer-content .data-row textarea')?.value || document.querySelector('#drawer-content')?.innerText.slice(0, 120)`), text => text === '30s');
   });
 
+  const notice = () => page.eval(`document.querySelector('#drawer-content .live-notice')?.textContent || ''`);
+  await check('a ConfigMap opened from a pod says that somebody else changed it', async () => { await api.patch(`${maps}/e2e-timeout-settings`, { data: { READ_TIMEOUT: '60s' } }); await expect('the notice', notice, text => /^Changed in the cluster/.test(text)); });
+  await check('and that it was deleted', async () => { await api.remove(`${maps}/e2e-timeout-settings`); await expect('the notice', notice, text => /deleted from the cluster/.test(text)); });
+
+  // From a pod up to its Deployment, which the Pods list behind does not have.
+  const apps = '/apis/apps/v1/namespaces/ns-02'; const [pod] = (await api.get('/api/v1/namespaces/ns-02/pods')).items.filter(item => item.metadata.ownerReferences?.[0]?.kind === 'ReplicaSet');
+  const set = pod.metadata.ownerReferences[0].name; const deployment = (await api.get(`${apps}/replicasets/${set}`)).metadata.ownerReferences[0].name;
+  const actions = () => page.eval(`[...document.querySelectorAll('#drawer-content .detail-actions button')].map(node => node.textContent.trim()).join(' | ')`);
+  const replicas = () => page.eval(`[...document.querySelectorAll('#drawer-content dt')].find(node => node.textContent === 'Replicas')?.nextElementSibling.textContent || ''`);
+  await check('a Deployment opened by links shows what was done from its details', async () => {
+    await ui.openDetails('Pods', pod.metadata.name);
+    await follow(set); await ui.drawerShows(set); await follow(deployment); await ui.drawerShows(deployment);
+    await ui.click('#drawer-content .detail-actions button', /Pause rollout$/);
+    await expect('its actions', actions, text => /Resume rollout/.test(text));
+  });
+  await check('and what somebody else did', async () => { await api.patch(`${apps}/deployments/${deployment}`, { spec: { replicas: 3 } }); await expect('its Replicas', replicas, text => /^3 desired/.test(text)); });
+
+  await api.patch(`${apps}/deployments/${deployment}`, { spec: { replicas: 1, paused: null } });
   await Promise.all([api.remove(`${pods}/e2e-edge`), api.remove(`${maps}/e2e-timeout-settings`)].map(gone => gone.catch(() => {})));
   return { failures, done };
 }

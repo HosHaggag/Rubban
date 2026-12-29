@@ -67,6 +67,7 @@ import { healthTone, healthFacets } from './health.js';
 import { volumeFill } from './volumes-core.js';
 import { createStaging, stage, partialList } from './feed-staging.js';
 import { createRetry } from './retry.js';
+import { feedFor, newsOf } from './follow.js';
 import { diagnosisCard } from './diagnosis-view.js';
 import { explainError, clusterDown } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
@@ -666,10 +667,10 @@ function liveBadge() {
 }
 // One feed per (context, namespace, resource) is shared by every view that shows it and kept for a
 // few minutes after the last view closes, so returning to a page renders at once from memory
-// while the watch keeps it current. Fatal errors and snapshots are not kept.
+// while the watch keeps it current. Fatal errors, snapshots and `keep: false` are not kept.
 const FEED_LINGER_MS = 5 * 60 * 1000;
 const feeds = new Map();
-function openFeed(key, { context, namespace, resource, fieldSelector }) {
+function openFeed(key, { context, namespace, resource, fieldSelector, keep }) {
   const feed = { key, items: new Map(), synced: false, status: null, listeners: new Set(), closed: false, snapshot: false };
   const staged = createStaging(); let socket = null; let attempt = 0; let resyncNext = false;
   let retryTimer = null; let flushTimer = null; let lingerTimer = null; let partialTimer = null;
@@ -760,18 +761,18 @@ function openFeed(key, { context, namespace, resource, fieldSelector }) {
   };
   feed.unsubscribe = listener => {
     if (!feed.listeners.delete(listener) || feed.listeners.size || feed.closed) return;
-    if (feed.snapshot) { feed.close(); return; }
+    if (feed.snapshot || !keep) { feed.close(); return; }
     lingerTimer = setTimeout(feed.close, FEED_LINGER_MS);
   };
   feed.start = resync => { resyncNext = resync; connect(); };
   return feed;
 }
 // onPartial(items, { loaded, total }), for table list views only: the first list while it arrives.
-function liveList({ resource, context = state.context, namespace = state.namespace, fieldSelector, signal, onData, onStatus, onError, onPartial, resync = false }) {
+function liveList({ resource, context = state.context, namespace = state.namespace, fieldSelector, keep = true, signal, onData, onStatus, onError, onPartial, resync = false }) {
   if (signal?.aborted) return;
   const key = JSON.stringify(fieldSelector ? [context, namespace, resource, fieldSelector] : [context, namespace, resource]);
   let feed = feeds.get(key);
-  if (!feed || feed.closed) { feed = openFeed(key, { context, namespace, resource, fieldSelector }); feeds.set(key, feed); feed.start(resync); }
+  if (!feed || feed.closed) { feed = openFeed(key, { context, namespace, resource, fieldSelector, keep }); feeds.set(key, feed); feed.start(resync); }
   else if (resync) feed.resync();
   const listener = { onData, onStatus, onError, onPartial };
   feed.subscribe(listener);
@@ -780,17 +781,27 @@ function liveList({ resource, context = state.context, namespace = state.namespa
 const byNamespaceName = (a, b) => (a.metadata?.namespace || '').localeCompare(b.metadata?.namespace || '') || (a.metadata?.name || '').localeCompare(b.metadata?.name || '');
 // Ages are rendered text; refresh them periodically while the view is open.
 function tickAges(views, signal) { const timer = setInterval(() => views.forEach(view => view.refresh()), 30000); signal.addEventListener('abort', () => clearInterval(timer), { once: true }); }
-// Keep an open detail drawer in sync with the list it was opened from.
-function syncSelected(change) {
-  const selected = state.selected;
-  if (!selected || selected.context !== state.context || !selected.item?.metadata) return;
-  const id = liveKey(selected.item);
-  if (change.deleted.has(id)) selected.liveUpdate?.(null, true);
-  else if (change.changed.has(id)) selected.liveUpdate?.(change.map.get(id), false);
+// The details follow their object whatever page is behind them (follow.js), until they show another one,
+// close, or the cluster changes; details hidden in another way let go at the next change.
+let following = new AbortController();
+function followSelected(selected) {
+  const abort = following = new AbortController();
+  state.contextAbort?.signal.addEventListener('abort', () => abort.abort(), { once: true, signal: abort.signal });
+  const carries = (context, namespace, resource) => { const feed = feeds.get(JSON.stringify([context, namespace, resource])); return Boolean(feed?.synced && !feed.snapshot); };
+  let first = true;
+  liveList({ ...feedFor(selected, carries), signal: abort.signal,
+    onStatus: status => { selected.live = status.state === 'live'; },
+    onError: () => { selected.live = false; },
+    onData: (items, change) => {
+      if (state.selected !== selected) { abort.abort(); return; }
+      const news = newsOf(selected.item, liveKey(selected.item), change, first); first = false;
+      if (news) selected.liveUpdate(news === 'deleted' ? null : news, news === 'deleted');
+    } });
 }
 function consumeResync() { const value = state.resync; state.resync = false; return Boolean(value); }
 function refreshView() { state.resync = true; render(); }
-function afterMutation() { if (!state.pageLive) render(); }
+// What has no watch to follow it is read again: the page, and the object in the details.
+function afterMutation() { if (!state.pageLive) render(); if (!state.selected?.live) state.selected?.reread?.(); }
 
 // From the switcher, hotbar or welcome page the current tab moves to the cluster; from a tab
 // (fromTab) the tab already names it. Cached discovery, CRDs and namespaces show at once.
@@ -920,7 +931,7 @@ async function render() {
       case 'overview': node = await overview(); break;
       case 'applications': node = await applicationsPage(); break;
       case 'topology': node = topologyPage({ liveList, liveBadge, consumeResync, refreshView }); break;
-      case 'argocd': node = argoManagerPage({ liveList, liveBadge, consumeResync, refreshView, syncSelected, tickAges }); break;
+      case 'argocd': node = argoManagerPage({ liveList, liveBadge, consumeResync, refreshView, tickAges }); break;
       case 'rabbitmq': node = rabbitmqPage(); break;
       case 'fleet': node = fleetPage(); break;
       case 'capacity': node = capacityPage({ liveList, liveBadge, consumeResync, refreshView }); break;
@@ -1137,9 +1148,9 @@ async function overview() {
   signal.addEventListener('abort', () => clearTimeout(pending), { once: true });
   roleFilter.addEventListener('change', () => { writeStore('rubban.overview.nodes', roleFilter.value); historyKey = ''; update(); });
   const resync = consumeResync();
-  const subscribe = (resource, onItems) => liveList({ resource, namespace: '*', signal, resync, onStatus: value => status.track(resource, value), onError: error => { errors.set(resource, error); schedule(); }, onData: (items, change) => { errors.delete(resource); onItems(items, change); schedule(); } });
+  const subscribe = (resource, onItems) => liveList({ resource, namespace: '*', signal, resync, onStatus: value => status.track(resource, value), onError: error => { errors.set(resource, error); schedule(); }, onData: items => { errors.delete(resource); onItems(items); schedule(); } });
   subscribe('nodes', items => { data.nodes = items; });
-  subscribe('pods', (items, change) => { data.pods = items; syncSelected(change); });
+  subscribe('pods', items => { data.pods = items; });
   subscribe('events', items => { data.events = items; });
   // Cached feeds deliver before the page is painted: draw it now instead of after the debounce.
   queueMicrotask(() => { if (pending && data.nodes && data.pods) { clearTimeout(pending); pending = null; update(); } });
@@ -1212,7 +1223,7 @@ async function resourcePage(tab) {
   signal.addEventListener('abort', () => clearTimeout(throttle), { once: true });
   const resync = consumeResync();
   liveList({ resource, signal, resync, onStatus: value => status.track('list', value),
-    onData: (next, change) => { received = true; items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); renderStrip(); syncSelected(change); },
+    onData: (next, change) => { received = true; items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); renderStrip(); },
     // The rows drawn while the rest of a big list arrives; counts, the totals strip and select-all wait.
     onPartial: (next, progress) => view.updatePartial(resource === 'events' ? next : next.sort(byNamespaceName), progress),
     onError: error => { if (root.contains(view)) view.replaceWith(error.status === 404 || /doesn't have a resource type|does not serve/.test(error.message) ? unavailableResource(resource) : displayError(error)); } });
@@ -1237,7 +1248,7 @@ async function eventPage() {
   let items = [];
   const apply = change => view.update(typeFilter.value ? items.filter(item => (item.type || 'Normal') === typeFilter.value) : items, change);
   typeFilter.addEventListener('change', () => apply());
-  liveList({ resource: 'events', signal, resync: consumeResync(), onStatus: value => status.track('events', value), onData: (next, change) => { items = next.sort((a, b) => eventTime(b) - eventTime(a)); apply(change); syncSelected(change); }, onError: error => view.replaceWith(displayError(error)) });
+  liveList({ resource: 'events', signal, resync: consumeResync(), onStatus: value => status.track('events', value), onData: (next, change) => { items = next.sort((a, b) => eventTime(b) - eventTime(a)); apply(change); }, onError: error => view.replaceWith(displayError(error)) });
   tickAges([view], signal);
   return root;
 }
@@ -1589,7 +1600,7 @@ async function showResource(item, resource, options = {}) {
   // Remember where the details were opened from (a list row is re-created by live updates, so
   // keep its key too) and move the keyboard into the drawer; closing it brings focus back.
   if (opening) { const from = document.activeElement; drawerReturn = from && from !== document.body ? { node: from, key: from.closest?.(RETURN_ROWS)?.dataset.key || '' } : null; }
-  state.selected = selected; $('#drawer').classList.remove('hidden');
+  following.abort(); state.selected = selected; $('#drawer').classList.remove('hidden');
   if (opening) $('#drawer-name').focus({ preventScroll: true });
   $('#drawer-kind').textContent = `${item.kind || resource} · ${item.metadata?.namespace || 'cluster scoped'}`; $('#drawer-name').textContent = selected.name;
   $('#drawer-back').classList.toggle('hidden', !(state.drawerHistory || []).length);
@@ -1600,7 +1611,7 @@ async function showResource(item, resource, options = {}) {
     if (state.selected !== selected) return;
     selected.item = data;
     $('#drawer-kind').textContent = `${data.kind || resource} · ${data.metadata?.namespace || 'cluster scoped'}`;
-    resourceDetails(selected);
+    resourceDetails(selected); followSelected(selected);
   } catch (error) { if (state.selected === selected) $('#drawer-content').replaceChildren(displayError(error, 'Could not load this resource', { retry: () => showResource(item, resource, options) })); }
 }
 let drawerReturn = null;
@@ -1608,7 +1619,7 @@ let drawerReturn = null;
 const RETURN_ROWS = 'tr[data-key], .problem-row[data-key]';
 function closeDrawer({ restoreFocus = false } = {}) {
   const wasOpen = !$('#drawer').classList.contains('hidden');
-  state.selected = null; state.drawerHistory = [];
+  following.abort(); state.selected = null; state.drawerHistory = [];
   $('#drawer').classList.add('hidden'); $('#drawer-back').classList.add('hidden');
   const back = drawerReturn; drawerReturn = null;
   if (!restoreFocus || !wasOpen) return;
@@ -1696,7 +1707,11 @@ function resourceDetails(selected) {
       if (draw && selected.detailTab === 'overview') redraw();
     } catch (error) { if (state.selected === selected) root.replaceChildren(displayError(error, 'Could not load this resource', { retry: () => showResource(selected.item, selected.resource) })); }
   };
-  // Called by live list views when this object changes or disappears in the cluster.
+  // After an action, when no watch tells what became of the object (afterMutation).
+  selected.reread = async () => {
+    try { selected.liveUpdate(await get('/api/resource', targetOf(selected), { signal: AbortSignal.timeout(30000) }), false); } catch (error) { if (error.status === 404) selected.liveUpdate(null, true); }
+  };
+  // Called when this object changes or disappears in the cluster (followSelected).
   let rerender = null;
   selected.liveUpdate = (item, deleted) => {
     if (state.selected !== selected) return;
