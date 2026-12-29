@@ -1,1 +1,13 @@
 /* The page in a small window. Rules here only apply below the sizes they name. */
+
+/* Below 1000 pixels the top bar has no room for words beside the sidebar: Shell and Create keep their
+   icon, their tooltip and their name for screen readers. The breadcrumb gives way first, then the
+   namespace choice. */
+@media (max-width:999px){
+  #breadcrumb{min-width:0}
+  .topbar-actions{flex:0 1 auto;min-width:0}
+  .namespace-control{min-width:0}
+  .namespace-control select{min-width:64px}
+  .topbar-actions .action-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .topbar-actions .compact{padding:5px 8px}
+}
