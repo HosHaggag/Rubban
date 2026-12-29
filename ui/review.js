@@ -10,7 +10,7 @@ const objectLabel = object => `${object.kind} ${object.name} (${object.created ?
 // editor: the textarea. target: { context, namespace }. patch: { resource, name } when the text is a
 // strategic-merge patch (JSON) of that object: only what it names changes, where a manifest puts back
 // every field it holds. confirmText/confirmName feed the production guard (destructive: ask on
-// production clusters). onApplied runs after a successful apply. Returns the node to place under the editor.
+// production clusters). onApplied runs after a successful apply, with the text applied. Returns the node to place under the editor.
 export function reviewBar({ editor, target, patch = null, confirmText, confirmName, onApplied, applyClass = 'primary', destructive = false }) {
   const route = patch ? '/api/patch' : '/api/apply';
   const bodyOf = text => (patch ? { ...target, ...patch, type: 'strategic', patch: JSON.parse(text) } : { ...target, yaml: text });
@@ -66,7 +66,7 @@ export function reviewBar({ editor, target, patch = null, confirmText, confirmNa
       results.replaceChildren(el('pre', { class: 'output', text: response.output }));
       toast('Applied.');
       reviewed = null; applyButton.textContent = 'Apply';
-      onApplied?.();
+      onApplied?.(yaml);
       changed.forEach((ref, index) => hooks.trackRollout?.(ref, { action: ref.created ? 'create' : 'apply', before: before[index] ?? null }));
     } catch (error) { applyButton.disabled = false; throw error; }
   }));

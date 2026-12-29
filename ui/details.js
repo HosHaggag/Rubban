@@ -11,6 +11,7 @@ import { podQueries, namespaceQueries, nodeQueries, pvcQueries, ingressQueries, 
 import { canSnapshot, snapshotButton } from './snapshot.js';
 import { openExpand } from './volume-expand.js';
 import { resizeStatus } from './volumes-core.js';
+import { draftKey, openDraft, dropDraft } from './drafts.js';
 
 const levelBadge = { good: 'good', warn: 'warn', bad: 'bad', done: '', pending: 'warn' };
 const cpuText = value => formatCPU(parseCPU(value));
@@ -514,15 +515,29 @@ function configMapOverview(selected) {
   const editors = new Map();
   const rows = el('div', { class: 'data-editor' });
   const removed = new Set();
+  // What is typed here and not saved: the values changed, the keys added and the keys removed.
+  const draftId = draftKey(selected, 'data'); let draft = null;
+  const keep = () => {
+    const edits = [...editors.values()].map(({ key, area, original }) => ({ key: key(), value: area.value, isNew: original === null, same: original === null ? !key() && !area.value : area.value === original })).filter(edit => !edit.same);
+    draft.keep(edits.length || removed.size ? { edits, removed: [...removed] } : null);
+  };
   const addRow = (key, value, isNew = false) => {
-    const keyNode = isNew ? el('input', { class: 'data-key-input', value: key, placeholder: 'key', 'aria-label': 'Key' }) : el('span', { class: 'data-key mono', text: key });
-    const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, String(value).split('\n').length + 1)), spellcheck: 'false', value: String(value) });
-    const row = el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, keyNode, el('span', { class: 'muted', text: isNew ? 'new' : formatBytes(new TextEncoder().encode(String(value)).length) }), el('span', { class: 'spacer' }), copyButton(() => area.value), button('Remove', () => { if (!isNew) removed.add(key); editors.delete(row); row.remove(); }, 'quiet compact')), area);
+    const keyNode = isNew ? el('input', { class: 'data-key-input', value: key, placeholder: 'key', 'aria-label': 'Key', oninput: keep }) : el('span', { class: 'data-key mono', text: key });
+    const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, String(value).split('\n').length + 1)), spellcheck: 'false', value: String(value), oninput: keep });
+    const row = el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, keyNode, el('span', { class: 'muted', text: isNew ? 'new' : formatBytes(new TextEncoder().encode(String(value)).length) }), el('span', { class: 'spacer' }), copyButton(() => area.value), button('Remove', () => { remove(row, isNew ? null : key); keep(); }, 'quiet compact')), area);
     // Compared with the text as the field gives it back: it turns Windows line ends into plain ones, which is no edit.
     editors.set(row, { key: () => (isNew ? keyNode.value.trim() : key), area, original: isNew ? null : area.value });
     rows.append(row);
   };
-  for (const [key, value] of Object.entries(cm.data || {})) addRow(key, value);
+  const remove = (row, key) => { if (key !== null) removed.add(key); editors.delete(row); row.remove(); };
+  const fill = () => { rows.replaceChildren(); editors.clear(); removed.clear(); for (const [key, value] of Object.entries(cm.data || {})) addRow(key, value); };
+  fill();
+  // Put back over the values the cluster has now: a key that is gone from it is added as a new one.
+  draft = openDraft(draftId, JSON.stringify(cm.data || {}), { discard: fill, put: ({ edits, removed: gone }) => {
+    const rowOf = key => [...editors].find(([, editor]) => editor.original !== null && editor.key() === key);
+    for (const key of gone) { const found = rowOf(key); if (found) remove(found[0], key); }
+    for (const { key, value, isNew } of edits) { const found = isNew ? null : rowOf(key); if (found) found[1].area.value = value; else addRow(key, value, true); }
+  } });
   const save = button('Save changes', task(async () => {
     const data = {};
     for (const { key, area, original } of editors.values()) {
@@ -543,14 +558,14 @@ function configMapOverview(selected) {
     add.disabled = true;
     try {
       const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data } });
-      toast(result.output || 'ConfigMap updated.'); hooks.afterMutation?.();
+      dropDraft(draftId); toast(result.output || 'ConfigMap updated.'); hooks.afterMutation?.();
       await selected.reload?.();
     } finally { for (const field of fields) field.readOnly = false; add.disabled = false; }
   }), 'primary compact');
   const add = button('Add key', () => addRow('', '', true), 'compact');
   const binary = Object.entries(cm.binaryData || {});
   return [
-    section(`Data (${Object.keys(cm.data || {}).length})`, el('div', {}, rows, el('div', { class: 'form-actions' }, add, save))),
+    section(`Data (${Object.keys(cm.data || {}).length})`, el('div', {}, draft.note, rows, el('div', { class: 'form-actions' }, add, save))),
     binary.length ? section(`Binary data (${binary.length})`, simpleTable(binary, [['Key', ([k]) => k], ['Size', ([, v]) => formatBytes(Math.floor((v.length * 3) / 4))]])) : '',
     cm.immutable ? info('This ConfigMap is immutable; its data cannot be changed.', 'warn') : '',
   ];
@@ -573,18 +588,23 @@ function secretOverview(selected) {
   const keys = secret.dataKeys || [];
   const body = el('div', { class: 'data-editor' });
   const certHost = el('div');
-  let data = null;
+  let data = null; const draftId = draftKey(selected, 'data');
   const renderMasked = () => body.replaceChildren(...(keys.length ? keys.map(key => el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, el('span', { class: 'data-key mono', text: key }), el('span', { class: 'masked', text: '••••••••' })))) : [muted('This secret has no data keys.')]));
   renderMasked();
   const renderRevealed = () => {
     const editors = new Map();
-    body.replaceChildren(...Object.entries(data.data).map(([key, value]) => {
+    const rows = Object.entries(data.data).map(([key, value]) => {
       const text = decode(value);
       const binary = /[\u0000-\u0008\u000E-\u001F]/.test(text);
-      const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, text.split('\n').length + 1)), spellcheck: 'false', value: binary ? value : text, readonly: binary ? 'readonly' : undefined });
+      const area = el('textarea', { class: 'editor data-value', rows: Math.min(14, Math.max(2, text.split('\n').length + 1)), spellcheck: 'false', value: binary ? value : text, readonly: binary ? 'readonly' : undefined, oninput: () => keep() });
       if (!binary) editors.set(key, { area, original: area.value }); // not `text`: see the ConfigMap editor
       return el('div', { class: 'data-row' }, el('div', { class: 'data-row-head' }, el('span', { class: 'data-key mono', text: key }), el('span', { class: 'muted', text: binary ? 'binary (base64 shown)' : formatBytes(atob(value || '').length) }), el('span', { class: 'spacer' }), copyButton(() => area.value)), area);
-    }), el('div', { class: 'form-actions' }, button('Hide values', hide, 'compact'), button('Save changes', task(async () => {
+    });
+    // As in the ConfigMap editor: the values typed and not saved are back when the values are shown again.
+    const put = draft => { for (const [key, value] of draft) if (editors.has(key)) editors.get(key).area.value = value; };
+    const draft = openDraft(draftId, selected.item.metadata.resourceVersion, { put, discard: () => put([...editors].map(([key, { original }]) => [key, original])) });
+    const keep = () => { const typed = [...editors].filter(([, { area, original }]) => area.value !== original).map(([key, { area }]) => [key, area.value]); draft.keep(typed.length ? typed : null); };
+    body.replaceChildren(draft.note, ...rows, el('div', { class: 'form-actions' }, button('Hide values', hide, 'compact'), button('Save changes', task(async () => {
       const patch = {};
       for (const [key, { area, original }] of editors) if (area.value !== original) patch[key] = encode(area.value);
       if (!Object.keys(patch).length) { toast('No changes to save.'); return; }
@@ -594,7 +614,7 @@ function secretOverview(selected) {
       for (const { area } of editors.values()) area.readOnly = true;
       try {
         const result = await post('/api/patch', { ...targetOf(selected), type: 'merge', patch: { data: patch } });
-        toast(result.output || 'Secret updated.'); hooks.afterMutation?.();
+        dropDraft(draftId); toast(result.output || 'Secret updated.'); hooks.afterMutation?.();
         await selected.reload?.({ draw: false });
         if (data) await reveal().catch(error => { hide(); throw error; });
         if (keyboard) body.querySelector('button.primary')?.focus({ preventScroll: true });

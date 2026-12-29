@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { installFakeBrowser } from './fake-dom.mjs';
 
 const browser = installFakeBrowser();
-const { state, $ } = await import('./kit.js');
+const { state, $, el } = await import('./kit.js');
 const { kindOverview } = await import('./details.js');
 
 const textOf = node => node.textContent || node.children.map(textOf).join('');
@@ -22,9 +22,10 @@ function merge(into, patch) {
 
 // The details of one object of a cluster that applies merge patches, and refuses one that names an
 // older version, as the API server does. `between` runs after every read, for somebody else's write.
+let made = 0;
 function details(resource, object) {
   state.context = 'dev';
-  const cluster = { object: merge(object, { metadata: { resourceVersion: '1' } }), between: null };
+  const cluster = { object: merge(object, { metadata: { uid: `uid-${++made}`, resourceVersion: '1' } }), between: null };
   cluster.write = patch => { merge(cluster.object, patch); cluster.object.metadata.resourceVersion = String(Number(cluster.object.metadata.resourceVersion) + 1); };
   browser.respondWith(({ path, body }) => {
     if (path === '/api/resource') { const answer = copy(cluster.object); cluster.between?.(); return answer; }
@@ -43,7 +44,7 @@ function details(resource, object) {
   // What app.js does: the object read again and drawn again.
   selected.reload = async ({ draw = true } = {}) => { selected.item = copy(cluster.object); if (draw) view.root = kindOverview(selected); };
   const click = async (label, root = view.root) => { [...root.walk()].find(node => node.tagName === 'BUTTON' && textOf(node) === label).dispatch('click'); await settle(); };
-  return { cluster, view, click };
+  return { cluster, view, click, reopen: () => selected.reload() };
 }
 
 const user = name => ({ kind: 'User', name, apiGroup: 'rbac.authorization.k8s.io' });
@@ -103,9 +104,12 @@ function editor(resource, object) {
   const area = node => [...node.walk()].find(part => part.tagName === 'TEXTAREA');
   return { ...page,
     data: () => page.cluster.object.data,
-    type: (key, value) => { area(row(key)).value = value; },
+    type: (key, value) => { area(row(key)).value = value; area(row(key)).dispatch('input'); },
     remove: key => page.click('Remove', row(key)),
-    add: async (key, value) => { await page.click('Add key'); const fresh = nodes().at(-1); [...fresh.walk()].find(part => part.tagName === 'INPUT').value = key; area(fresh).value = value; },
+    add: async (key, value) => { await page.click('Add key'); const fresh = nodes().at(-1); [...fresh.walk()].find(part => part.tagName === 'INPUT').value = key; area(fresh).value = value; area(fresh).dispatch('input'); },
+    // The details closed, or another tab of them looked at, and opened again.
+    reopen: async () => { page.view.root = el('div'); await settle(); await page.reopen(); },
+    note: () => textOf([...page.view.root.walk()].find(node => node.className === 'draft-note')),
     rows: () => Object.fromEntries(nodes().map(node => [keyOf(node), area(node).value])),
   };
 }
@@ -177,4 +181,39 @@ test('a value with Windows line ends that nobody touched is not written back wit
   await secret.click('Reveal values');
   secret.type('mode', 'slow'); await secret.click('Save changes');
   assert.equal(atob(secret.data().script), script);
+});
+
+test('what was typed into a ConfigMap is back when its details are opened again, until it is saved or discarded', async () => {
+  const page = configMap({ LOG_LEVEL: 'info', MODE: 'fast', OLD: 'x' });
+  page.type('LOG_LEVEL', 'debug'); await page.add('TEMP_FLAG', 'on'); await page.remove('OLD');
+  await page.reopen();
+  assert.deepEqual(page.rows(), { LOG_LEVEL: 'debug', MODE: 'fast', TEMP_FLAG: 'on' });
+  assert.equal(page.note(), 'Your unsaved edit is back.Discard');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'info', MODE: 'fast', OLD: 'x' }, 'nothing is written by that');
+  page.cluster.write({ data: { MODE: 'slow' } });
+  await page.reopen();
+  assert.deepEqual(page.rows(), { LOG_LEVEL: 'debug', MODE: 'slow', TEMP_FLAG: 'on' }, "somebody else's change is not undone");
+  assert.match(page.note(), /has changed in the cluster/);
+  await page.click('Save changes');
+  assert.deepEqual(page.data(), { LOG_LEVEL: 'debug', MODE: 'slow', TEMP_FLAG: 'on' });
+  assert.equal(page.note(), '', 'saved: no draft any more');
+  page.type('MODE', 'slower'); await page.reopen(); await page.click('Discard');
+  assert.deepEqual(page.rows(), page.data());
+  await page.reopen();
+  assert.equal(page.note(), '');
+  page.type('MODE', 'slower'); page.type('MODE', 'slow'); await page.reopen();
+  assert.equal(page.note(), '', 'typed back by hand');
+});
+
+test('a Secret value typed and not saved is back once the values are revealed again', async () => {
+  const page = editor('secrets', { kind: 'Secret', metadata: { name: 'login', namespace: 'shop' }, dataKeys: ['user', 'password'], data: { user: btoa('app'), password: btoa('old') } });
+  await page.click('Reveal values'); page.type('password', 'new');
+  await page.click('Hide values'); await page.click('Reveal values');
+  assert.deepEqual(page.rows(), { user: 'app', password: 'new' });
+  await page.reopen(); await page.click('Reveal values');
+  assert.deepEqual(page.rows(), { user: 'app', password: 'new' });
+  await page.click('Discard');
+  assert.deepEqual(page.rows(), { user: 'app', password: 'old' });
+  await page.reopen(); await page.click('Reveal values');
+  assert.equal(page.note(), '');
 });
