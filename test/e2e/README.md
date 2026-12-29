@@ -70,6 +70,11 @@ dark theme:
   answers through its local port, and when the fake server drops every session the forward comes
   back by itself on the same local port. The fake server speaks exec and attach over WebSocket
   (`v5.channel.k8s.io`) and port-forward as SPDY/3.1 inside a WebSocket, as kubectl 1.31 and later do;
+- embedded consoles (`consoles`), against the fake server's stand-in for RabbitMQ's (`-consoles`): with a
+  half-written message on a deep page, another view, tab or namespace and every Refresh leave the same
+  document on screen; off screen it asks for nothing; a reload of Rubban, a restart of it on the same
+  data folder and a lost port forward bring it back at its place, still signed in; signing out of one
+  console leaves the other alone; and no request ever carries a password in its address;
 - the editors in the details (`editors`): a RoleBinding's subjects removed and added one after the other,
   with somebody else's change in between, and the data of a ConfigMap and a Secret changed, changed back,
   removed and added again, read back from the fake API server after every step;
@@ -130,7 +135,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | File | What it does |
 |---|---|
 | `run.mjs` | Entry point: starts the stack, runs the phases, prints failures. |
-| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus`) and `rubban web`, isolated. |
+| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus -consoles`) and `rubban web`, isolated; `restartRubban()` starts Rubban again on the same data folder. |
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
@@ -142,6 +147,8 @@ interrupted) it stops the processes it started, with their children, and removes
 | `sessions.mjs` | A pod shell from the dock and a port forward that comes back after the connection drops. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
+| `scenarios/consoles.mjs` | Embedded consoles stay as they were left, and come back at their place when they were lost. |
+| `frames.mjs` | Looks into the frame of a console, which runs in a process of its own. |
 | `scenarios/reconnect.mjs` | A cluster opened before it can be reached comes back whole, with Try again and by itself. |
 | `scenarios/details.mjs` | Details opened by links: a missing object says so whatever its name is, Try again asks for it again, and they follow what is done to their object. |
 | `scenarios/keyboard.mjs` | The / key goes to the sidebar's filter, also when the sidebar is folded away. |

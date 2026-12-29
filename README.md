@@ -447,6 +447,7 @@ This folder holds:
 - `port`: the loopback port of the last launch, used again when it is free. Nothing depends on it: on another port Rubban starts with the same tabs and settings;
 - `update-state.json` and `updates/`: the last update check and downloaded updates;
 - `window.json`: the size and place of the desktop window, and whether it was maximized;
+- `consoles.json`: the loopback port of each embedded console, so that it has the same address, and with it its own login and settings, after a restart;
 - `connection.json`: the local API address and token, written while Rubban runs, for the MCP bridge;
 - `kubeconfigs/`: private copies of kubeconfigs you imported (mode 0600), one file each plus `index.json`;
 - `logs/rubban.log`: errors and start-up problems as JSON lines (rotated at 5 MB, three old files kept). Open its folder with **Settings › Help › Open log folder** (on macOS also **Help › Open log folder** in the menu bar).
@@ -468,8 +469,9 @@ Rubban never writes to your own kubeconfig; imported kubeconfigs are separate co
 | CPU and memory show `—` everywhere | metrics-server is missing or not ready. `kubectl top nodes` shows the same problem. |
 | One node shows **no data** | metrics-server could not scrape that node, and Rubban could not read the kubelet either. Hover the cell for the reason. Usually you lack `nodes/proxy` permission, or that node's kubelet is unhealthy. Totals then cover the nodes that reported. |
 | Metrics tabs are empty | No Prometheus was found. Pick the service in **Settings › Metrics**, or check `services/proxy` permission. |
-| RabbitMQ: "Could not open the management console" | Check that the management plugin is enabled (port 15672), that you have `pods/portforward` permission, and that a RabbitMQ pod is Ready. Press **Try again**. |
-| RabbitMQ: the console asks for a login | The initial login could not be read (see the message under the login bar), or the user was changed after install. Sign in with the right credentials. |
+| RabbitMQ: "Could not open the RabbitMQ console" | Check that the management plugin is enabled (port 15672), that you have `pods/portforward` permission, and that a RabbitMQ pod is Ready. Press **Try again**. |
+| RabbitMQ: the console asks for a login | The row above the console says why. "Could not be read" names what you may not read; "refused the login" means the user was changed after install. Put it right and press **Reload console**, or sign in by hand. |
+| A console says "Reconnecting" or "Waiting for …" | Its port forward was lost. Rubban starts it again by itself, and the console goes on where it was. **Network › Port Forwarding** shows the error meanwhile. |
 | macOS: "Rubban is damaged" / "can't be opened" / "killed" | Run `Install-Rubban.command` again, or the three commands in [3.2](#32-install-rubban). |
 | Windows: "Windows protected your PC" | Choose **More info**, then **Run anyway**. Rubban is not code-signed. |
 | The terminal says "command-pipe fallback" | A pseudo-terminal could not be created. Full-screen programs (vim, top) will not work there. On Windows this needs Windows 10 version 1809 or later; otherwise you set `RUBBAN_DISABLE_PTY=1` deliberately. |
@@ -508,11 +510,11 @@ The bridge offers four tools, all read-only: `list_contexts`, `list_resources` (
 
 ## 10. Security model
 
-- **Local only.** The backend listens only on `127.0.0.1`, behind a random 256-bit token, and checks `Host` and `Origin`; requests that a page of another site makes from inside it (a script or image tag, a fetch) are refused even without an `Origin`, and so are they on the RabbitMQ console's port. Each cluster gets its own `kubectl proxy`, also on `127.0.0.1`, under a random path.
+- **Local only.** The backend listens only on `127.0.0.1`, behind a random 256-bit token, and checks `Host` and `Origin`; requests that a page of another site makes from inside it (a script or image tag, a fetch) are refused even without an `Origin`, and so are they on the ports of embedded consoles. Each cluster gets its own `kubectl proxy`, also on `127.0.0.1`, under a random path.
 - **Secrets.** Lists, watches and object reads never carry Secret values; you see key names only. Values are fetched one Secret at a time when you press **Reveal**.
 - **Actions.** Actions execute directly when selected or when their form is submitted, without confirmation prompts. kubectl and helm run without a shell, and their arguments are validated.
 - **Cluster terminals.** A cluster-scoped terminal gets a kubeconfig with only that context, deleted when the terminal closes.
-- **RabbitMQ console.** It runs on its own loopback port, a different origin from Rubban, so it cannot read Rubban's token or window. The login is handed to it with a message addressed to that origin only, never in a URL.
+- **Embedded consoles** (RabbitMQ). Each runs on its own loopback port, a different origin from Rubban, so it cannot read Rubban's token or window, and only Rubban's window can show it. Another site, or the page of another console, cannot send it requests, and each console sees only its own cookies. When a console shows its sign-in form, a script that Rubban adds to its page asks that port for the login, with a random token only this page is given, and fills the form: the login is read from the Secret at that moment, is never in an address, and is not kept by Rubban. A program on this computer that speaks to the port as that page does gets the same answers. The port is kept in `consoles.json`, so that the login and settings a console keeps in the browser are found again after a restart. A console belongs to the cluster it was opened on: when its context name points elsewhere, it is neither reconnected nor signed in there.
 - **No telemetry.** Rubban contacts only your clusters and the services you open.
 
 ---
