@@ -288,6 +288,25 @@ at most once a second and remember each object's health. After: Topology 258 / 1
 under 200 ms per 5 s. The next item on any of these views is under 10 % of the time, which is
 where this round stopped.
 
+### Memory over a session
+
+The heaps above are of a page just opened. Every 15 seconds the page also keeps what metrics.k8s.io
+reported, an hour of it for the charts of a cluster without Prometheus (`ui/usage.js`) and twelve
+hours of CPU for Rightsizing (`createSampleStore` in `ui/rightsizing-core.js`). Keeping each answer as
+it was parsed, a Map and an object per pod and container, 240 times over, was most of the page's memory.
+Both now hold numbers in typed arrays, eight bytes per container and refresh for the charts and four
+for Rightsizing, and a pod or cluster that is gone leaves with its last sample.
+
+| Usage history after an hour (240 refreshes) | before | after |
+|---|---|---|
+| Node, `usage.js` alone, 2,000 pods of two containers | 265 MB | 11 MB |
+| Node, `usage.js` alone, 10,000 pods of two containers | 1,360 MB | 50 MB |
+| Browser, the whole page with the Pods view open, 3,700 pods of one container | 223 MB | 34 MB |
+
+In the browser, read the heap after a forced collection (`HeapProfiler.collectGarbage`, then
+`Runtime.getHeapUsage`: `usedSize` plus `backingStorageSize`, where typed arrays are counted) and drive
+the refreshes at once with `hooks.usage.refresh()` from `kit.js`.
+
 ### Where the cold first load at 10,000 pods goes
 
 Measured end to end on the machine above (`fakeapi -pods 10000 -namespaces 20 -churn 100`, a fresh
