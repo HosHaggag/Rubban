@@ -27,6 +27,7 @@ const (
 	defaultFlushInterval = 150 * time.Millisecond
 	defaultMaxBackoff    = 30 * time.Second
 	defaultSettled       = 10 * time.Second
+	defaultWatchRetry    = 5 * time.Minute
 	shortWatch           = time.Second // a watch that ends sooner without an event did not work (client-go's rule)
 )
 
@@ -105,6 +106,7 @@ func (o *omap[V]) values() []V {
 type timings struct {
 	StreamIdle, Linger, Poll, Flush, MaxBackoff time.Duration
 	Settled                                     time.Duration // a stream open this long has recovered
+	WatchRetry                                  time.Duration // how often a list polled after a 403 tries its watch again
 }
 
 func (t timings) withDefaults() timings {
@@ -119,6 +121,7 @@ func (t timings) withDefaults() timings {
 	def(&t.Flush, defaultFlushInterval)
 	def(&t.MaxBackoff, defaultMaxBackoff)
 	def(&t.Settled, defaultSettled)
+	def(&t.WatchRetry, defaultWatchRetry)
 	return t
 }
 
@@ -211,7 +214,10 @@ type ResourceWatch struct {
 	epoch uint64
 	// goneStreak counts 410s since the watch last delivered an event: the first one lists again at
 	// once, a second in a row backs off like any other failure.
-	goneStreak     int
+	goneStreak int
+	// refused: the last request was answered with 401. kubectl proxy gets a new token for the next one.
+	refused        bool
+	polledSince    time.Time // when the watch was last refused with 403
 	pendingUpserts *omap[Object]
 	pendingDeletes *omap[struct{}]
 	flushTimer     *time.Timer
@@ -327,7 +333,10 @@ func (w *ResourceWatch) forget() {
 	w.resourceVersion = ""
 	w.pendingUpserts.clear()
 	w.pendingDeletes.clear()
-	w.attempt, w.goneStreak = 0, 0
+	w.attempt, w.goneStreak, w.refused = 0, 0, false
+	if w.target.hasVerb("watch") {
+		w.mode = "watch"
+	}
 	w.setStatus("connecting", "The kubeconfig behind this context changed. Reading the list again…", 0)
 	w.emit(func(l Listener) {
 		if ml, ok := l.(MovedListener); ok {
@@ -435,17 +444,18 @@ func (w *ResourceWatch) loop() {
 			// hammer it, so this is a failure like any other, with backoff and a status that says so.
 		}
 		if e.WatchForbidden && w.mode != "poll" {
-			w.mode = "poll"
+			w.mode, w.polledSince = "poll", time.Now()
 			w.mu.Unlock()
 			continue
 		}
-		if e.Fatal {
+		if e.Fatal || (e.Unauthorized && w.refused) {
 			w.setStatus("error", e.Message, 0)
 			w.emit(func(l Listener) { l.Fatal(e) })
 			w.mu.Unlock()
 			w.stop()
 			return
 		}
+		w.refused = e.Unauthorized
 		w.attempt++
 		attempt := w.attempt
 		if attempt >= 3 {
@@ -505,6 +515,11 @@ func (w *ResourceWatch) cycle() (err error) {
 	w.mu.Unlock()
 	if poll {
 		w.pause(w.tm.Poll)
+		w.mu.Lock()
+		if w.target.hasVerb("watch") && time.Since(w.polledSince) >= w.tm.WatchRetry {
+			w.mode = "watch" // from the version just listed; another 403 goes back to polling
+		}
+		w.mu.Unlock()
 	} else if err = w.watch(lease); err != nil {
 		return err
 	}
@@ -541,7 +556,9 @@ func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 		if err != nil {
 			if e, ok := asError(err); ok {
 				switch e.KubeStatus {
-				case 401, 403, 404:
+				case 401:
+					e.Unauthorized = true
+				case 403, 404:
 					e.Fatal = true
 				case 410:
 					e.Gone = true
@@ -595,7 +612,7 @@ func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 		return errStaleList
 	}
 	w.resourceVersion = resourceVersion
-	w.resyncRequested = false
+	w.resyncRequested, w.refused = false, false
 	if !w.synced {
 		w.items = items
 		w.synced = true
@@ -711,13 +728,16 @@ func (w *ResourceWatch) watch(lease *Lease) error {
 			e.Gone = true
 		case 403:
 			e.WatchForbidden = true
-		case 401, 404:
+		case 401:
+			e.Unauthorized = true
+		case 404:
 			e.Fatal = true
 		}
 		return e
 	}
 	w.mu.Lock()
 	w.setStatus("live", "Receiving live updates", 0)
+	w.refused = false
 	settled := w.tm.Settled
 	w.mu.Unlock()
 	opened := time.Now()

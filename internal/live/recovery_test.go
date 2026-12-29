@@ -301,3 +301,51 @@ func TestPagesOfAListFromBeforeForgetAreNotShown(t *testing.T) {
 		t.Fatalf("%d pages shown, one of them after the context moved", n)
 	}
 }
+
+// kubectl proxy answers with the 401 of the API server and gets a new token for the next request: a
+// token refused once must not end a view. Refused twice in a row, the user has to sign in.
+func TestAViewOutlivesATokenRefusedOnce(t *testing.T) {
+	for refusals, survives := range map[int]bool{1: true, 2: false} {
+		h := newHarness(t, nil)
+		h.api.Put("ADDED", configMap("a"))
+		rec, unsub := h.watch("configmaps", "default", WatchOptions{})
+		defer unsub()
+		_, pos := rec.next(t, 0, isState("live"))
+		waitFor(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+		h.api.SetFail("configmaps", 401, refusals)
+		h.api.DropWatches()
+		if !survives {
+			fatal, _ := rec.next(t, pos, isKind("fatal"))
+			if e, _ := asError(fatal.err); e == nil || e.Status != 401 {
+				t.Fatalf("fatal %v", fatal.err)
+			}
+			continue
+		}
+		_, pos = rec.next(t, pos, isState("reconnecting"))
+		_, pos = rec.next(t, pos, isState("live"))
+		h.api.Put("ADDED", configMap("later"))
+		rec.next(t, pos, isKind("changes"))
+	}
+}
+
+// A watch refused with 403 is polled, and tried again now and then: the permission may have been
+// missing for a moment only. The list goes on as it was while the answer stays 403.
+func TestAPolledListTriesTheWatchAgain(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.PollInterval = 20 * time.Millisecond })
+	h.live.tm.WatchRetry = 100 * time.Millisecond
+	h.api.ForbidWatch("configmaps", true)
+	h.api.Put("ADDED", configMap("a"))
+	rec, unsub := h.watch("configmaps", "default", WatchOptions{})
+	defer unsub()
+	_, pos := rec.next(t, 0, isState("polling"))
+	watches := func() int { return h.api.Count(func(r string) bool { return strings.Contains(r, "configmaps?watch=1") }) }
+	waitFor(t, "a second try", func() bool { return watches() >= 3 })
+	for _, e := range rec.snapshot()[pos:] {
+		if e.kind == "status" || e.kind == "fatal" {
+			t.Fatalf("a refused try shows: %+v", e)
+		}
+	}
+	h.api.ForbidWatch("configmaps", false)
+	rec.next(t, pos, isState("live"))
+	waitFor(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+}
