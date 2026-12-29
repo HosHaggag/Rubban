@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -192,16 +194,16 @@ func embedRefusal(r *http.Request, readOnly bool, paths []string) string {
 
 // embedInjectBridge puts the bridge in front of every script of the page: it has to be there before
 // the first of them reads a cookie.
-func embedInjectBridge(html []byte) []byte {
+func embedInjectBridge(page []byte) []byte {
 	at := 0
 	for _, start := range embedPageStartREs {
-		if loc := start.FindIndex(html); loc != nil {
+		if loc := start.FindIndex(page); loc != nil {
 			at = loc[1]
 			break
 		}
 	}
 	tag := `<script src="` + embedBridgePath + `"></script>`
-	return slices.Concat(html[:at], []byte(tag), html[at:])
+	return slices.Concat(page[:at], []byte(tag), page[at:])
 }
 
 // embedIsPage reports whether the browser loads the response as a page of its own (as far as it says
@@ -232,6 +234,10 @@ type embedProxyOptions struct {
 	// readOnly and paths bound what is passed on (ConsoleSpec).
 	readOnly bool
 	paths    []string
+	// stalled is told the local port of a tunnel that takes requests and answers none.
+	stalled func(port int)
+	// name is what the page that stands in for the console says it waits for.
+	name string
 	// log receives one line per failed request.
 	log func(message string)
 }
@@ -243,6 +249,10 @@ type embedProxy struct {
 	srv        *http.Server
 	transport  *http.Transport
 	lostAt     atomic.Int64 // when the tunnel last failed a request (Unix milliseconds), 0 for never
+
+	loadsMu sync.Mutex
+	loaded  string // the address the console's page was last loaded at, and when, for its loops
+	loads   []time.Time
 }
 
 func newEmbedProxy(opts embedProxyOptions) (*embedProxy, error) {
@@ -431,28 +441,108 @@ func (p *embedProxy) probe(ctx context.Context, port int) error {
 	return res.Body.Close()
 }
 
+// fail answers a request the tunnel did not answer: 503, which a page takes for "try again" (the
+// RabbitMQ console goes on asking after a 503 and never again after a 502). Where the browser loads a
+// page it gets one of Rubban's own, which loads the console as soon as it answers.
 func (p *embedProxy) fail(w *embedWriter, r *http.Request, err error) {
-	if r.Context().Err() == nil {
-		p.lostAt.Store(time.Now().UnixMilli())
-	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	if p.opts.log != nil {
-		p.opts.log(fmt.Sprintf("Console request %s %s failed: %s", r.Method, r.RequestURI, err.Error()))
+	reason := "The port forward is not answering: " + err.Error()
+	var moved consoleMoved
+	if errors.As(err, &moved) {
+		reason = moved.text
+	}
+	if r.Context().Err() == nil { // else the page went away: nothing failed
+		p.lostAt.Store(time.Now().UnixMilli())
+		if p.opts.log != nil {
+			// Without the query: a console may put anything there.
+			p.opts.log(fmt.Sprintf("Console request %s %s failed: %s", r.Method, r.URL.EscapedPath(), err.Error()))
+		}
 	}
 	if w.started {
 		panic(http.ErrAbortHandler)
 	}
-	w.Header().Set("Content-Type", "text/plain")
-	w.WriteHeader(502)
-	_, _ = w.Write([]byte("The port forward is not answering: " + err.Error()))
+	if embedLoadsPage(r) {
+		p.serveWaiting(w, r, reason)
+		return
+	}
+	w.Header().Set("Retry-After", "2")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(reason))
+}
+
+// embedLoadsPage reports whether the browser is loading a page, so that a page can be the answer.
+// Where it does not say, what it accepts tells.
+func embedLoadsPage(r *http.Request) bool {
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" {
+		return dest == "document" || dest == "iframe"
+	}
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// embedWaitingPage stands in for the console's page while the console does not answer. The bridge in
+// it asks for the console every two seconds and loads the same address again when it is back. It is
+// not one of Rubban's pages, so its colours are the system's, light or dark.
+const embedWaitingPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Waiting for @NAME@</title>
+<script src="` + embedBridgePath + `" data-waiting="@AGAIN@"></script>
+<style>:root{color-scheme:light dark}body{font:13px/1.5 system-ui,sans-serif;margin:24px;max-width:720px;background:Canvas;color:CanvasText}p{margin:0 0 6px}</style></head>
+<body><p><b>Waiting for @NAME@…</b></p><p>@REASON@</p></body></html>
+`
+
+func (p *embedProxy) serveWaiting(w *embedWriter, r *http.Request, reason string) {
+	name := p.opts.name
+	if name == "" {
+		name = "the console"
+	}
+	// A posted form is not posted again: its address is loaded instead.
+	again := "reload"
+	if r.Method != http.MethodGet {
+		again = "load"
+	}
+	page := strings.NewReplacer("@NAME@", html.EscapeString(name), "@AGAIN@", again, "@REASON@", html.EscapeString(reason)).Replace(embedWaitingPage)
+	h := w.Header()
+	h.Set("Retry-After", "2")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors "+strings.Join(p.opts.parentOrigins, " "))
+	h.Set("Content-Length", strconv.Itoa(len(page)))
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write([]byte(page))
+	}
+}
+
+const (
+	embedLoadLimit = 6
+	embedLoadTime  = 10 * time.Second
+)
+
+// loop reports whether the console's page keeps loading itself again (RabbitMQ's does while its
+// version check gets an error): one address more than embedLoadLimit times in embedLoadTime.
+func (p *embedProxy) loop(address string) bool {
+	p.loadsMu.Lock()
+	defer p.loadsMu.Unlock()
+	now := time.Now()
+	if address != p.loaded {
+		p.loaded, p.loads = address, nil
+	}
+	p.loads = slices.DeleteFunc(p.loads, func(at time.Time) bool { return now.Sub(at) > embedLoadTime })
+	if len(p.loads) >= embedLoadLimit {
+		return true
+	}
+	p.loads = append(p.loads, now)
+	return false
 }
 
 // forward sends the request upstream with its path untouched. A request without a body is sent once
 // more, over a fresh connection to whatever target names by then, when nothing answered at all: a
-// kept-alive socket the console closed just now, or a forward that died.
+// kept-alive socket the console closed just now, or a forward that died. When it only took too long,
+// the console is asked for anything at all first: a tunnel that answers nothing is replaced.
 func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 	idempotent := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if !strings.HasPrefix(r.RequestURI, "/") {
@@ -460,6 +550,10 @@ func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 		return
 	}
 	pathPart, query, hasQuery := strings.Cut(r.RequestURI, "?")
+	if r.Method == http.MethodGet && embedLoadsPage(r) && p.loop(r.RequestURI) {
+		p.serveWaiting(w, r, "The console keeps loading its page again. Rubban slows it down.")
+		return
+	}
 	header := r.Header.Clone()
 	for _, name := range embedHopHeaders {
 		header.Del(name)
@@ -491,15 +585,27 @@ func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 			out.ContentLength = r.ContentLength
 		}
 		resp, err := p.transport.RoundTrip(out)
-		if err != nil {
-			if idempotent && attempt == 0 && !w.started && r.Context().Err() == nil {
-				continue
-			}
+		if err == nil {
+			p.respond(w, r, resp)
+			return
+		}
+		ctx := r.Context()
+		var late net.Error
+		if p.opts.stalled != nil && ctx.Err() == nil && errors.As(err, &late) && late.Timeout() && p.probe(ctx, port) != nil {
+			p.opts.stalled(port)
+		}
+		if !idempotent || attempt > 0 || ctx.Err() != nil {
 			p.fail(w, r, err)
 			return
 		}
-		p.respond(w, r, resp)
-		return
+		var dial *net.OpError
+		if errors.As(err, &dial) && dial.Op == "dial" {
+			// Nobody listens there any more: the news that kubectl ended is a moment behind.
+			select {
+			case <-time.After(150 * time.Millisecond):
+			case <-ctx.Done():
+			}
+		}
 	}
 }
 

@@ -544,7 +544,7 @@ func TestConcurrentConsoleOpensShareOneKubectl(t *testing.T) {
 			<-start
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_, _ = s.ready(ctx, spec)
+			_, _ = s.ready(ctx, spec, nil)
 		}()
 	}
 	close(start)

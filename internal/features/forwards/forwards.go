@@ -1,5 +1,6 @@
 // Package forwards runs `kubectl port-forward` children and the embedded consoles in front of
-// them: GET/POST/DELETE /api/forwards and the console proxy used by the RabbitMQ feature.
+// them: GET/POST/DELETE /api/forwards, DELETE /api/consoles/<port>, and OpenEmbedded for the features
+// that show a console.
 package forwards
 
 import (
@@ -93,17 +94,22 @@ func fwdBackoff(failures int) time.Duration {
 }
 
 type fwdState struct {
-	b       Backend
-	mu      sync.Mutex
-	list    []*portForward
-	console map[string]*fwdConsole
-	closed  bool
-	quit    chan struct{} // closed by shutdown: ends the waits of held forwards
+	b        Backend
+	mu       sync.Mutex
+	list     []*portForward
+	consoles []*fwdConsole
+	opening  []*consoleOpening
+	closed   bool
+	quit     chan struct{} // closed by shutdown: ends the waits of held forwards and consoles
 	// spawn replaces process spawning (tests); nil uses the real kubectl.
 	spawn server.ChildSpawner
 	// backoff and portFree replace the restart delay and the local-port probe (tests).
 	backoff  func(failures int) time.Duration
 	portFree func(port int) bool
+	// consolePause and consoleWait replace the pause after a console's failed start and the time a
+	// request waits for it (tests).
+	consolePause func(failures int) time.Duration
+	consoleWait  time.Duration
 
 	persistMu sync.Mutex // serialises writes of forwards.json; taken before mu
 }
@@ -119,7 +125,7 @@ func stateOf(b Backend) *fwdState {
 	if v, ok := fwdStates.Load(b); ok {
 		return v.(*fwdState)
 	}
-	s := &fwdState{b: b, console: map[string]*fwdConsole{}, quit: make(chan struct{})}
+	s := &fwdState{b: b, quit: make(chan struct{})}
 	if actual, loaded := fwdStates.LoadOrStore(b, s); loaded {
 		return actual.(*fwdState)
 	}
@@ -136,8 +142,8 @@ func (s *fwdState) shutdown() {
 	}
 	s.closed = true
 	forwards := s.list
-	consoles := s.console
-	s.list, s.console = nil, map[string]*fwdConsole{}
+	consoles := s.consoles
+	s.list, s.consoles = nil, nil
 	for _, f := range forwards {
 		f.status, f.retrying = "stopped", false
 		if f.timer != nil {
@@ -202,8 +208,8 @@ func (s *fwdState) viewLocked(f *portForward) fwdView {
 			v.ServerChanged = now != "" && now != f.server
 		}
 	}
-	for _, c := range s.console {
-		if c.forward.id == f.id {
+	for _, c := range s.consoles {
+		if c.forward == f {
 			v.EmbedPort = c.embed.port
 			break
 		}
@@ -255,12 +261,13 @@ func forwardArgs(spec Spec, localPort int) []string {
 // read from its output. keep marks a forward the user created: it survives kubectl dying and a restart
 // of Rubban.
 func (s *fwdState) start(spec Spec, localPort int, keep bool) (*portForward, error) {
-	return s.startOrReuse(spec, localPort, keep, false)
+	return s.startOrReuse(spec, localPort, keep, false, nil)
 }
 
 // startOrReuse is start; with reuse, a live forward to the same target is returned instead of a new
-// one, checked under the same lock as the start so concurrent callers share one kubectl.
-func (s *fwdState) startOrReuse(spec Spec, localPort int, keep, reuse bool) (*portForward, error) {
+// one, checked under the same lock as the start so concurrent callers share one kubectl. Never avoid,
+// and never one that is still connected to the cluster the context's name meant before.
+func (s *fwdState) startOrReuse(spec Spec, localPort int, keep, reuse bool, avoid *portForward) (*portForward, error) {
 	b := s.b
 	if b.IsClosed() {
 		return nil, apierr.New("Backend is closed", 503)
@@ -277,7 +284,7 @@ func (s *fwdState) startOrReuse(spec Spec, localPort int, keep, reuse bool) (*po
 	}
 	if reuse {
 		for _, item := range s.list {
-			if item.spec == spec && item.active() {
+			if item.spec == spec && item.active() && item != avoid && (item.server == f.server || item.server == "" || f.server == "") {
 				return item, nil
 			}
 		}
@@ -391,6 +398,7 @@ func (s *fwdState) exited(f *portForward, gen int, code int) {
 	}
 	if code == 0 {
 		f.status = "stopped"
+		s.lostLocked(f)
 		return
 	}
 	f.status = "error"
@@ -400,6 +408,7 @@ func (s *fwdState) exited(f *portForward, gen int, code int) {
 	}
 	f.lastError = lastLine(f.err)
 	s.failedLocked(f)
+	s.lostLocked(f)
 }
 
 // failedLocked schedules the next restart of a kept forward, or gives up after fwdMaxFailures
@@ -540,7 +549,7 @@ func (s *fwdState) stop(ctx context.Context, id string) error {
 	if child != nil {
 		child.Kill()
 	}
-	s.closeConsoleOf(id)
+	s.closeConsolesOf(id)
 	s.persist()
 	// Answer after kubectl has released the local port, so a restart can reuse it.
 	timer := time.NewTimer(3 * time.Second)
@@ -723,9 +732,10 @@ func (s *fwdState) statusOf(f *portForward) string {
 	return f.status
 }
 
-// ready returns a ready forward for the target: an existing live one, or a new kubectl started now.
-func (s *fwdState) ready(ctx context.Context, spec Spec) (*portForward, error) {
-	f, err := s.startOrReuse(spec, 0, false, true)
+// ready returns a ready forward for the target: an existing live one (but never avoid), or a new
+// kubectl started now.
+func (s *fwdState) ready(ctx context.Context, spec Spec, avoid *portForward) (*portForward, error) {
+	f, err := s.startOrReuse(spec, 0, false, true, avoid)
 	if err != nil {
 		return nil, err
 	}
@@ -777,6 +787,12 @@ func init() {
 				return nil, 0, true, err
 			}
 			return kobj.Obj{"ok": true}, 200, true, nil
+		case q.Method == "DELETE" && strings.HasPrefix(q.Route, "/api/consoles/"):
+			port, err := validate.Integer(strings.TrimPrefix(q.Route, "/api/consoles/"), "port", 1, 65535, nil)
+			if err == nil {
+				err = stateOf(b).closeConsole(int(port))
+			}
+			return kobj.Obj{"ok": true}, 200, true, err
 		}
 		return nil, 0, false, nil
 	})

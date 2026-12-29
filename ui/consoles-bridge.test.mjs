@@ -34,11 +34,11 @@ function open(w, page = {}, settings = {}) {
   const user = field(''); const password = field('');
   const status = { textContent: page.status || '' };
   const logout = { contains: node => node === logout };
-  const location = { ancestorOrigins: [RUBBAN], origin: ORIGIN, replaced: [], replace(to) { this.replaced.push(to); }, set at(path) { const url = new URL(path, ORIGIN); Object.assign(this, { pathname: url.pathname, search: url.search, hash: url.hash }); } };
+  const location = { ancestorOrigins: [RUBBAN], origin: ORIGIN, replaced: [], replace(to) { this.replaced.push(to); }, reload() { this.replaced.push('reload'); }, set at(path) { const url = new URL(path, ORIGIN); Object.assign(this, { pathname: url.pathname, search: url.search, hash: url.hash }); } };
   location.at = page.path || '/';
   let changed = () => {};
   class Document { get cookie() { return w.jar.map(line => line.split(';')[0]).join('; '); } set cookie(line) { w.jar.push(line); } }
-  const document = Object.assign(new Document(), { addEventListener: listen('document'), querySelector: selector => ({ '#user': page.form && user, '#password': page.form && password, '#logout': page.signedIn && logout, '#status': page.form && status }[selector] || page[selector] || null) });
+  const document = Object.assign(new Document(), { currentScript: { dataset: { waiting: page.waiting } }, addEventListener: listen('document'), querySelector: selector => ({ '#user': page.form && user, '#password': page.form && password, '#logout': page.signedIn && logout, '#status': page.form && status }[selector] || page[selector] || null) });
   const parent = { postMessage: (message, origin) => { assert.equal(origin, RUBBAN); w.messages.push({ ...message }); } };
   const window = {
     parent, top: parent, document, location, Document, Event, SubmitEvent: Event, URL, JSON,
@@ -234,6 +234,25 @@ test('a login that could not be read is said once and nothing is filled in', asy
   await p.wait(120000);
   assert.deepEqual(types(w), ['ready', 'credentials-unavailable']);
   assert.equal(p.password.typed, '');
+});
+
+test('the page that stands in for a console without a tunnel asks every two seconds and loads the console when it is back', async t => {
+  over(t);
+  for (const [waiting, went] of [['reload', 'reload'], ['load', '/login?x=1']]) {
+    const w = world();
+    w.alive = { ok: false, lost: 5 };
+    const p = open(w, { path: '/login?x=1#a', waiting, form: true });
+    await p.connect();
+    await p.wait(2000);
+    await p.wait(1999);
+    assert.deepEqual([types(w), w.asked], [['waiting'], ['/__rubban/alive']]);
+    await p.wait(1);
+    assert.deepEqual([w.asked.length, p.location.replaced], [2, []]);
+    w.alive = { ok: true, lost: 2000 };
+    await p.wait(2000);
+    assert.deepEqual(p.location.replaced, [went]);
+    mock.timers.reset();
+  }
 });
 
 test('only the Rubban window is listened to', async t => {

@@ -3,29 +3,61 @@ package forwards
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"slices"
+	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 )
 
-// An embedded console is a proxy with a port of its own (see embedproxy.go) in front of a port
-// forward. The proxy keeps its port - the iframe's origin - for as long as the console is open,
-// while the kubectl behind it is restarted on the next request when it dies (kubectl exits with
-// "lost connection to pod" when the API server stalls), so the page keeps working instead of
-// needing a reconnect.
+// An embedded console is a proxy with a port of its own (embedproxy.go) in front of a port forward,
+// its tunnel. The proxy keeps its port, which is the console's origin in the browser, for as long as
+// the console is open. The kubectl behind it dies now and then (it exits with "lost connection to
+// pod" when the API server stalls) and is started again:
+//   - at once when the page was used lately, else with its next request;
+//   - after a failed start with a pause of 1, 2, 4, 8, then 10 seconds. Every request shares the start
+//     in progress and waits for it, but not for long, so nothing can spin;
+//   - never onto another cluster: a console belongs to the server its context meant when it was
+//     opened, and opening it again after the name moved makes another console.
 
-// fwdConsole is one embedded console and the forward behind it.
-type fwdConsole struct {
-	forward    *portForward
-	embed      *embedProxy
-	restarting *fwdRestart
+const (
+	consoleIdle   = 15 * time.Minute // used within this time, a console gets its tunnel back unasked
+	consoleWait   = 10 * time.Second // the longest a request waits for the tunnel
+	consoleSteady = 10 * time.Second // a tunnel that dies sooner counts as a failed start
+)
+
+// consolePause is the wait before the next start after n failed ones in a row.
+func consolePause(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	return min(time.Second<<min(failures-1, 4), 10*time.Second)
 }
 
-// fwdRestart lets every request that arrives while a forward is being restarted share that restart.
-type fwdRestart struct {
+// fwdConsole is one embedded console. Fields are guarded by fwdState.mu.
+type fwdConsole struct {
+	spec    ConsoleSpec
+	server  string // the server behind the context name when the console was opened (ServerAt)
+	embed   *embedProxy
+	forward *portForward  // the tunnel, dead or alive
+	avoid   *portForward  // a forward of the user's that answers nothing: not this console's tunnel any more
+	used    time.Time     // the page's last request
+	start   *consoleStart // the start in progress or waiting for its turn
+	fails   int           // failed starts in a row
+	after   time.Time     // the next start not before this
+}
+
+// consoleStart lets every request that arrives while the tunnel starts share that start.
+type consoleStart struct {
 	done chan struct{}
 	port int
 	err  error
 }
+
+// consoleMoved is the error of a console whose context does not mean its cluster any more.
+type consoleMoved struct{ text string }
+
+func (e consoleMoved) Error() string { return e.text }
 
 // ConsoleSpec describes a console to open.
 type ConsoleSpec struct {
@@ -48,116 +80,337 @@ type LoginForm struct {
 	Script                 bool   // the page's own script handles the form (RabbitMQ), not a form post
 }
 
-func (s *fwdState) consoleKey(spec Spec) string {
-	return fmt.Sprintf("%q|%q|%q|%q|%d", spec.Context, spec.Namespace, spec.Resource, spec.Name, spec.RemotePort)
+// same reports whether two specs are the same console: the same service, shown by the same rules.
+func (c ConsoleSpec) same(o ConsoleSpec) bool {
+	c.Credentials, o.Credentials = nil, nil
+	return reflect.DeepEqual(c, o)
 }
 
-// target is asked by the proxy on every request: the live forward's port, or a restarted one. One
-// restart serves every request that arrives while it is in progress.
-func (s *fwdState) target(ctx context.Context, entry *fwdConsole, spec Spec) (int, error) {
+// Opened is what the page needs to show a console.
+type Opened struct {
+	ForwardID string `json:"forwardId"`
+	LocalPort int    `json:"localPort"` // of the tunnel: the console without Rubban's proxy, for the system browser
+	EmbedPort int    `json:"embedPort"` // of the proxy, which stays while the tunnel changes
+	URL       string `json:"url"`
+	Origin    string `json:"origin"`
+}
+
+// OpenEmbedded opens the console, or answers with the one that is open. A console that is not open
+// yet needs a tunnel first and says why when it gets none; one that is open is answered at once: its
+// page waits for a lost tunnel by itself.
+func OpenEmbedded(b Backend, ctx context.Context, spec ConsoleSpec) (Opened, error) {
+	s := stateOf(b)
+	c, err := s.openConsole(ctx, b.ServerNow(ctx, spec.Context), spec)
+	if err != nil {
+		return Opened{}, err
+	}
 	s.mu.Lock()
-	if entry.forward.status == "ready" {
-		port := entry.forward.localPort
+	defer s.mu.Unlock()
+	c.used = time.Now()
+	if !c.throughLocked() {
+		s.startLocked(c)
+	}
+	origin := fmt.Sprintf("http://127.0.0.1:%d", c.embed.port)
+	return Opened{ForwardID: c.forward.id, LocalPort: c.forward.localPort, EmbedPort: c.embed.port, URL: origin + "/", Origin: origin}, nil
+}
+
+// consoleOpening is a console being opened; every caller that asks for it meanwhile shares it.
+type consoleOpening struct {
+	server  string
+	spec    ConsoleSpec
+	done    chan struct{}
+	console *fwdConsole
+	err     error
+}
+
+// openConsole returns the console for spec on server, opening it when it is not open. A caller that
+// goes away does not stop the opening: another one may be waiting for the same console.
+func (s *fwdState) openConsole(ctx context.Context, server string, spec ConsoleSpec) (*fwdConsole, error) {
+	s.mu.Lock()
+	for _, c := range s.consoles {
+		if c.spec.same(spec) && (c.server == server || c.server == "") {
+			s.mu.Unlock()
+			return c, nil
+		}
+	}
+	var opening *consoleOpening
+	for _, o := range s.opening {
+		if o.server == server && o.spec.same(spec) {
+			opening = o
+		}
+	}
+	if opening == nil {
+		opening = &consoleOpening{server: server, spec: spec, done: make(chan struct{})}
+		s.opening = append(s.opening, opening)
+		go s.runOpening(opening)
+	}
+	s.mu.Unlock()
+	select {
+	case <-opening.done:
+		return opening.console, opening.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *fwdState) runOpening(o *consoleOpening) {
+	defer close(o.done)
+	forward, err := s.ready(context.Background(), o.spec.Spec, nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opening = slices.DeleteFunc(s.opening, func(other *consoleOpening) bool { return other == o })
+	if err != nil {
+		o.err = err
+		return
+	}
+	if s.closed {
+		o.err = apierr.New("Backend is closed", 503)
+		return
+	}
+	c := &fwdConsole{spec: o.spec, server: o.server, forward: forward, used: time.Now()}
+	if c.embed, o.err = s.newConsoleProxy(c); o.err != nil {
+		return
+	}
+	// The same console on the server its context name meant before cannot be reached any more.
+	for _, other := range slices.Clone(s.consoles) {
+		if other.spec.same(c.spec) {
+			go s.dropConsole(other)
+		}
+	}
+	s.consoles = append(s.consoles, c)
+	o.console = c
+	if forward.status != "ready" {
+		s.lostLocked(forward) // it died before the console was in the list
+	}
+}
+
+func (s *fwdState) newConsoleProxy(c *fwdConsole) (*embedProxy, error) {
+	b := s.b
+	opts := embedProxyOptions{
+		target:        func(ctx context.Context) (int, error) { return s.target(ctx, c) },
+		stalled:       func(port int) { s.stalled(c, port) },
+		parentOrigins: []string{fmt.Sprintf("http://127.0.0.1:%d", b.Port()), fmt.Sprintf("http://localhost:%d", b.Port())},
+		upstreamTLS:   c.spec.Scheme == "https",
+		login:         c.spec.Login,
+		pageScript:    c.spec.PageScript,
+		readOnly:      c.spec.ReadOnly,
+		paths:         c.spec.Paths,
+		name:          c.spec.Name,
+		log:           func(message string) { b.Logger().Warn(message, nil) },
+	}
+	if read := c.spec.Credentials; read != nil {
+		// The login is read by the context's name: after the name moved it would be the other cluster's.
+		opts.credentials = func(ctx context.Context) (any, error) {
+			if err := s.sameServer(ctx, c); err != nil {
+				return nil, err
+			}
+			return read(ctx)
+		}
+	}
+	return newEmbedProxy(opts)
+}
+
+// throughLocked reports whether the console's tunnel is up (requires s.mu). A forward restarted on
+// the Port Forwarding page after its context moved is up, and leads to another cluster.
+func (c *fwdConsole) throughLocked() bool {
+	f := c.forward
+	return f.status == "ready" && f != c.avoid && (c.server == "" || f.server == "" || f.server == c.server)
+}
+
+// target is asked by the proxy on every request: the local port of the console's tunnel. While there
+// is none the request waits for the start in progress, which all requests share.
+func (s *fwdState) target(ctx context.Context, c *fwdConsole) (int, error) {
+	s.mu.Lock()
+	c.used = time.Now()
+	if c.throughLocked() {
+		port := c.forward.localPort
 		s.mu.Unlock()
 		return port, nil
 	}
-	if entry.restarting == nil {
-		restart := &fwdRestart{done: make(chan struct{})}
-		entry.restarting = restart
-		go func() {
-			next, err := s.ready(context.Background(), spec)
-			s.mu.Lock()
-			if err == nil {
-				if next != entry.forward && !entry.forward.keep {
-					// The dead one leaves Port Forwarding, unless the user made it: that one restarts by itself.
-					s.removeLocked(entry.forward.id)
-				}
-				entry.forward = next
-				restart.port = next.localPort
-			}
-			restart.err = err
-			entry.restarting = nil
-			s.mu.Unlock()
-			close(restart.done)
-		}()
+	start, reason := s.startLocked(c), c.forward.lastError
+	wait := consoleWait
+	if s.consoleWait > 0 {
+		wait = s.consoleWait
 	}
-	restart := entry.restarting
 	s.mu.Unlock()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	select {
-	case <-restart.done:
-		return restart.port, restart.err
+	case <-start.done:
+		return start.port, start.err
+	case <-timer.C:
+		text := fmt.Sprintf("the port forward to %s/%s:%d is being started again", c.spec.Resource, c.spec.Name, c.spec.RemotePort)
+		if reason != "" {
+			text += " (" + reason + ")"
+		}
+		return 0, fmt.Errorf("%s", text)
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
 }
 
-type Opened struct {
-	ForwardID string `json:"forwardId"`
-	LocalPort int    `json:"localPort"`
-	URL       string `json:"url"`
-	Origin    string `json:"origin"`
+// startLocked starts the console's tunnel again, not before the pause after the failures so far is
+// over (requires s.mu). It returns the start in progress when there is one.
+func (s *fwdState) startLocked(c *fwdConsole) *consoleStart {
+	if c.start == nil {
+		c.start = &consoleStart{done: make(chan struct{})}
+		go s.startTunnel(c, c.start, time.Until(c.after), c.avoid)
+	}
+	return c.start
 }
 
-// OpenEmbedded opens (or reuses) the console for one forwarded service: one console per
-// [context, namespace, resource, name, remotePort].
-func OpenEmbedded(b Backend, ctx context.Context, c ConsoleSpec) (Opened, error) {
-	s := stateOf(b)
-	key := s.consoleKey(c.Spec)
+func (s *fwdState) startTunnel(c *fwdConsole, start *consoleStart, pause time.Duration, avoid *portForward) {
+	defer close(start.done)
+	if pause > 0 {
+		select {
+		case <-time.After(pause):
+		case <-s.quit:
+		}
+	}
+	err := s.sameServer(context.Background(), c)
+	moved := err != nil
+	var next *portForward
+	if !moved {
+		next, err = s.ready(context.Background(), c.spec.Spec, avoid)
+	}
 	s.mu.Lock()
-	entry := s.console[key]
-	s.mu.Unlock()
-	if entry == nil {
-		forward, err := s.ready(ctx, c.Spec)
-		if err != nil {
-			return Opened{}, err
+	c.start = nil
+	open := slices.Contains(s.consoles, c)
+	old := c.forward
+	if err != nil {
+		start.err = err
+		if !old.keep {
+			// Port Forwarding shows why the console has no connection.
+			old.held, old.err, old.lastError = moved, err.Error(), lastLine(err.Error())
 		}
-		s.mu.Lock()
-		if s.closed {
-			s.mu.Unlock()
-			return Opened{}, apierr.New("Backend is closed", 503)
-		}
-		entry = s.console[key]
-		if entry == nil {
-			created := &fwdConsole{forward: forward}
-			origins := []string{fmt.Sprintf("http://127.0.0.1:%d", b.Port()), fmt.Sprintf("http://localhost:%d", b.Port())}
-			embed, err := newEmbedProxy(embedProxyOptions{
-				target:        func(ctx context.Context) (int, error) { return s.target(ctx, created, c.Spec) },
-				parentOrigins: origins,
-				upstreamTLS:   c.Scheme == "https",
-				credentials:   c.Credentials,
-				login:         c.Login,
-				pageScript:    c.PageScript,
-				readOnly:      c.ReadOnly,
-				paths:         c.Paths,
-				log:           func(message string) { b.Logger().Warn(message, nil) },
-			})
-			if err != nil {
-				s.mu.Unlock()
-				return Opened{}, err
+		if !moved {
+			c.fails++
+			c.after = time.Now().Add(s.pauseAfter(c.fails))
+			if open && time.Since(c.used) < consoleIdle {
+				s.startLocked(c)
 			}
-			created.embed = embed
-			s.console[key] = created
-			entry = created
 		}
 		s.mu.Unlock()
-	} else if _, err := s.target(ctx, entry, c.Spec); err != nil {
-		return Opened{}, err
+		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	port := entry.embed.port
-	return Opened{ForwardID: entry.forward.id, LocalPort: entry.forward.localPort, URL: fmt.Sprintf("http://127.0.0.1:%d/", port), Origin: fmt.Sprintf("http://127.0.0.1:%d", port)}, nil
+	if next != old && !old.keep {
+		s.removeLocked(old.id) // the dead one leaves Port Forwarding; one the user made restarts by itself
+	}
+	c.forward, start.port = next, next.localPort
+	if open && next.status != "ready" {
+		s.lostLocked(next) // it died before the console knew it
+	}
+	s.mu.Unlock()
+	if !open && !next.keep {
+		_ = s.stop(context.Background(), next.id) // closed while its tunnel started
+	}
 }
 
-func (s *fwdState) closeConsoleOf(forwardID string) {
-	s.mu.Lock()
-	var closing []*fwdConsole
-	for key, c := range s.console {
-		if c.forward.id == forwardID {
-			delete(s.console, key)
-			closing = append(closing, c)
+func (s *fwdState) pauseAfter(failures int) time.Duration {
+	if s.consolePause != nil {
+		return s.consolePause(failures)
+	}
+	return consolePause(failures)
+}
+
+// lostLocked is told that f is not running any more: a console that was used lately gets another
+// tunnel at once (requires s.mu).
+func (s *fwdState) lostLocked(f *portForward) {
+	for _, c := range s.consoles {
+		if c.forward != f {
+			continue
+		}
+		if !f.readyAt.IsZero() && time.Since(f.readyAt) < consoleSteady {
+			c.fails++
+		} else {
+			c.fails = 0
+		}
+		c.after = time.Now().Add(s.pauseAfter(c.fails))
+		if time.Since(c.used) < consoleIdle {
+			s.startLocked(c)
 		}
 	}
+}
+
+// stalled is told by the proxy that the tunnel on this local port takes requests and answers none.
+// The console gets another one; a forward the user made is left as it is.
+func (s *fwdState) stalled(c *fwdConsole, port int) {
+	s.mu.Lock()
+	f := c.forward
+	if !c.throughLocked() || f.localPort != port {
+		s.mu.Unlock()
+		return // another request has said so already
+	}
+	child := f.child
+	if f.keep {
+		c.avoid, child = f, nil
+	} else {
+		f.gen++ // its exit is not news
+		f.child, f.status, f.err = nil, "error", "kubectl port-forward stopped answering"
+		f.lastError = f.err
+	}
+	s.startLocked(c)
+	s.mu.Unlock()
+	if child != nil {
+		child.Kill()
+	}
+}
+
+// sameServer returns an error when the console's context does not mean the server the console was
+// opened on any more.
+func (s *fwdState) sameServer(ctx context.Context, c *fwdConsole) error {
+	now := s.b.ServerNow(ctx, c.spec.Context)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.server == "" {
+		c.server = now // opened before the kubeconfig could be read
+	}
+	switch now {
+	case c.server:
+		return nil
+	case "gone":
+		return consoleMoved{fmt.Sprintf("“%s” is no longer in the kubeconfig, so this console has no cluster to connect to.", c.spec.Context)}
+	}
+	return consoleMoved{fmt.Sprintf("“%s” now points at another cluster than the one this console was opened on. Reload the console to open it there.", c.spec.Context)}
+}
+
+// closeConsole closes the console whose proxy listens on port, and its tunnel with it unless the user
+// made that forward.
+func (s *fwdState) closeConsole(port int) error {
+	s.mu.Lock()
+	at := slices.IndexFunc(s.consoles, func(c *fwdConsole) bool { return c.embed.port == port })
+	if at < 0 {
+		s.mu.Unlock()
+		return apierr.New("Console not found", 404)
+	}
+	c := s.consoles[at]
+	s.mu.Unlock()
+	s.dropConsole(c)
+	return nil
+}
+
+func (s *fwdState) dropConsole(c *fwdConsole) {
+	s.mu.Lock()
+	s.consoles = slices.DeleteFunc(s.consoles, func(other *fwdConsole) bool { return other == c })
+	f := c.forward
+	s.mu.Unlock()
+	c.embed.close()
+	if !f.keep {
+		_ = s.stop(context.Background(), f.id)
+	}
+}
+
+// closeConsolesOf closes the consoles behind a forward the user stopped.
+func (s *fwdState) closeConsolesOf(forwardID string) {
+	s.mu.Lock()
+	var closing []*fwdConsole
+	s.consoles = slices.DeleteFunc(s.consoles, func(c *fwdConsole) bool {
+		if c.forward.id != forwardID {
+			return false
+		}
+		closing = append(closing, c)
+		return true
+	})
 	s.mu.Unlock()
 	for _, c := range closing {
 		c.embed.close()

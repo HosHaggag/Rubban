@@ -336,7 +336,7 @@ func TestEmbedProxyFollowsRestartedUpstream(t *testing.T) {
 	}
 	text, _ := io.ReadAll(post.Body)
 	post.Body.Close()
-	if post.StatusCode != 502 || !strings.Contains(string(text), "port forward is not answering") {
+	if post.StatusCode != 503 || !strings.Contains(string(text), "port forward is not answering") {
 		t.Fatalf("post %d %q", post.StatusCode, text)
 	}
 	if _, body := embedTestGet(t, base+"/api/overview", nil); portAnswer(body) != fresh {
@@ -379,7 +379,9 @@ func TestEmbedProxyAsksForItsOwnProcessOnEveryResponse(t *testing.T) {
 	refused, _ := embedTestGet(t, base+"/__rubban/login", nil)
 	check("login without the token", refused, 403)
 	down, _ := embedTestGet(t, failing+"/", nil)
-	check("forward down", down, 502)
+	check("forward down", down, 503)
+	waiting, _ := embedTestGet(t, failing+"/", map[string]string{"Sec-Fetch-Dest": "iframe"})
+	check("waiting page", waiting, 503)
 	req, _ := http.NewRequest("GET", base+"/", nil)
 	req.Host = fmt.Sprintf("attacker.example:%d", p.port)
 	res, err := http.DefaultClient.Do(req)
@@ -439,7 +441,7 @@ func TestEmbedProxyStalledStreamTimesOut(t *testing.T) {
 	}
 	text, _ := io.ReadAll(post.Body)
 	_ = post.Body.Close()
-	if post.StatusCode != 502 || !strings.Contains(string(text), "timeout awaiting response headers") {
+	if post.StatusCode != 503 || !strings.Contains(string(text), "timeout awaiting response headers") {
 		t.Fatalf("POST %d %q", post.StatusCode, text)
 	}
 	mu.Lock()
@@ -449,24 +451,109 @@ func TestEmbedProxyStalledStreamTimesOut(t *testing.T) {
 	}
 }
 
-func TestEmbedProxyTargetFailureIs502(t *testing.T) {
+// A tunnel that does not answer is 503, which a console takes for "try again later" (RabbitMQ's page
+// never asks again after a 502). Where the browser loads a page it gets one that waits.
+func TestEmbedProxyAsksToTryAgainWithoutATunnel(t *testing.T) {
 	var logged []string
 	var mu sync.Mutex
-	_, base := embedTestProxy(t, embedProxyOptions{parentOrigins: []string{"http://127.0.0.1:4000"},
-		target: func(context.Context) (int, error) { return 0, errors.New("forward did not start") },
+	_, base := embedTestProxy(t, embedProxyOptions{parentOrigins: []string{"http://127.0.0.1:4000"}, name: "orders<mq>",
+		target: func(context.Context) (int, error) { return 0, errors.New("forward did not <start>") },
 		log: func(m string) {
 			mu.Lock()
 			logged = append(logged, m)
 			mu.Unlock()
 		}})
-	res, body := embedTestGet(t, base+"/x", nil)
-	if res.StatusCode != 502 || body != "The port forward is not answering: forward did not start" {
-		t.Fatalf("%d %q", res.StatusCode, body)
+	res, body := embedTestGet(t, base+"/x?password=hunter2", nil)
+	if res.StatusCode != 503 || res.Header.Get("Retry-After") != "2" || res.Header.Get("Content-Type") != "text/plain; charset=utf-8" || body != "The port forward is not answering: forward did not <start>" {
+		t.Fatalf("%d %v %q", res.StatusCode, res.Header, body)
 	}
 	mu.Lock()
-	defer mu.Unlock()
-	if len(logged) != 1 || logged[0] != "Console request GET /x failed: forward did not start" {
+	if len(logged) != 1 || logged[0] != "Console request GET /x failed: forward did not <start>" {
 		t.Fatalf("log %v", logged)
+	}
+	mu.Unlock()
+
+	for how, headers := range map[string]map[string]string{"a frame": {"Sec-Fetch-Dest": "iframe"}, "a browser that does not say": {"Accept": "text/html,*/*"}} {
+		res, body := embedTestGet(t, base+"/ui/", headers)
+		if res.StatusCode != 503 || res.Header.Get("Retry-After") != "2" || res.Header.Get("Cache-Control") != "no-store" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+			t.Fatalf("%s: %d %v", how, res.StatusCode, res.Header)
+		}
+		if !strings.Contains(body, "Waiting for orders&lt;mq&gt;…") || !strings.Contains(body, "forward did not &lt;start&gt;") || !strings.Contains(body, `<script src="/__rubban/bridge.js" data-waiting="reload">`) {
+			t.Fatalf("%s: %s", how, body)
+		}
+		if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "frame-ancestors http://127.0.0.1:4000") {
+			t.Fatalf("%s: %s", how, csp)
+		}
+	}
+	if _, body := embedTestGet(t, base+"/x", map[string]string{"Sec-Fetch-Dest": "empty", "Accept": "text/html"}); strings.Contains(body, "<html") {
+		t.Fatalf("a script of the page got a page: %s", body)
+	}
+	// A form that was posted must not be posted again: its address is loaded.
+	post, _ := http.NewRequest("POST", base+"/login", strings.NewReader("a=1"))
+	post.Header.Set("Sec-Fetch-Dest", "iframe")
+	posted, err := http.DefaultClient.Do(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(posted.Body)
+	posted.Body.Close()
+	if posted.StatusCode != 503 || !strings.Contains(string(text), `data-waiting="load"`) {
+		t.Fatalf("a posted form: %d %s", posted.StatusCode, text)
+	}
+
+	// A console whose context moved says that, and not that the port forward does not answer.
+	_, moved := embedTestProxy(t, embedProxyOptions{target: func(context.Context) (int, error) {
+		return 0, consoleMoved{"“dev” now points at another cluster."}
+	}})
+	if res, body := embedTestGet(t, moved+"/x", nil); res.StatusCode != 503 || body != "“dev” now points at another cluster." {
+		t.Fatalf("moved: %d %q", res.StatusCode, body)
+	}
+}
+
+// A page that loads itself over and over (RabbitMQ's does while its version check gets an error) is
+// slowed down; other pages and what the page's scripts ask for are not.
+func TestEmbedProxySlowsAPageThatKeepsLoadingItself(t *testing.T) {
+	var mu sync.Mutex
+	pages := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		pages++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html><head></head></html>"))
+	}))
+	t.Cleanup(upstream.Close)
+	p, base := embedTestProxy(t, embedProxyOptions{targetPort: embedPortOf(t, upstream.URL)})
+	frame := map[string]string{"Sec-Fetch-Dest": "iframe"}
+	for i := range embedLoadLimit {
+		if res, _ := embedTestGet(t, base+"/", frame); res.StatusCode != 200 {
+			t.Fatalf("load %d: %d", i+1, res.StatusCode)
+		}
+	}
+	res, body := embedTestGet(t, base+"/", frame)
+	if res.StatusCode != 503 || !strings.Contains(body, "keeps loading its page again") {
+		t.Fatalf("one load too many: %d %s", res.StatusCode, body)
+	}
+	if res, _ := embedTestGet(t, base+"/", nil); res.StatusCode != 200 {
+		t.Fatalf("a request of the page: %d", res.StatusCode)
+	}
+	p.loadsMu.Lock()
+	for i := range p.loads {
+		p.loads[i] = p.loads[i].Add(-embedLoadTime)
+	}
+	p.loadsMu.Unlock()
+	if res, _ := embedTestGet(t, base+"/", frame); res.StatusCode != 200 {
+		t.Fatalf("after a pause: %d", res.StatusCode)
+	}
+	for range embedLoadLimit * 2 {
+		for _, path := range []string{"/a", "/b"} { // a user clicking around
+			if res, _ := embedTestGet(t, base+path, frame); res.StatusCode != 200 {
+				t.Fatalf("%s: %d", path, res.StatusCode)
+			}
+		}
+	}
+	if pages != embedLoadLimit+2+4*embedLoadLimit {
+		t.Fatalf("the console was asked %d times", pages)
 	}
 }
 

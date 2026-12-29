@@ -31,9 +31,27 @@
   // Opened as a page of its own, or in a frame inside the console's page: no Rubban window around it.
   if (window.parent === window || window.parent !== window.top) return;
 
-  // ---- Messages ------------------------------------------------------------------------------
   const ancestor = location.ancestorOrigins?.[0];
   const say = (type, data) => { for (const origin of parents.includes(ancestor) ? [ancestor] : parents) window.parent.postMessage({ type, ...data }, origin); };
+
+  // ---- The tunnel ----------------------------------------------------------------------------
+  // Whether the console answers through the proxy now; lost is how many milliseconds ago a request
+  // last did not get through, -1 for never.
+  const alive = async () => {
+    try { const response = await fetch('/__rubban/alive', { cache: 'no-store' }); return { ok: response.ok, lost: Number((await response.json()).lost) }; } catch { return { ok: false, lost: 0 }; }
+  };
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function answering() { while (!(await alive()).ok) await pause(2000); }
+
+  // Rubban's own page in place of the console's, while the console does not answer (embedWaitingPage).
+  const waiting = document.currentScript?.dataset.waiting;
+  if (waiting) {
+    say('rubban:waiting');
+    pause(2000).then(answering).then(() => { if (waiting === 'reload') location.reload(); else location.replace(location.pathname + location.search); });
+    return;
+  }
+
+  // ---- Messages ------------------------------------------------------------------------------
   let connected = false; // Rubban has said where the console should be
   let wanted = '';
   window.addEventListener('message', event => {
@@ -233,14 +251,6 @@
     // Should Rubban not answer, the console still signs in; it only has no place to go back to.
     setTimeout(() => { if (!connected) { connected = true; look(); } }, 3000);
   }
-
-  // ---- The tunnel ----------------------------------------------------------------------------
-  // Whether the console answers through the proxy now; lost is how many milliseconds ago a request
-  // last did not get through, -1 for never.
-  const alive = async () => {
-    try { const response = await fetch('/__rubban/alive', { cache: 'no-store' }); return { ok: response.ok, lost: Number((await response.json()).lost) }; } catch { return { ok: false, lost: 0 }; }
-  };
-  async function answering() { while (!(await alive()).ok) await new Promise(resolve => setTimeout(resolve, 2000)); }
 
   // ---- What only one product's page needs ----------------------------------------------------
   const rest = pageScript === 'rabbitmq' ? rabbitmq() : null; // told whether the console is off screen
