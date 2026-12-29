@@ -2028,10 +2028,11 @@ async function init() {
   });
   navigation(); renderTabs(); $('#main').replaceChildren(loading());
   // The theme does not wait for the contexts, which wait for kubectl.
-  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), loadPreferences().then(saved => applyTheme(saved.theme || 'system'))]);
+  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), loadPreferences().then(saved => applyTheme(saved.theme || 'system')), get('/api/addons/catalog')]);
   if (results[0].status === 'fulfilled') { state.health = results[0].value; $('#app-version').textContent = `Rubban ${state.health.version || 'Desktop'}`; }
   if (results[1].status === 'fulfilled') { state.contexts = results[1].value.contexts || []; credentials.load(state.contexts); }
   else state.contextsError = results[1].reason.message;
+  if (results[3].status === 'fulfilled') state.addonCatalog = results[3].value.items || [];
   renderFavorites();
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
   restoreTabs();
