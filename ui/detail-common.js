@@ -4,7 +4,6 @@ import { state, hooks, el, button, badge, info, loading, mini, get, post, table,
 import { formatCPU, formatBytes, formatPercent, selectorText } from './format.js';
 import { lineChart, meter } from './charts.js';
 import { kindColumns, pageContext, resourceForKind, controllerOf, badWhenTrue } from './kinds.js';
-import { rowMenu } from './ops.js';
 import { RANGES, stepFor } from './promql.js';
 
 export const muted = text => el('span', { class: 'muted', text });
@@ -13,7 +12,7 @@ export function openRef(kind, name, namespace = '', apiVersion = '') {
   const resource = resourceForKind(kind, apiVersion);
   hooks.showResource({ kind, apiVersion, metadata: { name, namespace } }, resource);
 }
-export const refLink = (kind, name, namespace = '', apiVersion = '') => (name ? link(name, () => openRef(kind, name, namespace, apiVersion), `Open ${kind} ${name}`) : muted('—'));
+export const refLink = (kind, name, namespace = '', apiVersion = '') => (name ? Object.assign(link(name, () => openRef(kind, name, namespace, apiVersion), `Open ${kind} ${name}`), { _ref: { kind, name, namespace, apiVersion } }) : muted('—'));
 export const kindRef = ref => (ref ? el('span', {}, el('span', { class: 'kind-tag', text: ref.kind }), ' ', refLink(ref.kind, ref.name, ref.namespace, ref.apiVersion)) : muted('—'));
 
 export function metaSection(selected) {
@@ -24,7 +23,7 @@ export function metaSection(selected) {
     const long = String(value).length > 160;
     const valueNode = el('span', { class: 'annotation-value', text: long ? `${String(value).slice(0, 160)}…` : String(value) });
     if (long) valueNode.append(' ', link('more', () => { valueNode.textContent = String(value); }));
-    return el('div', { class: 'annotation' }, el('span', { class: 'annotation-key', text: key }), valueNode);
+    return Object.assign(el('div', { class: 'annotation' }, el('span', { class: 'annotation-key', text: key }), valueNode), { _value: String(value) });
   })) : '';
   return dl([
     ['Created', dateText(metadata.creationTimestamp)],
@@ -33,7 +32,7 @@ export function metaSection(selected) {
     ['UID', metadata.uid ? el('span', { class: 'mono', text: metadata.uid }) : ''],
     ['Resource version', metadata.resourceVersion],
     ['Generation', metadata.generation],
-    ['Labels', Object.keys(metadata.labels || {}).length ? chips(metadata.labels) : ''],
+    ['Labels', Object.keys(metadata.labels || {}).length ? chips(metadata.labels, { label: true }) : ''],
     ['Annotations', annotationList],
     ['Finalizers', (metadata.finalizers || []).length ? chips(Object.fromEntries(metadata.finalizers.map(f => [f, '']))) : ''],
     ['Controlled by', owners.length ? owners : ''],
@@ -107,7 +106,7 @@ export function podsSection(selected, query, { filter, title = 'Pods', onSummary
   const holder = el('div', {}, loading('Loading pods…'));
   const ctx = pageContext(hooks.usage);
   const columns = kindColumns('pods', ctx).filter(c => ['name', 'namespace', 'containers', 'cpu', 'memory', 'restarts', 'node', 'age', 'status'].includes(c.id) && !(c.id === 'namespace' && query.namespace !== '*'));
-  const view = table([], columns, item => hooks.showResource(item, 'pods'), { key: liveKey, stamp: item => `${item.metadata?.resourceVersion}|${ctx.version()}`, menu: item => rowMenu('pods', item), empty: 'No pods.', placeholder: 'Filter pods…', pending: true });
+  const view = table([], columns, item => hooks.showResource(item, 'pods'), { key: liveKey, stamp: item => `${item.metadata?.resourceVersion}|${ctx.version()}`, menu: (item, cell) => hooks.objectMenu('pods', item, { context: selected.context, cell }), empty: 'No pods.', placeholder: 'Filter pods…', pending: true });
   let pods = [];
   const summaryHost = summaryInto || el('div');
   const render = () => { const summary = hooks.usage?.summarize(pods); if (onSummary) summaryHost.replaceChildren(onSummary(summary, pods)); view.update(pods); };

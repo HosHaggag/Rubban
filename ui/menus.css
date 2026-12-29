@@ -1,1 +1,7 @@
 /* Right-click menus (menus.js). */
+/* The object a menu acts on, and its cluster when another one is in front. */
+.popup-menu:has(.of-object){max-width:min(360px,calc(100vw - 16px))}
+.menu-heading.of-object{display:flex;align-items:center;gap:6px;font-size:12px;letter-spacing:0;text-transform:none;color:var(--strong);padding:6px 10px 7px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.menu-heading.of-object:not(:first-child){border-bottom:0;margin-bottom:0;padding-bottom:4px}
+.menu-heading.of-object strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.menu-cluster{flex:none;color:var(--warn-text);font-weight:500}

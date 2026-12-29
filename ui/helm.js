@@ -90,11 +90,12 @@ export function showRelease(release) {
       body.replaceChildren(el('div', { class: 'form-actions start' }, toggle, copyButton(() => (all.classList.contains('hidden') ? data.values : data.allValues)), button('Edit and upgrade…', () => upgradeDialog(release, data.values), 'compact')), user, all);
     }
     if (id === 'resources') {
+      const refOf = r => ({ kind: r.kind, apiVersion: r.apiVersion, metadata: { name: r.name, namespace: r.namespace || (isClusterScoped(r.kind) ? '' : release.namespace) } });
       const resources = [...data.resources].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
       body.replaceChildren(table(resources, [
         { id: 'kind', title: 'Kind', render: r => r.kind, sort: r => r.kind }, { id: 'name', title: 'Name', class: 'name', render: r => r.name, sort: r => r.name },
         { id: 'namespace', title: 'Namespace', render: r => r.namespace || release.namespace, sort: r => r.namespace }, { id: 'api', title: 'API version', render: r => r.apiVersion },
-      ], r => hooks.showResource({ kind: r.kind, apiVersion: r.apiVersion, metadata: { name: r.name, namespace: r.namespace || (isClusterScoped(r.kind) ? '' : release.namespace) } }, resourceForKind(r.kind, r.apiVersion)), { searchText: r => `${r.kind} ${r.name}`, placeholder: 'Filter resources…', empty: 'The release manifest has no resources.' }));
+      ], r => hooks.showResource(refOf(r), resourceForKind(r.kind, r.apiVersion)), { menu: r => hooks.objectMenu(resourceForKind(r.kind, r.apiVersion), refOf(r), { context: release.context }), searchText: r => `${r.kind} ${r.name}`, placeholder: 'Filter resources…', empty: 'The release manifest has no resources.' }));
     }
     if (id === 'history') {
       const history = [...(data.history || [])].reverse();
@@ -173,6 +174,7 @@ export function repositoriesPanel(repositories, refresh) {
     { id: 'name', title: 'Name', class: 'name', render: r => r.name, sort: r => r.name }, { id: 'url', title: 'URL', class: 'wrap', render: r => r.url, sort: r => r.url },
   ], null, { searchText: r => `${r.name} ${r.url}`, placeholder: 'Filter repositories…', empty: 'No Helm repositories configured.', menu: r => [
     { icon: '↻', label: 'Update index', action: task(async () => { const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-update', repo: r.name }); toast(result.output || 'Repository updated.'); refresh(); }) },
+    { icon: '⧉', label: 'Copy name', action: () => hooks.copy(r.name) }, { icon: '⧉', label: 'Copy URL', action: () => hooks.copy(r.url) }, '-',
     { icon: '✕', label: 'Remove', danger: true, action: task(async () => { if (!await confirmAction(`Remove the Helm repository ${r.name} from your local Helm configuration.`, r.name, { context: '' })) return; const result = await post('/api/helm', { ...clusterQuery(), action: 'repo-remove', repo: r.name }); toast(result.output || 'Repository removed.'); refresh(); }) },
   ] });
 }

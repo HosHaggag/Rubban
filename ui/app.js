@@ -47,7 +47,7 @@ import { setupUpdates, updatesPanel } from './updates.js';
 import { formatCPU, formatBytes, formatPercent, parseCPU, parseMemory, eventLastSeen } from './format.js';
 import { lineChart, meter } from './charts.js';
 import { kindColumns, pageContext, needsPods, usesUsage, podScopeFor, searchTextFor, eventColumns, eventTime, involved, usageCell, controllerOf, resourceForKind, isControlPlane, nodeCondition, detailStatus, eventsOf } from './kinds.js';
-import { rowMenu, bulkActions, logsFor, openExternal as openExternalLink } from './ops.js';
+import { bulkActions, logsFor, openExternal as openExternalLink } from './ops.js';
 import { kindOverview, kindMetrics, detailActions, metricsView } from './details.js';
 import { openLogs, openTerminal, setupDock, toggleDock, localShellTarget } from './dock.js';
 import { clusterQueries } from './promql.js';
@@ -82,6 +82,8 @@ import { advisorPage } from './advisor.js';
 import { topologyPage, topologyMap, mapSupported } from './topology.js';
 import { timelinePage, focusTimeline } from './timeline.js';
 import { capacityPage } from './capacity.js';
+import { objectMenu, eventMenu, problemMenu, copy, setupMenus } from './menus.js';
+import { applicationItems, forwardItems, releaseItems } from './menus-core.js';
 import { createCommandBar } from './commands-palette.js';
 import { setupRollouts } from './rollouts.js';
 import { canSnapshotProblem, snapshotProblem, snapshotCommand } from './snapshot.js';
@@ -341,6 +343,16 @@ function openView(section, resource, title, { newTab = false, from = null } = {}
   render();
   saveTabs();
 }
+// A sidebar or rail entry, opened from its menu.
+function openEntry(section, resource, { newTab, addon }) {
+  const known = allNav().find(node => sameView(node, { section, resource }) && (!addon || node.addon === addon));
+  return needsCluster(section, known?.tabTitle || known?.title || section) || openView(section, resource, known?.tabTitle || known?.title, { newTab, from: known?.crumbs ? known : null });
+}
+// Opens or closes every group of the sidebar.
+function openGroups(on) {
+  const ids = []; const walk = nodes => { for (const node of nodes) if (node.id) { ids.push(node.id); walk(navChildren(node)); } };
+  walk(NAV); state.navOpen = new Set(on ? ids : []); saveNavOpen(); navigation();
+}
 // Brings a tab to the front, switching cluster and namespace to the tab's own.
 async function activateTab(id) {
   const tab = state.tabs.find(item => item.id === id);
@@ -357,6 +369,16 @@ function closeTab(id) {
   state.tabs.splice(index, 1);
   if (!state.tabs.length) state.tabs.push(homeTab(state.context, state.namespace));
   if (state.active === id) activateTab(state.tabs[Math.min(index, state.tabs.length - 1)].id); else { renderTabs(); saveTabs(); }
+}
+// Closes several tabs at once. When the one in front is among them, `next` comes to the front, or the one
+// nearest to it; when none is left, the choice of a cluster.
+function closeTabs(ids, next) {
+  if (ids.length === 1) { closeTab(ids[0]); return; }
+  const at = state.tabs.findIndex(tab => tab.id === state.active);
+  const later = state.tabs.slice(at).find(tab => !ids.includes(tab.id));
+  state.tabs = state.tabs.filter(tab => !ids.includes(tab.id));
+  if (!state.tabs.length) state.tabs.push(homeTab(''));
+  if (ids.includes(state.active)) activateTab(next || (later || state.tabs.at(-1)).id); else { renderTabs(); saveTabs(); }
 }
 function cycleTab(step) {
   const index = state.tabs.findIndex(tab => tab.id === state.active);
@@ -497,6 +519,7 @@ function problemsPage() {
       actionsNode);
     const open = () => { if (problem.resource === 'cluster') { if (problem.context !== state.context) task(() => selectContext(problem.context, { namespace: '*' }))(); } else task(() => openProblem(problem))(); };
     node.addEventListener('click', open);
+    node._menu = () => problemMenu(problem, { signIn: () => signIn(problem.context), whatChanged, onlyCluster: context => { problemFilters.context = context; draw(); }, snooze: () => { for (const member of problem.members || [problem]) problemsStore.snooze(member.id); } });
     node.addEventListener('keydown', event => {
       if (event.target !== node) return;
       if (event.key === 'Enter') { open(); return; }
@@ -1082,15 +1105,15 @@ async function overview() {
   const notes = el('div', { class: 'overview-notes' });
   const usagePanel = el('div', { class: 'usage-columns' }, loading());
   const historyHost = el('div');
-  const topCtx = pageContext(usage);
+  const topCtx = pageContext(usage); const { context } = state;
   const topColumns = kindColumns('pods', topCtx).filter(c => ['name', 'namespace', 'cpu', 'memory', 'node'].includes(c.id));
   // Refused or failed, and nothing of it from before: the parts that need it say so instead of loading for good.
   const lacks = kind => !data[kind] && errors.has(kind);
-  const topOptions = { key: liveKey, stamp: item => `${liveStamp(item)}|${usage.version}`, menu: item => rowMenu('pods', item), placeholder: 'Filter…',
+  const topOptions = { key: liveKey, stamp: item => `${liveStamp(item)}|${usage.version}`, menu: (item, cell) => objectMenu('pods', item, { context, cell }), placeholder: 'Filter…',
     get empty() { return lacks('pods') ? 'Needs the pod list, which could not be read.' : usage.available === false ? 'Live usage is unavailable in this cluster, so there is nothing to rank.' : 'Waiting for metrics…'; } };
   const topCPU = table([], topColumns, item => showResource(item, 'pods'), topOptions);
   const topMemory = table([], topColumns, item => showResource(item, 'pods'), topOptions);
-  const namespacesView = table([], aggregateColumns('Namespace', row => row.name), row => showResource({ kind: 'Namespace', metadata: { name: row.name } }, 'namespaces'), { id: 'overview:namespaces', key: row => row.metadata.uid, stamp: row => `${row.pods.length}|${usage.version}|${row.pods.map(p => p.metadata.resourceVersion).join(',').length}`, sortBy: 'cpu', sortDesc: true, placeholder: 'Filter namespaces…', searchText: row => row.name, get empty() { return lacks('pods') ? 'Needs the pod list, which could not be read.' : undefined; } });
+  const namespacesView = table([], aggregateColumns('Namespace', row => row.name), row => showResource({ kind: 'Namespace', metadata: { name: row.name } }, 'namespaces'), { id: 'overview:namespaces', menu: row => objectMenu('namespaces', { kind: 'Namespace', metadata: { name: row.name } }, { context }), key: row => row.metadata.uid, stamp: row => `${row.pods.length}|${usage.version}|${row.pods.map(p => p.metadata.resourceVersion).join(',').length}`, sortBy: 'cpu', sortDesc: true, placeholder: 'Filter namespaces…', searchText: row => row.name, get empty() { return lacks('pods') ? 'Needs the pod list, which could not be read.' : undefined; } });
   const issuesView = table([], [
     { id: 'level', title: '', render: row => el('span', { class: `issue-dot ${row.level}` }) },
     { id: 'message', title: 'Message', class: 'wrap', locked: true, render: row => row.message, sort: row => row.message },
@@ -1098,7 +1121,7 @@ async function overview() {
     { id: 'object', title: 'Object', keep: true, render: row => el('span', {}, el('span', { class: 'kind-tag', text: row.kind }), ' ', row.name), sort: row => `${row.kind}/${row.name}` },
     { id: 'namespace', title: 'Namespace', render: row => row.namespace || '—', sort: row => row.namespace },
     { id: 'age', title: 'Age', render: row => age(row.time), sort: row => -(new Date(row.time).getTime() || 0) },
-  ], row => showResource(row.item, row.resource), { id: 'overview:issues', key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, get empty() { const missing = Object.keys(data).filter(lacks); return missing.length ? `Nothing found, but not everything could be read: ${missing.join(', ')}.` : 'No issues: all nodes are ready, no pods are failing and there are no warning events.'; }, placeholder: 'Filter issues…', searchText: row => `${row.message} ${row.kind} ${row.name} ${row.namespace}` });
+  ], row => showResource(row.item, row.resource), { id: 'overview:issues', menu: (row, cell) => objectMenu(row.resource, row.item, { context, cell }), key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, get empty() { const missing = Object.keys(data).filter(lacks); return missing.length ? `Nothing found, but not everything could be read: ${missing.join(', ')}.` : 'No issues: all nodes are ready, no pods are failing and there are no warning events.'; }, placeholder: 'Filter issues…', searchText: row => `${row.message} ${row.kind} ${row.name} ${row.namespace}` });
   // The headline numbers open the view behind them.
   const cardTargets = { nodes: () => openView('resource', 'nodes', 'Nodes'), pods: () => openView('resource', 'pods', 'Pods'), issues: () => openView('problems', undefined, 'Problems') };
   for (const [id, go] of Object.entries(cardTargets)) { const node = cards[id]?.node; if (!node) continue; node.classList.add('card-link'); node.tabIndex = 0; node.setAttribute('role', 'link'); node.title = 'Open'; node.addEventListener('click', go); node.addEventListener('keydown', event => { if (event.key === 'Enter') go(); }); }
@@ -1247,18 +1270,10 @@ function usageStrip(resource, items, ctx) {
     part('CPU', formatCPU, total.cpu, total.cpuRequest, total.cpuLimit, total.cpuAllocatable, total.cpuMeasuredAllocatable),
     part('Memory', formatBytes, total.memory, total.memoryRequest, total.memoryLimit, total.memoryAllocatable, total.memoryMeasuredAllocatable), ...notes];
 }
-// A row's menu with the actions of the add-ons' catalog (Renew now, Suspend …) before Edit, unless the
-// menu has them already.
-function menuOf(resource, item) {
-  const menu = rowMenu(resource, item); const more = hooks.addonItems(resource, item, state.context);
-  if (!more.length || menu.some(entry => entry.addon)) return menu;
-  const edit = menu.findIndex(entry => entry.label === 'Edit');
-  return [...menu.slice(0, Math.max(0, edit)), ...more, ...(edit > 0 ? [] : ['-']), ...menu.slice(Math.max(0, edit))];
-}
 async function resourcePage(tab) {
   const signal = state.pageAbort.signal;
   const status = liveBadge();
-  const resource = tab.resource;
+  const resource = tab.resource; const { context } = state;
   const ctx = pageContext(usage);
   const withUsage = usesUsage(resource); const withPods = needsPods(resource);
   const template = templateFor(resource);
@@ -1272,7 +1287,7 @@ async function resourcePage(tab) {
   const strip = el('div', { class: 'usage-strip' });
   // Volume claims also take their fill into account (from /api/volumes, once it arrives).
   const toneOf = resource === 'persistentvolumeclaims' ? item => healthTone(resource, item, { fill: volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.level || '' }) : item => healthTone(resource, item);
-  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.shows(item)}` : liveStamp, pending: true, menu: item => menuOf(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${addons.titleInSentence(tab.title)}…` });
+  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.shows(item)}` : liveStamp, pending: true, menu: (item, cell) => objectMenu(resource, item, { context, cell }), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${addons.titleInSentence(tab.title)}…` });
   root.append(strip, view);
   // `received`: the list has arrived once. Until then a pods or usage refresh must not draw the
   // empty list, which said "No resources found" and "0 items" while the first page was on its way.
@@ -1299,7 +1314,9 @@ async function resourcePage(tab) {
   return root;
 }
 function eventTable(events, options = {}) {
-  return table(events, eventColumns(), item => showResource(item, 'events'), { key: liveKey, searchText: searchTextFor('events'), sortBy: 'lastSeen', placeholder: 'Filter events…', ...options });
+  const { context } = state;
+  const view = table(events, eventColumns(), item => showResource(item, 'events'), { key: liveKey, searchText: searchTextFor('events'), sortBy: 'lastSeen', placeholder: 'Filter events…', menu: item => eventMenu(item, { context, only: view.filter }), ...options });
+  return view;
 }
 async function eventPage() {
   const signal = state.pageAbort.signal;
@@ -1405,11 +1422,12 @@ function workloadSummary(app) {
 // The details of an application. Live data is filled into the panel as it stands (selected.fill): the filter
 // typed into its table, the scroll position, the keyboard's place and selected text stay.
 function showApplication(app) {
+  const { context } = state;
   const podsOf = (current, w) => (current.pods || []).filter(p => (p.metadata?.labels && w.item.spec?.selector) ? Object.entries(w.item.spec.selector.matchLabels || {}).every(([k, v]) => p.metadata.labels[k] === v) : false);
   const workloads = table([], [{ title: 'Kind', render: w => w.kind }, { title: 'Name', class: 'name', render: w => w.item.metadata?.name }, { title: 'Ready', render: w => `${w.ready}/${w.desired}` },
     { title: 'CPU', class: 'num', render: w => (w.usage.measured ? formatCPU(w.usage.cpu) : '—') },
     { title: 'Memory', class: 'num', render: w => (w.usage.measured ? formatBytes(w.usage.memory) : '—') },
-    { title: 'Status', render: w => badge(...appStatus(w.ready, w.desired, w.progressing)) }], w => showResource(w.item, w.resource), { key: w => liveKey(w.item), stamp: w => `${liveStamp(w.item)}|${w.usage.cpu}|${w.usage.memory}|${w.usage.measured}`, searchText: w => `${w.kind} ${w.item.metadata?.name}` });
+    { title: 'Status', render: w => badge(...appStatus(w.ready, w.desired, w.progressing)) }], w => showResource(w.item, w.resource), { menu: w => objectMenu(w.resource, w.item, { context }), key: w => liveKey(w.item), stamp: w => `${liveStamp(w.item)}|${w.usage.cpu}|${w.usage.memory}|${w.usage.measured}`, searchText: w => `${w.kind} ${w.item.metadata?.name}` });
   let head = el('div'); let meters = el('div'); let facts = el('dl');
   const put = (now, next) => { if (now.isEqualNode(next)) return now; now.replaceWith(next); return next; };
   const fill = current => {
@@ -1430,6 +1448,7 @@ async function applicationsPage() {
   const signal = state.pageAbort.signal;
   const status = liveBadge();
   const root = page('Applications', 'Workloads grouped into applications by their instance, Argo CD, Helm and app labels.', actions(status, button('↻ Refresh', refreshView, 'compact')));
+  const { context } = state;
   const view = table([], [
     { title: 'Application', class: 'name', render: app => app.name }, { title: 'Namespace', give: () => (state.namespace && state.namespace !== '*' ? 3 : undefined), render: app => app.namespace },
     { title: 'Workloads', give: 4, render: workloadSummary }, { id: 'ready', title: 'Ready', render: app => `${app.ready}/${app.desired}`, sort: app => app.desired },
@@ -1439,7 +1458,7 @@ async function applicationsPage() {
     // status stays whole; the id keeps Status among the columns that never give way.
     { id: 'status', title: 'Status', render: app => badge(...app.status) }, { title: 'Managed by', give: 2, render: app => app.managedByText },
     { title: 'Version', give: 1, render: app => app.versionText }, { title: 'Age', give: 5, render: app => age(app.created) },
-  ], showApplication, { id: 'applications', rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${usage.version}|${Object.values(app.summary || {}).join(',')}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', get empty() { const read = APP_WORKLOADS.map(([resource, kind]) => (errors.has(resource) ? '' : `${kind}s`)).filter(Boolean); return read.length ? `No ${read.join(', ').replace(/, (?=[^,]*$)/, ' or ')} in this scope.` : 'The workloads could not be read.'; } });
+  ], showApplication, { id: 'applications', menu: app => applicationItems({ name: app.name, namespace: app.namespace }, context, { open: () => showApplication(app), copy, onlyNamespace: hooks.onlyNamespace }), rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${usage.version}|${Object.values(app.summary || {}).join(',')}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', get empty() { const read = APP_WORKLOADS.map(([resource, kind]) => (errors.has(resource) ? '' : `${kind}s`)).filter(Boolean); return read.length ? `No ${read.join(', ').replace(/, (?=[^,]*$)/, ' or ')} in this scope.` : 'The workloads could not be read.'; } });
   const errors = new Map(); const notes = el('div');
   root.append(notes, view);
   const showErrors = () => notes.replaceChildren(...(errors.size ? [info(`${couldNotRead(errors, { context: labelFor(state.context) })} The applications below are without them.`, 'warn')] : []));
@@ -1526,11 +1545,11 @@ async function workloadsPage() {
     cards[resource] = { count, bar, legend };
     grid.append(card);
   }
-  const strip = el('div', { class: 'usage-strip' });
+  const strip = el('div', { class: 'usage-strip' }); const { context } = state;
   const consumptionView = table([], aggregateColumns('Workload', row => el('span', {}, el('span', { class: 'kind-tag', text: row.kind }), ' ', row.name), [{ id: 'namespace', title: 'Namespace', render: row => row.namespace, sort: row => row.namespace }, { id: 'kind', title: 'Kind', hidden: true, render: row => row.kind, sort: row => row.kind }]),
     row => showResource({ kind: row.kind, apiVersion: row.apiVersion, metadata: { name: row.name, namespace: row.namespace } }, resourceForKind(row.kind, row.apiVersion || '')),
     { id: 'workloads:consumption', key: row => row.key, stamp: row => `${row.pods.map(p => p.metadata.resourceVersion).join(',')}|${usage.version}`, sortBy: 'cpu', sortDesc: true, pending: true, placeholder: 'Filter workloads…', searchText: row => `${row.kind} ${row.name} ${row.namespace}`, empty: 'No pods in this scope.',
-      menu: row => [{ icon: '≋', label: 'Logs (all pods)', action: task(async () => { const resource = resourceForKind(row.kind, row.apiVersion || ''); const item = await get('/api/resource', { context: state.context, namespace: row.namespace, resource, name: row.name }); logsFor({ context: state.context, namespace: row.namespace, resource, name: row.name, item }); }) }] });
+      menu: row => objectMenu(resourceForKind(row.kind, row.apiVersion || ''), { kind: row.kind, apiVersion: row.apiVersion, metadata: { name: row.name, namespace: row.namespace } }, { context }) });
   const warnings = eventTable([], { pending: true, empty: 'No warning events in this scope.' });
   root.append(grid,
     el('div', { class: 'section-label' }, el('h2', { text: 'Consumption by workload' }), el('span', { text: 'Pods rolled up to their Deployment, StatefulSet, DaemonSet, CronJob or Job' })), strip, consumptionView,
@@ -1581,7 +1600,7 @@ async function helmChartsPage() {
     { id: 'version', title: 'Version', render: chart => chart.version || '—' },
     { id: 'appVersion', title: 'App version', render: chart => chart.app_version || '—' },
     { id: 'description', title: 'Description', class: 'wrap', render: chart => chart.description || '—' },
-  ], showChart, { id: 'helm:charts', key: chart => chart.name, stamp: chart => chart.version, menu: chart => [{ icon: '⇩', label: 'Install', action: () => installDialog(chart.name, chart.version) }, { icon: '☰', label: 'Details', action: () => showChart(chart) }], searchText: chart => `${chart.name} ${chart.description || ''}`, placeholder: 'Search charts…', empty: (data.repositories || []).length ? 'No charts found. Update your repositories to refresh their indexes.' : 'No Helm repositories configured yet. Add a repository to browse its charts.' }));
+  ], showChart, { id: 'helm:charts', key: chart => chart.name, stamp: chart => chart.version, menu: chart => [{ icon: '⇩', label: 'Install', action: () => installDialog(chart.name, chart.version) }, { icon: '☰', label: 'Details', action: () => showChart(chart) }, '-', { icon: '⧉', label: 'Copy name', action: () => copy(chart.name) }], searchText: chart => `${chart.name} ${chart.description || ''}`, placeholder: 'Search charts…', empty: (data.repositories || []).length ? 'No charts found. Update your repositories to refresh their indexes.' : 'No Helm repositories configured yet. Add a repository to browse its charts.' }));
   root.append(el('div', { class: 'section-label' }, el('h2', { text: 'Repositories' })), repositoriesPanel(data.repositories, render));
   return root;
 }
@@ -1626,6 +1645,7 @@ async function metricsPage() {
   // Live samples from metrics.k8s.io, in human-readable units.
   const ctx = pageContext(usage);
   const samplesNote = el('div');
+  const { context } = state;
   // One table for as long as the page is open: its filter, sorting and scroll position stay with each refresh.
   const samplesTable = table([], [
     { id: 'name', title: 'Name', class: 'name', locked: true, render: r => r.name, sort: r => r.name }, { id: 'scope', title: 'Type', render: r => r.scope, sort: r => r.scope },
@@ -1633,7 +1653,7 @@ async function metricsPage() {
     { id: 'cpu', title: 'CPU', class: 'num', render: r => formatCPU(r.cpu), sort: r => r.cpu, sortDesc: true }, { id: 'memory', title: 'Memory', class: 'num', render: r => formatBytes(r.memory), sort: r => r.memory, sortDesc: true },
     { id: 'containers', title: 'Containers', class: 'wrap', render: r => (r.containers ? [...r.containers].map(([n, c]) => `${n}: ${formatCPU(c.cpu)} · ${formatBytes(c.memory)}`).join('  |  ') : '—') },
     { id: 'sampled', title: 'Sampled', render: r => age(r.timestamp) },
-  ], r => (r.scope === 'Node' ? showResource({ kind: 'Node', metadata: { name: r.name } }, 'nodes') : showResource({ kind: 'Pod', metadata: { name: r.name, namespace: r.namespace } }, 'pods')), { id: 'metrics:samples', key: r => r.metadata.uid, stamp: () => String(usage.version), sortBy: 'cpu', sortDesc: true, pending: true, placeholder: 'Filter samples…', searchText: r => `${r.name} ${r.namespace}` });
+  ], r => (r.scope === 'Node' ? showResource({ kind: 'Node', metadata: { name: r.name } }, 'nodes') : showResource({ kind: 'Pod', metadata: { name: r.name, namespace: r.namespace } }, 'pods')), { id: 'metrics:samples', menu: r => objectMenu(r.scope === 'Node' ? 'nodes' : 'pods', { kind: r.scope, metadata: { name: r.name, namespace: r.namespace } }, { context }), key: r => r.metadata.uid, stamp: () => String(usage.version), sortBy: 'cpu', sortDesc: true, pending: true, placeholder: 'Filter samples…', searchText: r => `${r.name} ${r.namespace}` });
   root.append(el('div', { class: 'section-label' }, el('h2', { text: 'Live samples (metrics.k8s.io)' }), el('span', { text: 'Refreshed every 15 seconds' })), samplesNote, samplesTable);
   const renderSamples = () => {
     samplesNote.replaceChildren(...(usage.available === false ? [info(usage.message || 'metrics.k8s.io is unavailable. Install metrics-server to see live usage.')] : []));
@@ -1751,7 +1771,7 @@ function resourceDetails(selected) {
         const own = eventsOf(selected.item, selected.name);
         const response = await get('/api/events', { context: selected.context, namespace: selected.namespace || '*', fieldSelector: own.fieldSelector });
         const events = (response.items || []).filter(own.has).sort((a, b) => eventTime(b) - eventTime(a));
-        if (live()) body.replaceChildren(events.length ? eventTable(events, { empty: 'No events.' }) : empty('No events', 'Kubernetes keeps events for about an hour by default; nothing has been recorded for this object recently.', null, '⚑'));
+        if (live()) body.replaceChildren(events.length ? eventTable(events, { empty: 'No events.', menu: item => eventMenu(item, { context: selected.context }) }) : empty('No events', 'Kubernetes keeps events for about an hour by default; nothing has been recorded for this object recently.', null, '⚑'));
       }
     } catch (error) { if (live()) body.replaceChildren(info(error.message, 'error')); }
   }
@@ -1852,7 +1872,7 @@ async function forwardsPage() {
     { id: 'age', title: 'Started', give: 1, render: r => (r.createdAt ? `${age(r.createdAt)} ago` : '—'), sort: r => -(new Date(r.createdAt).getTime() || 0) },
     { id: 'error', title: 'Details', class: 'wrap', hidden: true, render: r => r.error || '—' },
   ], null, { id: 'forwards', key: r => r.id, stamp: r => `${r.status}|${r.localPort}|${r.restarts}|${r.lastError || ''}|${r.error || ''}|${r.serverChanged ? 1 : 0}`, searchText: r => `${r.name} ${r.context} ${labelFor(r.context)} ${r.namespace} ${r.localPort} ${r.error || ''}`, placeholder: 'Filter forwards…', empty: 'No port forwards. Open a pod or service and choose Port forward.',
-    menu: r => [{ icon: '↗', label: 'Open in browser', action: () => openForward(r), disabled: r.status !== 'ready' }, { icon: '↗', label: 'Open with HTTPS', action: () => openForward(r, 'https'), disabled: r.status !== 'ready' }, { icon: '⧉', label: 'Copy address', action: task(async () => { await navigator.clipboard.writeText(`http://localhost:${r.localPort}`); toast('Copied to clipboard.'); }) }, { icon: '↻', label: 'Restart', action: restart(r) }, '-', { icon: '■', label: 'Stop', danger: true, action: stop(r) }],
+    menu: r => forwardItems({ ...r, elsewhere: r.context === state.context ? '' : labelFor(r.context) }, r.context, { open: scheme => openForward(r, scheme), target: hooks.openRef, copy, restart: restart(r), stop: stop(r) }),
     bulk: (items, clear) => button(`Stop ${items.length}`, task(async () => { for (const item of items) await api(`/api/forwards/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {}); clear(); load(); }), 'danger compact') });
   const movedNote = el('div', { class: 'callout warn hidden', role: 'status' });
   root.append(movedNote, view, el('p', { class: 'list-note', text: 'Forwards are restored when Rubban starts, and restarted on the same local port if kubectl loses the connection.' }));
@@ -1878,7 +1898,7 @@ async function helmPage() {
     { id: 'appVersion', title: 'App version', render: r => r.app_version || r.appVersion || '—' },
     { id: 'status', title: 'Status', render: r => badge(r.status, r.status === 'deployed' ? 'good' : /failed/.test(r.status) ? 'bad' : 'warn'), sort: r => r.status },
     { id: 'updated', title: 'Updated', render: r => helmAgo(r.updated), sort: r => -(timeSeconds(r.updated) || 0) },
-  ], showRelease, { id: 'helm:releases', key: r => `${r.namespace}/${r.name}`, stamp: r => `${r.revision}|${r.status}`, menu: releaseMenu, searchText: r => `${r.name} ${r.namespace} ${r.chart} ${r.status}`, placeholder: 'Filter releases…', empty: 'No Helm releases in this scope.' }));
+  ], showRelease, { id: 'helm:releases', key: r => `${r.namespace}/${r.name}`, stamp: r => `${r.revision}|${r.status}`, menu: r => releaseItems({ name: r.name, namespace: r.namespace }, state.context, { details: () => showRelease(r), own: releaseMenu(r), copy, onlyNamespace: hooks.onlyNamespace }), searchText: r => `${r.name} ${r.namespace} ${r.chart} ${r.status}`, placeholder: 'Filter releases…', empty: 'No Helm releases in this scope.' }));
   return root;
 }
 function helmDialog(action, release = {}) {
@@ -1893,8 +1913,9 @@ function helmDialog(action, release = {}) {
 
 function discoveryPage() {
   const root = page('API & custom resources', 'Browse resource types discovered directly from your cluster API. Open any type as a first class resource view.');
+  const openKind = (item, options) => openView('resource', item.group ? `${item.name}.${item.group}` : item.name, item.kind || item.name, options);
   const available = state.discovery.filter(resource => (resource.verbs || []).includes('list'));
-  root.append(table(available, [{ title: 'Resource', class: 'name', render: item => item.name }, { title: 'Kind', render: item => item.kind }, { title: 'API group', render: item => item.group || 'core' }, { title: 'Scope', render: item => badge(item.namespaced ? 'Namespaced' : 'Cluster') }, { title: 'Supported actions', render: item => (item.verbs || []).join(', ') }], item => openView('resource', item.group ? `${item.name}.${item.group}` : item.name, item.kind || item.name), { searchText: item => `${item.name} ${item.kind} ${item.group}`, placeholder: 'Find an API resource type…', empty: 'No discovery data is available yet. Refresh or reconnect the cluster.' })); return root;
+  root.append(table(available, [{ title: 'Resource', class: 'name', render: item => item.name }, { title: 'Kind', render: item => item.kind }, { title: 'API group', render: item => item.group || 'core' }, { title: 'Scope', render: item => badge(item.namespaced ? 'Namespaced' : 'Cluster') }, { title: 'Supported actions', render: item => (item.verbs || []).join(', ') }], openKind, { menu: item => [{ icon: '☰', label: 'Open', action: () => openKind(item) }, { icon: '+', label: 'Open in a new tab', action: () => openKind(item, { newTab: true }) }, '-', { icon: '⧉', label: 'Copy name', action: () => copy(item.group ? `${item.name}.${item.group}` : item.name) }], searchText: item => `${item.name} ${item.kind} ${item.group}`, placeholder: 'Find an API resource type…', empty: 'No discovery data is available yet. Refresh or reconnect the cluster.' })); return root;
 }
 
 async function settingsPage() {
@@ -2037,6 +2058,12 @@ function setNamespace(namespace, { quiet = false } = {}) {
   select.value = namespace; state.namespace = namespace; activeTab().namespace = namespace;
   if (!quiet) { state.selected = null; $('#drawer').classList.add('hidden'); renderTabs(); render(); saveTabs(); }
 }
+// Opens a view of one namespace in its own tab; the tab in front keeps the namespace it shows.
+function openViewIn(namespace, section) {
+  const tab = activeTab(); const own = tab.namespace;
+  setNamespace(namespace, { quiet: true }); tab.namespace = own;
+  openView(section, undefined, undefined, { newTab: true });
+}
 const commandBar = createCommandBar({ allNav, namespacesOf: context => cacheOf(context).namespaces, setNamespace });
 function commandResults(input) {
   const query = commandBar.update(input);
@@ -2177,7 +2204,8 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   else if (tabAction === 'next' || tabAction === 'previous') cycleTab(tabAction === 'previous' ? -1 : 1);
 });
 setupRollouts({ liveList });
-addons.setupAddons({ cacheOf, drawSidebar: navigation, openGroup: id => { state.navOpen.add(id); saveNavOpen(); navigation(); }, icon, liveList, rowMenu });
+addons.setupAddons({ cacheOf, drawSidebar: navigation, openGroup: id => { state.navOpen.add(id); saveNavOpen(); navigation(); }, icon, liveList, rowMenu: (resource, item) => objectMenu(resource, item, { context: state.context }) });
+setupMenus();
 Object.assign(hooks, {
   signIn: context => signIn(context).catch(error => toast(error.message, true)),
   openSwitcher: () => openSwitcher(),
@@ -2200,5 +2228,10 @@ Object.assign(hooks, {
   openExternal: openExternalLink,
   closeDrawer,
   showDrawer,
+  setNamespace,
+  openViewIn,
+  openEntry,
+  openGroups,
+  closeTabs,
 });
 init();

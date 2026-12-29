@@ -207,6 +207,7 @@ export function advisorPage({ liveList, showResource }) {
           el('span', { class: 'meter-bar' }, el('span', { class: 'meter-fill', 'data-level': gradeLevel(entry.grade) === 'good' ? '' : gradeLevel(entry.grade), style: `width:${entry.score ?? 0}%` })),
           el('span', { class: 'advisor-ns-score', text: entry.score === null ? '—' : String(entry.score) }),
           el('span', { class: 'advisor-ns-counts' }, SEVERITIES.map(severity => (entry[severity] ? el('span', {}, el('i', { class: `severity-dot ${severity}` }), number(entry[severity])) : null))));
+        row._menu = () => [{ heading: 'Namespace', name: entry.namespace }, { icon: '◎', label: 'Show only this namespace', action: () => row.click() }, { icon: '☰', label: 'Open namespace details', action: () => hooks.openRef({ kind: 'Namespace', name: entry.namespace }, context) }, { icon: '⧉', label: 'Copy name', action: () => hooks.copy(entry.namespace) }];
         row.addEventListener('click', () => {
           const select = $('#namespace');
           if (![...select.options].some(option => option.value === entry.namespace)) select.append(el('option', { value: entry.namespace, text: entry.namespace }));
@@ -257,14 +258,17 @@ export function advisorPage({ liveList, showResource }) {
   }
   const objectLink = finding => link(finding.name, () => openObject(finding, showResource), `Open ${finding.kind} ${finding.name}`);
 
+  // A right-click offers what the row's buttons and its link do.
+  const withMenu = (finding, node) => Object.assign(node, { _menu: () => hooks.buttonMenu(node.querySelector('.advisor-actions'), { kind: finding.kind, name: finding.name }, [{ icon: '☰', label: 'Open object', action: () => openObject(finding, showResource) }]) });
+
   function ruleGroup(group, suppressed) {
     const rule = group.rule;
-    const rows = group.findings.map(finding => el('div', { 'data-key': finding.id, class: `advisor-row${suppressed.has(finding.id) ? ' suppressed' : ''}` },
+    const rows = group.findings.map(finding => withMenu(finding, el('div', { 'data-key': finding.id, class: `advisor-row${suppressed.has(finding.id) ? ' suppressed' : ''}` },
       el('span', { class: 'advisor-what' }, el('span', { class: 'problem-kind', text: finding.kind }), objectLink(finding)),
       el('span', { class: 'advisor-ns muted', text: finding.resource === 'namespaces' ? '' : finding.namespace }),
       el('span', { class: 'advisor-detail', text: finding.detail, title: finding.detail }),
       suppressed.has(finding.id) ? badge('suppressed') : el('span'),
-      actions(finding, suppressed)));
+      actions(finding, suppressed))));
     return groupNode(`rule:${rule.id}`, rule.severity !== 'info',
       [el('i', { class: `severity-dot ${rule.severity}`, title: rule.severity }), el('strong', { class: 'advisor-group-title', text: rule.title }), badge(rule.category), el('span', { class: 'advisor-count', text: number(group.findings.length) })],
       [el('div', { class: 'advisor-explain' }, el('p', {}, el('strong', { text: 'Why it matters. ' }), rule.why), el('p', {}, el('strong', { text: 'How to fix. ' }), rule.fix)), ...rows]);
@@ -272,13 +276,13 @@ export function advisorPage({ liveList, showResource }) {
   function workloadGroup(group, suppressed, pssByKey) {
     const pss = pssByKey.get(`${group.resource}|${group.namespace}|${group.name}`);
     const worst = group.findings.reduce((best, finding) => (SEVERITIES.indexOf(finding.severity) < SEVERITIES.indexOf(best) ? finding.severity : best), 'info');
-    const rows = group.findings.map(finding => el('div', { 'data-key': finding.id, class: `advisor-row by-workload${suppressed.has(finding.id) ? ' suppressed' : ''}` },
+    const rows = group.findings.map(finding => withMenu(finding, el('div', { 'data-key': finding.id, class: `advisor-row by-workload${suppressed.has(finding.id) ? ' suppressed' : ''}` },
       el('i', { class: `severity-dot ${finding.severity}`, title: finding.severity }),
       el('div', { class: 'advisor-finding' },
         el('div', {}, el('strong', { text: finding.title }), ' ', badge(finding.category), suppressed.has(finding.id) ? badge('suppressed') : null),
         finding.detail ? el('div', { class: 'advisor-detail-line', text: finding.detail }) : null,
         el('div', { class: 'advisor-explain-line muted' }, el('span', { text: finding.why }), ' ', el('span', { class: 'advisor-how', text: finding.fix }))),
-      actions(finding, suppressed)));
+      actions(finding, suppressed))));
     const link = el('a', { href: '#', class: 'link', onclick: event => { event.preventDefault(); event.stopPropagation(); openObject(group.findings[0], showResource); } }, group.name);
     return groupNode(`workload:${group.key}`, false,
       [el('i', { class: `severity-dot ${worst}` }), el('span', { class: 'problem-kind', text: group.kind }), el('strong', { class: 'advisor-group-title' }, link), group.resource === 'namespaces' ? null : el('span', { class: 'muted', text: group.namespace }), pss ? pssBadge(pss.level) : null, el('span', { class: 'advisor-count', text: number(group.findings.length) })],

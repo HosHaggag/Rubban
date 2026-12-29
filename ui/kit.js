@@ -112,7 +112,7 @@ export function popupMenu(anchor, items, at) {
   const menu = el('div', { class: 'popup-menu', role: 'menu' });
   for (const item of list) {
     if (item === '-') { menu.append(el('div', { class: 'menu-sep' })); continue; }
-    if (item.heading) { menu.append(el('div', { class: 'menu-heading', text: item.heading, title: item.title })); continue; }
+    if (item.heading) { menu.append(el('div', { class: `menu-heading${item.name ? ' of-object' : ''}`, title: item.name }, item.name ? [el('span', { class: 'kind-tag', text: item.heading }), ' ', el('strong', { text: item.name }), item.cluster ? el('span', { class: 'menu-cluster', text: ` in ${item.cluster}` }) : null] : item.heading)); continue; }
     if (item.checkbox) { menu.append(el('label', { class: 'menu-item check' }, el('input', { type: 'checkbox', checked: item.checked, onchange: event => item.onChange(event.target.checked) }), item.label)); continue; }
     // The keyboard goes back to the object first: a dialog or details the item opens return there too.
     menu.append(el('button', { type: 'button', class: `menu-item${item.danger ? ' danger' : ''}`, role: 'menuitem', disabled: item.disabled, title: item.title || '', onclick: event => { event.stopPropagation(); const back = openMenu?.back; closeMenus(); back?.(); item.action(); } }, el('span', { class: 'menu-icon', text: item.icon || '' }), item.label));
@@ -133,7 +133,7 @@ export function popup(anchor, menu, at) {
   menu.classList.add('popup-menu');
   menu.addEventListener('mousedown', event => event.stopPropagation());
   menu.addEventListener('contextmenu', event => { if (keepsNative(event)) return; event.preventDefault(); event.stopPropagation(); });
-  const boxes = new Set([document]); for (let box = anchor.parentElement; box; box = box.parentElement) boxes.add(box);
+  const boxes = new Map(); for (let box = anchor.parentElement; box; box = box.parentElement) boxes.set(box, placeOf(box));
   const back = returnTo(anchor);
   (anchor.closest('dialog[open]') || document.body).append(menu); openMenu = { node: menu, boxes, back };
   const rect = anchor.getBoundingClientRect(); const size = menu.getBoundingClientRect();
@@ -150,7 +150,12 @@ export function popup(anchor, menu, at) {
   return menu;
 }
 document.addEventListener('mousedown', closeMenus);
-document.addEventListener('scroll', event => { if (openMenu?.boxes.has(event.target)) closeMenus(); }, { capture: true, passive: true });
+// Only a box that really moved since: the event of a scroll that ended before the menu opened comes later.
+const placeOf = box => `${box.scrollTop},${box.scrollLeft}`;
+document.addEventListener('scroll', event => {
+  const box = event.target === document ? document.documentElement : event.target;
+  if (openMenu?.boxes.has(box) && openMenu.boxes.get(box) !== placeOf(box)) closeMenus();
+}, { capture: true, passive: true });
 // Escape closes only the menu (not the drawer or the dialog behind it) and puts focus back on what
 // opened it.
 document.addEventListener('keydown', event => {
@@ -739,10 +744,11 @@ export function dl(pairs) {
   return node;
 }
 export function link(text, onClick, title = '') { return el('a', { href: '#', class: 'link', title, onclick: event => { event.preventDefault(); event.stopPropagation(); onClick(); } }, text); }
-export function chips(map, { empty: emptyText = '' } = {}) {
+// label: these are an object's own labels, by which its list can be filtered.
+export function chips(map, { empty: emptyText = '', label = false } = {}) {
   const entries = Object.entries(map || {});
   if (!entries.length) return emptyText ? el('span', { class: 'muted', text: emptyText }) : '';
-  return el('div', { class: 'tags' }, entries.map(([key, value]) => el('span', { class: 'chip', title: `${key}=${value}` }, `${key}${value !== '' && value !== undefined ? `=${value}` : ''}`)));
+  return el('div', { class: 'tags' }, entries.map(([key, value]) => Object.assign(el('span', { class: 'chip', title: `${key}=${value}` }, `${key}${value !== '' && value !== undefined ? `=${value}` : ''}`), { _pair: [key, value], _label: label })));
 }
 export function copyButton(text, label = 'Copy') { return button(label, task(async event => { event?.stopPropagation?.(); await navigator.clipboard.writeText(typeof text === 'function' ? text() : text); toast('Copied to clipboard.'); }), 'quiet compact'); }
 export function download(filename, text, type = 'text/plain') {

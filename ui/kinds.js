@@ -65,7 +65,7 @@ export function pageContext(usage) {
 const muted = text => el('span', { class: 'muted', text });
 // Related objects in a row (namespace, owner, node) are links that open that object.
 const openRef = (kind, name, namespace = '', apiVersion = '') => hooks.showResource?.({ kind, apiVersion, metadata: { name, namespace } }, resourceForKind(kind, apiVersion));
-export const refCell = (kind, name, namespace = '', apiVersion = '') => (name ? link(name, () => openRef(kind, name, namespace, apiVersion), `Open ${kind} ${name}`) : muted('—'));
+export const refCell = (kind, name, namespace = '', apiVersion = '') => (name ? Object.assign(link(name, () => openRef(kind, name, namespace, apiVersion), `Open ${kind} ${name}`), { _ref: { kind, name, namespace, apiVersion } }) : muted('—'));
 const levelOf = fraction => (fraction >= 0.9 ? 'bad' : fraction >= 0.75 ? 'warn' : 'good');
 export function usageCell(kind, used, { base, baseLabel } = {}) {
   if (!Number.isFinite(used)) return muted('—');

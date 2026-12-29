@@ -15,6 +15,10 @@ const picksOf = context => { if (!picks.has(context)) picks.set(context, { nodes
 const fmtOf = kind => (kind === 'cpu' ? formatCPU : formatBytes);
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
+// "Show in Capacity" on a node: the next time the cards are drawn, its card comes into view.
+let wanted = '';
+export function showNode(name) { wanted = name; }
+
 // ---- Bars -------------------------------------------------------------------------------------
 // One bar: requested (solid), simulated incoming requests (hatched) and live usage (thin line).
 function bar({ allocatable, requested, incoming = 0, used, label, kind }) {
@@ -153,6 +157,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       tile.addEventListener('mouseenter', show); tile.addEventListener('focus', show);
       tile.addEventListener('mouseleave', tip.hide); tile.addEventListener('blur', tip.hide);
       tile.addEventListener('click', () => { tip.hide(); hooks.showResource(current[index].pod, 'pods'); });
+      tile._menu = () => { tip.hide(); return hooks.objectMenu('pods', current[index].pod, { context }); };
       tile.dataset.index = String(index);
       return tile;
     });
@@ -192,7 +197,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     const meta = [entry.roles.length ? entry.roles.join(', ') : 'worker', entry.zone, entry.instanceType].filter(Boolean).join(' · ');
     return el('article', { class: `cap-node${drained ? ' draining' : ''}${destination ? ' destination' : ''}${pick.nodes.has(entry.name) ? ' picked' : ''}`, 'aria-label': `Node ${entry.name}` },
       el('header', { class: 'cap-node-head' },
-        el('button', { type: 'button', class: 'cap-node-name', title: 'Open node details', onclick: () => hooks.showResource(entry.node, 'nodes') }, entry.name),
+        Object.assign(el('button', { type: 'button', class: 'cap-node-name', title: 'Open node details', onclick: () => hooks.showResource(entry.node, 'nodes') }, entry.name), { _menu: () => hooks.objectMenu('nodes', nodeItem(entry.name) || entry.node, { context }) }),
         el('span', { class: 'cap-node-badges' }, drained ? badge('Draining (simulated)', 'warn') : destination ? badge(`+${plural(destination.incoming.length, 'pod')} (simulated)`, 'info') : null, stateBadges(entry))),
       el('div', { class: 'cap-node-meta', text: meta }),
       bar({ label: 'CPU', kind: 'cpu', allocatable: entry.allocatable.cpu, requested: entry.requested.cpu, incoming: incoming?.cpu || 0, used: sample ? sample.cpu : NaN }),
@@ -231,6 +236,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
         el('span', { class: 'cap-wait-name', title: `${facts.namespace}/${facts.name}` }, el('strong', { text: facts.name }), el('small', { class: 'muted', text: ` ${facts.namespace}` })),
         el('span', { class: 'cap-wait-req', text: `${formatCPU(facts.requests.cpu)} · ${formatBytes(facts.requests.memory)}` }),
         el('span', { class: 'cap-wait-why' }, el('span', { text: facts.reason }), el('small', { class: 'muted cap-wait-check' }, ...(check.fits.length ? [`Rubban's check: it would fit on ${check.fits.join(', ')} now (something this view does not model holds it, or the scheduler has not retried yet).`] : [el('span', { text: "Rubban's check:" }), ...rejectionLines(check.rejections).map(line => el('span', { text: line.text, title: line.nodes.length > 6 ? line.nodes.join(', ') : null }))]))));
+      node._menu = () => hooks.objectMenu('pods', (model.waiting.find(pod => pod.key === facts.key) || facts).pod, { context });
       return node;
     });
     waitingHost.replaceChildren(el('div', { class: 'section-label' }, el('h2', { text: `Waiting for a node (${model.waiting.length})` }), el('span', { text: 'Pods the scheduler has not placed, with its reason' })), el('div', { class: 'panel cap-waiting' }, rows));
@@ -340,6 +346,8 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     nodeCards = next;
     const current = grid.children;
     if (current.length !== nodes.length || nodes.some((node, index) => current[index] !== node)) grid.replaceChildren(...nodes);
+    const card = wanted && nodeCards.get(wanted)?.node;
+    if (card?.isConnected) { wanted = ''; card.scrollIntoView({ block: 'center' }); card.querySelector('.cap-node-name').focus({ preventScroll: true }); }
   }
   function draw() {
     if (!data.nodes || !data.pods) return;

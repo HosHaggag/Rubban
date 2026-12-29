@@ -41,10 +41,10 @@ export function appErrors(app) {
 // An application keeps the cluster it was first acted on in (the page or details it was listed in), so
 // a dialog left open or a bulk action still running goes there when the tab in front changes.
 const clusters = new WeakMap();
-const bind = app => { if (!clusters.has(app)) clusters.set(app, state.context); return app; };
+const bind = (app, context = state.context) => { if (!clusters.has(app)) clusters.set(app, context); return app; };
 // Several applications are bound together, before the first request: bound one by one, those whose turn
 // comes after the tab in front changed would go to the other cluster.
-const bindAll = apps => (Array.isArray(apps) ? apps : [apps]).map(bind);
+const bindAll = apps => (Array.isArray(apps) ? apps : [apps]).map(app => bind(app));
 const clusterOf = app => bind(app) && clusters.get(app);
 const target = app => ({ context: clusterOf(app), namespace: app.metadata.namespace, name: app.metadata.name });
 async function call(app, body, message) {
@@ -160,8 +160,8 @@ async function rollback(app, entry) {
   await call(app, { action: 'rollback', id: entry.id }, 'Rollback requested.');
 }
 
-export function appMenu(app) {
-  bind(app);
+export function appMenu(app, context) {
+  bind(app, context);
   const running = operationRunning(app);
   return [
     { icon: '↻', label: 'Refresh', action: task(() => refresh(app)) },
@@ -171,7 +171,8 @@ export function appMenu(app) {
     running ? { icon: '■', label: 'Terminate operation', action: task(() => terminate(app)) } : null,
     { icon: '⚙', label: `Auto-sync: ${autoSync(app).text}…`, action: () => autoSyncDialog(app) },
     '-',
-    { icon: '✎', label: 'Edit', action: () => hooks.showResource(app, APPS, { tab: 'yaml', context: clusterOf(app) }) },
+    ...(hooks.addonItems?.(APPS, app, clusterOf(app)) || []),
+    { icon: '✎', label: 'Edit', edit: true, action: () => hooks.showResource(app, APPS, { tab: 'yaml', context: clusterOf(app) }) },
     ...deleteOptions(app),
   ];
 }
@@ -209,7 +210,9 @@ function operationSection(app) {
 function resourcesSection(app) {
   const resources = [...(app.status?.resources || [])].sort((a, b) => (a.status === 'OutOfSync' ? 0 : 1) - (b.status === 'OutOfSync' ? 0 : 1) || (['Degraded', 'Missing'].includes(a.health?.status) ? 0 : 1) - (['Degraded', 'Missing'].includes(b.health?.status) ? 0 : 1) || `${a.kind}/${a.name}`.localeCompare(`${b.kind}/${b.name}`));
   if (!resources.length) return muted('Argo CD has not reported any resources yet.');
-  const open = r => hooks.showResource({ kind: r.kind, apiVersion: r.group ? `${r.group}/${r.version}` : r.version || 'v1', metadata: { name: r.name, namespace: r.namespace || '' } }, resourceForKind(r.kind, r.group ? `${r.group}/${r.version}` : ''));
+  const versionOf = r => (r.group ? `${r.group}/${r.version}` : '');
+  const refOf = r => ({ kind: r.kind, apiVersion: versionOf(r) || r.version || 'v1', metadata: { name: r.name, namespace: r.namespace || '' } });
+  const open = r => hooks.showResource(refOf(r), resourceForKind(r.kind, versionOf(r)));
   return table(resources, [
     { id: 'kind', title: 'Kind', render: r => el('span', { class: 'kind-tag', text: r.kind }), sort: r => r.kind },
     { id: 'name', title: 'Name', class: 'name', render: r => r.name, sort: r => r.name },
@@ -217,7 +220,7 @@ function resourcesSection(app) {
     { id: 'sync', title: 'Sync', render: r => syncBadge(r.status), sort: r => r.status },
     { id: 'health', title: 'Health', render: r => (r.health?.status ? healthBadge(r.health.status) : muted('—')), sort: r => r.health?.status },
     { id: 'message', title: 'Message', class: 'wrap', render: r => r.health?.message || (r.requiresPruning ? 'Requires pruning' : '') || '—' },
-  ], open, { key: r => `${r.group}/${r.kind}/${r.namespace}/${r.name}`, stamp: r => `${r.status}|${r.health?.status}|${r.health?.message}`, placeholder: 'Filter resources…', searchText: r => `${r.kind} ${r.name} ${r.namespace} ${r.status} ${r.health?.status}`.toLowerCase() });
+  ], open, { menu: r => hooks.objectMenu(resourceForKind(r.kind, versionOf(r)), refOf(r), { context: clusterOf(app) }), key: r => `${r.group}/${r.kind}/${r.namespace}/${r.name}`, stamp: r => `${r.status}|${r.health?.status}|${r.health?.message}`, placeholder: 'Filter resources…', searchText: r => `${r.kind} ${r.name} ${r.namespace} ${r.status} ${r.health?.status}`.toLowerCase() });
 }
 function historySection(app) {
   const history = [...(app.status?.history || [])].reverse();
@@ -307,7 +310,7 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
     { id: 'autosync', title: 'Auto-sync', class: 'wrap', render: app => autoSync(app).text, sort: app => (autoSync(app).on ? 0 : 1) },
     { id: 'destination', title: 'Destination', render: destinationText, sort: destinationText },
     { id: 'source', title: 'Source', class: 'wrap', hidden: true, render: app => sourcesOf(app).map(s => `${shortRepo(s.repoURL)}${s.path ? ` · ${s.path}` : ''}${s.chart ? ` · ${s.chart}` : ''}`).join(', ') },
-  ], app => hooks.showResource(app, APPS), { id: 'argo:manage', key: liveKey, pending: true, menu: appMenu, sortBy: 'problems', placeholder: 'Filter applications…', empty: 'No Argo CD applications match these filters.',
+  ], app => hooks.showResource(app, APPS), { id: 'argo:manage', key: liveKey, pending: true, menu: (app, cell) => hooks.objectMenu(APPS, app, { context: clusterOf(app), cell }), sortBy: 'problems', placeholder: 'Filter applications…', empty: 'No Argo CD applications match these filters.',
     searchText: app => `${app.metadata.name} ${app.metadata.namespace} ${app.spec?.project} ${app.spec?.destination?.namespace} ${sourcesOf(app).map(s => s.repoURL).join(' ')}`.toLowerCase(),
     bulk: (items, clear) => el('span', { class: 'actions' },
       button(`Refresh ${items.length}`, task(async () => { await refreshApplications(items); clear(); }), 'compact'),
@@ -320,7 +323,7 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
     { id: 'source', title: 'Source', render: row => row.source, sort: row => row.source },
     { id: 'message', title: 'Message', class: 'wrap', locked: true, render: row => el('span', { class: 'argo-message', text: row.message }), sort: row => row.message },
     { id: 'when', title: 'When', render: row => (row.time ? `${age(row.time)} ago` : '—'), sort: row => -(new Date(row.time || 0).getTime()) },
-  ], row => hooks.showResource(row.app, APPS), { id: 'argo:errors', key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, placeholder: 'Filter errors…', empty: 'No Argo CD errors or warnings. Every application is reporting cleanly.', searchText: row => `${row.app.metadata.name} ${row.source} ${row.message}`.toLowerCase() });
+  ], row => hooks.showResource(row.app, APPS), { id: 'argo:errors', menu: row => hooks.objectMenu(APPS, row.app, { context: clusterOf(row.app) }), key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, placeholder: 'Filter errors…', empty: 'No Argo CD errors or warnings. Every application is reporting cleanly.', searchText: row => `${row.app.metadata.name} ${row.source} ${row.message}`.toLowerCase() });
   root.append(el('div', { class: 'cards argo-cards' }, Object.values(cards).map(card => card.node)),
     el('div', { class: 'filter-bar' }, syncSelect, healthSelect, projectSelect, problemsToggle),
     view,

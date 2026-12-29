@@ -3,7 +3,7 @@
 // follows the rollout and says in plain words whether it is going well, stuck or failing, with Undo,
 // the new pods' logs, Pause/Resume and the details one click away. Cards stay across views, tabs and
 // clusters; each one watches its own cluster and namespace (not the current tab's) until dismissed.
-import { state, hooks, el, button, badge, toast, task, get, post, confirmAction } from './kit.js';
+import { state, hooks, el, button, badge, toast, task, get, post, confirmAction, contextMenu } from './kit.js';
 import { infoFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
 import { workloadSelector, containersOf } from './ops.js';
@@ -44,7 +44,7 @@ async function beforeRollout(ref) {
 function ensureStack() {
   if (stack?.isConnected) return stack;
   stack = el('aside', { class: 'rollout-stack', 'aria-label': 'Rollouts in progress' });
-  document.body.append(stack);
+  document.body.append(stack); contextMenu(stack, '*', node => node._menu?.());
   // Toasts sit above the cards instead of on top of them.
   new ResizeObserver(() => document.documentElement.style.setProperty('--rollouts-height', `${stack.offsetHeight ? stack.offsetHeight + 8 : 0}px`)).observe(stack);
   return stack;
@@ -129,6 +129,7 @@ function createCard(target, track, key) {
     parts.bar,
     el('div', { class: 'rollout-body' }, parts.counts, parts.detail, parts.hint, el('div', { class: 'rollout-actions' }, parts.undo, parts.logs, target.resource === 'deployments' ? parts.pause : null, parts.details)));
   card.parts = parts;
+  card.node._menu = () => hooks.buttonMenu(card.node, { kind, name: target.name, elsewhere: target.context === state.context ? '' : meta.label }, [{ icon: '×', label: 'Stop watching', action: () => dismiss(card) }]);
   return card;
 }
 

@@ -5,7 +5,7 @@ import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPer
 import { meter } from './charts.js';
 import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell, certCell, isStatusColumn, statusBadge } from './kinds.js';
 import { trueWhenHealthy } from './kinds-core.js';
-import { rowMenu, forwardDialog, logsFor, shell, rollback, setDefaultClass, kubeconfigDialog, openExternal } from './ops.js';
+import { rowMenu, compareDialog, forwardDialog, logsFor, shell, rollback, setDefaultClass, kubeconfigDialog, openExternal } from './ops.js';
 import { muted, refLink, kindRef, metaSection, conditionsList, tolerationsTable, simpleTable, jsonBlock, affinitySummary, consumption, podsSection, metricsView } from './detail-common.js';
 import { podQueries, namespaceQueries, nodeQueries, pvcQueries, ingressQueries, podPattern } from './promql.js';
 import { canSnapshot, snapshotButton } from './snapshot.js';
@@ -22,7 +22,7 @@ const workloadKinds = new Set(['Deployment', 'StatefulSet', 'DaemonSet', 'Replic
 
 // ---- Action buttons for the drawer (mirrors the row menu) -------------------------------------
 export function detailActions(selected) {
-  const items = rowMenu(selected.resource, selected.item).filter(item => item !== '-' && !item.heading);
+  const items = rowMenu(selected.resource, selected.item, { context: selected.context }).filter(item => item !== '-' && !item.heading);
   const comparable = selected.resource !== 'secrets' && selected.item.kind !== 'Secret';
   return el('div', { class: 'detail-actions' }, items.map(item => {
     const node = button([el('span', { class: 'btn-icon', text: item.icon || '' }), item.label], () => item.action(), `compact${item.danger ? ' danger' : ''}`);
@@ -30,22 +30,6 @@ export function detailActions(selected) {
     return node;
   }), comparable ? button([el('span', { class: 'btn-icon', text: '⇆' }), 'Compare…'], () => compareDialog(selected), 'compact') : null,
   canSnapshot(selected.resource) ? snapshotButton(selected) : null);
-}
-
-// Compare this resource with the same (or another) one in another cluster or namespace. Secrets are not offered.
-function compareDialog(selected) {
-  const names = [...new Set([...state.tabs.map(tab => tab.context).filter(Boolean), ...state.contexts.map(context => context.name)])];
-  const other = names.find(name => name !== selected.context) || selected.context;
-  const form = makeForm([
-    { name: 'context', label: 'Cluster', options: names.map(name => ({ value: name, label: hooks.labelFor?.(name) || name })), value: other },
-    { name: 'namespace', label: 'Namespace', value: selected.namespace || '', placeholder: selected.namespace ? '' : 'Cluster scoped', help: selected.namespace ? 'Defaults to the same namespace.' : '' },
-    { name: 'name', label: 'Name', value: selected.name, required: true },
-  ], 'Compare', values => {
-    document.getElementById('action-dialog').close();
-    hooks.openCompare({ context: selected.context, namespace: selected.namespace || '', resource: selected.resource, name: selected.name }, { context: values.context, namespace: values.namespace.trim(), resource: selected.resource, name: values.name.trim() });
-    return 'Opened in a new tab.';
-  });
-  modal('Compare', `${selected.name} · ${hooks.labelFor?.(selected.context) || selected.context} with…`, form);
 }
 
 // ---- Pods ---------------------------------------------------------------------------------------
@@ -121,7 +105,7 @@ function containerCard(selected, container, status, { init = false, ephemeral = 
     meter({ label: 'CPU', used: usage ? usage.cpu : NaN, total: parseCPU(limits.cpu) || parseCPU(requests.cpu) || usage?.cpu, request: parseCPU(requests.cpu) || undefined, limit: parseCPU(limits.cpu) || undefined, detail: `${usage ? formatCPU(usage.cpu) : 'not reported'} · request ${requests.cpu ? cpuText(requests.cpu) : '—'} · limit ${limits.cpu ? cpuText(limits.cpu) : '—'}` }),
     meter({ label: 'Memory', used: usage ? usage.memory : NaN, total: parseMemory(limits.memory) || parseMemory(requests.memory) || usage?.memory, request: parseMemory(requests.memory) || undefined, limit: parseMemory(limits.memory) || undefined, detail: `${usage ? formatBytes(usage.memory) : 'not reported'} · request ${requests.memory ? memText(requests.memory) : '—'} · limit ${limits.memory ? memText(limits.memory) : '—'}` })) : '';
   const extraResources = Object.keys({ ...requests, ...limits }).filter(key => !['cpu', 'memory'].includes(key));
-  return el('div', { class: 'container-card' }, head, usageNode, dl([
+  return Object.assign(el('div', { class: 'container-card' }, head, usageNode, dl([
     ['Status', stateDetail],
     ['Last state', last ? `${last.reason || 'Terminated'} · exit ${last.exitCode} · ${age(last.finishedAt)} ago${last.message ? ` · ${last.message}` : ''}` : ''],
     ['Restarts', status?.restartCount ? String(status.restartCount) : ''],
@@ -138,7 +122,7 @@ function containerCard(selected, container, status, { init = false, ephemeral = 
     ['Security', container.securityContext ? Object.entries(container.securityContext).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ') : ''],
   ]),
   env.length ? section(`Environment (${env.length})`, simpleTable(env, [['Name', row => el('span', { class: 'mono', text: row.name })], ['Value', row => row.value]]), { open: env.length <= 12 }) : '',
-  mounts.length ? section(`Mounts (${mounts.length})`, simpleTable(mounts, [['Volume', m => m.name], ['Path', m => el('span', { class: 'mono', text: m.mountPath })], ['Sub path', m => m.subPath || m.subPathExpr || '—'], ['Mode', m => (m.readOnly ? 'read-only' : 'read-write')]]), { open: mounts.length <= 6 }) : '');
+  mounts.length ? section(`Mounts (${mounts.length})`, simpleTable(mounts, [['Volume', m => m.name], ['Path', m => el('span', { class: 'mono', text: m.mountPath })], ['Sub path', m => m.subPath || m.subPathExpr || '—'], ['Mode', m => (m.readOnly ? 'read-only' : 'read-write')]]), { open: mounts.length <= 6 }) : ''), { _container: { selected, container, status, init, ephemeral } });
 }
 function volumeDetail(selected, volume) {
   const type = Object.keys(volume).find(key => key !== 'name') || 'unknown';
@@ -311,7 +295,7 @@ function cronJobOverview(selected) {
       const response = await get('/api/resources', { context: selected.context, namespace: selected.namespace, resource: 'jobs' });
       const jobs = (response.items || []).filter(job => (job.metadata?.ownerReferences || []).some(ref => ref.uid === item.metadata.uid)).sort((a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp));
       const columns = kindColumns('jobs', pageContext(null)).filter(c => !['cpu', 'memory', 'cpuRequests', 'memoryRequests', 'namespace', 'controlledBy'].includes(c.id));
-      jobsHolder.replaceChildren(table(jobs, columns, job => hooks.showResource(job, 'jobs'), { key: liveKey, menu: job => rowMenu('jobs', job), empty: 'No Jobs from this CronJob are present (finished Jobs are removed by its history limits).' }));
+      jobsHolder.replaceChildren(table(jobs, columns, job => hooks.showResource(job, 'jobs'), { key: liveKey, menu: (job, cell) => hooks.objectMenu('jobs', job, { context: selected.context, cell }), empty: 'No Jobs from this CronJob are present (finished Jobs are removed by its history limits).' }));
     } catch (error) { jobsHolder.replaceChildren(info(error.message, 'error')); }
   })();
   return [

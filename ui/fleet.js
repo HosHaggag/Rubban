@@ -7,6 +7,7 @@ import { infoFor, labelFor, envFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
 import { isExpired, authOf } from './credentials.js';
 import { showRelease } from './helm.js';
+import { fleetHeadItems } from './menus-core.js';
 import { WORKLOAD_KINDS, ARGO_RESOURCE, STATUS_LABEL, workloadCell, helmCell, argoCell, shortImage, buildRows, summarize, filterRows, sortRows, comparePair, fleetColumns } from './fleet-core.js';
 
 const COLUMNS_STORE = 'rubban.fleet.columns';
@@ -154,6 +155,8 @@ export function fleetPage() {
     ]);
   }
 
+  function dropColumn(context) { writeStore(COLUMNS_STORE, fleetColumnsNow().filter(name => name !== context)); draw(); }
+
   let drawn = false;
   // force: the Refresh button (everything now) or the 30 s timer, which retries a cluster that
   // could not be read only every two minutes instead of hammering it.
@@ -185,9 +188,9 @@ export function fleetPage() {
       const partial = section === 'workloads' ? snapshot.partial : [];
       line = el('span', { class: partial.length ? 'warn-text' : 'muted', title: partial.join('\n') }, `${count} ${NOUN[section]}${count === 1 ? '' : 's'}${partial.length ? ` · ${partial.length} kind${partial.length === 1 ? '' : 's'} unreadable` : ''}${pending.has(context) ? ' · refreshing' : ''}`);
     } else line = el('span', { class: 'muted', text: 'Not loaded' });
-    return el('th', { class: 'fleet-col', scope: 'col', title: `${context}${isExpired(context) ? ` — credentials expired${authOf(context).message ? `: ${authOf(context).message}` : ''}` : ''}` },
+    return Object.assign(el('th', { class: 'fleet-col', scope: 'col', title: `${context}${isExpired(context) ? ` — credentials expired${authOf(context).message ? `: ${authOf(context).message}` : ''}` : ''}` },
       el('div', { class: 'fleet-col-head' }, el('span', { class: 'tab-cluster', style: `color:${meta.color}` }, clusterIcon(meta.icon)), el('strong', { text: meta.label })),
-      el('div', { class: 'fleet-col-state' }, env ? el('span', { class: `fleet-env ${env === 'production' ? 'bad' : env === 'staging' ? 'warn' : 'info'}`, text: env }) : null, line));
+      el('div', { class: 'fleet-col-state' }, env ? el('span', { class: `fleet-env ${env === 'production' ? 'bad' : env === 'staging' ? 'warn' : 'info'}`, text: env }) : null, line)), { _menu: () => fleetHeadItems({ context, label: meta.label, expired: isExpired(context) }, { copy: hooks.copy, newTab: task(() => hooks.newClusterTab(context)), signIn: hooks.signIn, remove: dropColumn }) });
   }
 
   // Opens the object in its cluster: the tab moves to that cluster, like a Problems row.
@@ -249,6 +252,8 @@ export function fleetPage() {
         const marks = `${row.drifted.includes(index) ? ' drifted' : ''}${row.scaled.includes(index) && !row.drifted.includes(index) ? ' scaled' : ''}`;
         const node = el('td', { class: `fleet-cell${marks}`, tabindex: '0', role: 'button', 'data-focus': `${section}|${row.key}|${context}`, title: `${cellTitle(section, cell, context)}\nClick to open in ${labelFor(context)}` }, el('div', { class: 'fleet-cell-body' }, cellContent(section, cell)));
         const open = task(() => openCell(section, row, context));
+        const release = section === 'helm' && (() => showRelease({ ...cell.release, name: cell.name, namespace: cell.namespace, context }));
+        node._menu = () => hooks.fleetMenu({ kind: KIND_LABEL[cell.kind] || cell.kind, name: cell.name, namespace: cell.namespace }, context, { resource: RESOURCE_OF[cell.kind], images: cell.images?.map(image => image.raw), show: release });
         node.addEventListener('click', open);
         node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
         return node;

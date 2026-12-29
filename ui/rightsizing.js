@@ -338,16 +338,18 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
       el('td', { class: 'rs-actions-col' }, el('span', { class: 'rs-row-actions' }, apply, more)));
     tr.addEventListener('click', () => toggle(a));
     tr.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === tr) { event.preventDefault(); toggle(a); } });
-    tr.addEventListener('contextmenu', event => { event.preventDefault(); popupMenu(more, menuItems(a)); });
+    tr._menu = () => menuItems(a);
     return tr;
   }
   function menuItems(a) {
     return [
+      { heading: a.kind, name: a.name },
       { icon: '⇪', label: 'Apply…', disabled: !a.applicable, action: () => openApply(a) },
       { icon: '⧉', label: 'Copy as kubectl', disabled: !a.applicable, action: () => copy(() => core.kubectlCommand(a, { context }), 'kubectl command copied.') },
       { icon: '{}', label: 'Copy patch', disabled: !a.applicable, action: () => copy(JSON.stringify(core.strategicPatch(a)), 'Strategic-merge patch copied.') },
       '-',
       { icon: '☰', label: 'Open workload', action: () => hooks.showResource({ ...a.item, kind: a.kind }, RESOURCE_OF[a.kind], { context }) },
+      { icon: '⧉', label: 'Copy name', action: () => hooks.copy(a.name) },
     ];
   }
   // Per container: request, limit, what was used (and how it was measured) and the recommendation.

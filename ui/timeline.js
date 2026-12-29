@@ -1,11 +1,12 @@
 // The change timeline page ("What changed?"): rollouts, config writes, restarts, warnings, scaling, jobs,
 // Helm and Argo CD in one chronological view of the tab's cluster and namespace. The entries come from
 // timeline-core.js; this module subscribes to the live feeds, polls the two backend routes and draws.
-import { state, el, button, badge, get, page, empty, link, actions, loading, readStore, writeStore } from './kit.js';
+import { state, hooks, el, button, badge, get, page, empty, link, actions, loading, readStore, writeStore } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { alignRows, foldUnchanged, countDiffering, renderSideBySide } from './diff.js';
 import { placeNodes, changeCheck, setText } from './redraw.js';
 import { showRelease } from './helm.js';
+import { timelineItems } from './menus-core.js';
 import { RANGES, CATEGORIES, buildEntries, correlate, inWindow, countByCategory, histogram, groupEntries, bucketSize, focusWindow, matchesFocus, clock, ago, keyName, MINUTE, HOUR } from './timeline-core.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -65,6 +66,10 @@ let pendingFocus = null;
 const focusByTab = new Map();
 export function focusTimeline(problem) { pendingFocus = { problem: { resource: problem.resource, namespace: problem.namespace, name: problem.name, since: problem.since, title: problem.title, context: problem.context } }; }
 
+// "Timeline of this object": the next Timeline page drawn shows what its name matches, and no problem.
+let pendingText = null;
+export function filterTimeline(text) { pendingText = text; pendingFocus = null; }
+
 const offsetMs = () => -new Date().getTimezoneOffset() * MINUTE;
 const rangeLabel = ms => (ms >= 24 * HOUR ? `${Math.round(ms / (24 * HOUR))} days` : ms >= HOUR ? `${Math.round(ms / HOUR)} hour${ms >= 2 * HOUR ? 's' : ''}` : `${Math.round(ms / MINUTE)} minutes`);
 
@@ -72,6 +77,7 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
   const signal = state.pageAbort.signal;
   const context = state.context; const namespace = state.namespace;
   if (pendingFocus && (!pendingFocus.problem.context || pendingFocus.problem.context === context)) { focusByTab.set(tab.id, pendingFocus); pendingFocus = null; }
+  if (pendingText !== null) { view.text = pendingText; pendingText = null; focusByTab.delete(tab.id); }
   let focus = focusByTab.get(tab.id) || null;
 
   const status = liveBadge();
@@ -238,6 +244,7 @@ export function timelinePage(tab, { liveList, liveBadge, consumeResync, refreshV
       entry.summary ? el('span', { class: 'tl-summary', text: entry.summary, title: entry.summary }) : null),
     objectCell(entry),
     el('span', { class: 'tl-chevron', 'aria-hidden': 'true', text: open ? '▾' : '▸' }));
+    row._menu = () => (entry.ref?.name ? timelineItems({ title: entry.title, ref: entry.ref }, context, { open: () => openRef(entry.ref), copy: hooks.copy, only: name => { search.value = view.text = name; draw(); } }) : null);
     const toggle = () => {
       if (expanded.has(entry.id)) expanded.delete(entry.id); else expanded.add(entry.id);
       drawList();

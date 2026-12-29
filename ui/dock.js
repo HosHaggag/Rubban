@@ -7,6 +7,7 @@ import { createLogPatterns } from './logpatterns-view.js';
 import { inputPieces, PASTE_LIMIT, terminalSize } from './terminal-core.js';
 import { serverChangedText, serverChangedTitle } from './forwards.js';
 import { dockHeight } from './small.js';
+import { sessionItems } from './menus-core.js';
 
 const sessions = [];
 let active = null;
@@ -41,6 +42,7 @@ function renderTabs() {
       session.movedNote ? el('span', { class: 'dock-tab-moved', title: serverChangedTitle, 'aria-label': serverChangedTitle, text: '!' }) : null,
       el('span', { class: `dock-tab-state ${session.status || ''}` }),
       el('button', { type: 'button', class: 'dock-tab-close', 'aria-label': `Close ${session.title}`, text: '×', onclick: event => { event.stopPropagation(); close(session); } }));
+    tab._menu = () => sessionItems({ title: session.title, command: session.command, count: sessions.length }, { copy: hooks.copy, close: () => close(session), closeAll, closeOthers: () => { activate(session); for (const other of [...sessions]) if (other !== session) close(other); } });
     tab.addEventListener('click', () => activate(session));
     tab.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === tab) { event.preventDefault(); activate(session); } });
     tab.addEventListener('auxclick', event => { if (event.button === 1) close(session); });
@@ -410,7 +412,7 @@ export function openLogs(target) {
   containerSelect.addEventListener('change', connect); sinceSelect.addEventListener('change', () => { if (sinceSelect.value === 'custom') askSince(); else { sinceBefore = sinceSelect.value; connect(); } }); tailSelect.addEventListener('change', () => { options.tail = tailSelect.value; savePrefs(); connect(); });
   const session = { kind: 'logs', context: target.context, title: target.title || `${target.pod}${options.container && options.container !== '*' ? ` · ${options.container}` : ''}`, root,
     dispose: () => { socket?.close(); socket = null; clearTimeout(researchTimer); clearTimeout(restTimer); clearTimeout(filterTimer); patterns.dispose(); if (highlightSupported) { if (highlightOwner === session) { CSS.highlights.delete('rubban-log-match'); CSS.highlights.delete('rubban-log-current'); } if (podOwner === session) { slotHighlights.forEach((_, slot) => CSS.highlights.delete(`rubban-pod-${slot}`)); ansiHighlights.forEach((_, style) => CSS.highlights.delete(`rubban-ansi-${style}`)); podOwner = null; } } },
-    copy: () => window.getSelection()?.toString() || allText(), onShow: () => { registerPodHighlights(); if (highlightSupported && matches.length && matchIndex >= 0 && !marks['rubban-log-current']) markMatches(); else showMarks(); if (options.follow) output.scrollTop = output.scrollHeight; } };
+    command: kubectlCommand, copy: () => window.getSelection()?.toString() || allText(), onShow: () => { registerPodHighlights(); if (highlightSupported && matches.length && matchIndex >= 0 && !marks['rubban-log-current']) markMatches(); else showMarks(); if (options.follow) output.scrollTop = output.scrollHeight; } };
   add(session);
   registerPodHighlights();
   options.tail = tailSelect.value;

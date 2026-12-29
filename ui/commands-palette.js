@@ -131,13 +131,6 @@ export function createCommandBar(host) {
     if (text) writeStore(RECENT_STORE, remember(readStore(RECENT_STORE, []), text));
     try { await run(event || {}); } catch (error) { if (error?.name !== 'AbortError') toast(error.message, true); }
   }
-  // Commands that open a resource or may meet the production guard run in the target's cluster tab, so
-  // the guard, the drawer and the page all see that cluster.
-  async function toCluster(context) {
-    if (!context || context === state.context) return;
-    const tab = state.tabs.find(item => item.context === context);
-    if (tab) await hooks.activateTab(tab.id); else await hooks.newClusterTab(context);
-  }
   const fetchItem = selected => get('/api/resource', targetOf(selected), quick());
   // The target as it is now: the search can lag up to 20 seconds behind (a pod replaced by a restart).
   async function current(selected, kind) {
@@ -192,7 +185,7 @@ export function createCommandBar(host) {
     switch (intent.verb) {
       case 'restart': return restart(selected);
       case 'scale':
-        await toCluster(target.context);
+        await hooks.toCluster(target.context);
         if (intent.args.replicas === undefined) return scaleDialog({ ...selected, item });
         return scaleTo(selected, kind, intent.args.replicas);
       case 'logs': return logsFor({ ...selected, item });
@@ -202,12 +195,12 @@ export function createCommandBar(host) {
         return forwardDialog({ ...selected, item }, forwardPreset(intent.args, ports));
       }
       case 'describe': case 'yaml':
-        await toCluster(target.context);
+        await hooks.toCluster(target.context);
         return hooks.showResource({ kind: target.kind, metadata: { name: target.name, namespace: target.namespace || '' } }, target.resource, { context: target.context, ...(intent.verb === 'yaml' ? { tab: 'yaml' } : {}) });
       case 'rollback': return rollbackTo(selected, kind, intent.args.revision, item);
-      case 'delete': await toCluster(target.context); return deleteResource(selected);
+      case 'delete': await hooks.toCluster(target.context); return deleteResource(selected);
       case 'cordon': case 'uncordon': return cordon(selected, intent.verb === 'cordon');
-      case 'drain': await toCluster(target.context); return drainDialog(selected);
+      case 'drain': await hooks.toCluster(target.context); return drainDialog(selected);
       case 'trigger': return cronJobAction(selected, 'trigger');
       case 'compare':
         hooks.openCompare({ context: target.context, namespace: target.namespace || '', resource: target.resource, name: target.name }, { context: other, namespace: target.namespace || '', resource: target.resource, name: target.name });
@@ -291,7 +284,7 @@ export function createCommandBar(host) {
       label: `Open ${view.tabTitle || view.title}${namespace ? ` in ${namespace === '*' ? 'all namespaces' : namespace}` : ''}`, context: view.section === 'resource' || namespace || context !== state.context ? context || '' : '', choice,
       detail: closest || (view.trail || []).map(item => item.title).join(' › '),
       run: async event => {
-        await toCluster(context);
+        await hooks.toCluster(context);
         if (namespace) host.setNamespace(namespace, { quiet: true });
         hooks.openView(view.section, view.resource, view.tabTitle || view.title, { newTab: Boolean(event.ctrlKey || event.metaKey) });
       },
@@ -326,7 +319,7 @@ export function createCommandBar(host) {
     const nsRow = (namespace, choice) => row({
       label: namespace === '*' ? 'Show all namespaces' : `Switch namespace to ${namespace}`, context, choice,
       detail: namespace === state.namespace && context === state.context ? 'current' : '', completion: `ns ${namespace === '*' ? 'all' : namespace}${intent.context ? ` on ${intent.context}` : ''}`,
-      run: async () => { await toCluster(context); host.setNamespace(namespace); toast(namespace === '*' ? `Showing all namespaces in ${labelFor(context)}.` : `Showing namespace ${namespace} in ${labelFor(context)}.`); },
+      run: async () => { await hooks.toCluster(context); host.setNamespace(namespace); toast(namespace === '*' ? `Showing all namespaces in ${labelFor(context)}.` : `Showing namespace ${namespace} in ${labelFor(context)}.`); },
     });
     const known = host.namespacesOf(context);
     if (!intent.namespace) return show([note('Which namespace? · e.g. ns shop, or ns all', 'hint'), nsRow('*', true), ...(known || []).slice(0, 8).map(name => nsRow(name, true))], { block: true });

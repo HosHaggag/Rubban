@@ -2,8 +2,9 @@
 import { state, hooks, el, button, info, toast, task, get, post, api, targetOf, confirmAction, modal, makeForm, copyButton, download, output, $ } from './kit.js';
 import { selectorText } from './format.js';
 import { kindOf, isDefaultClass } from './kinds.js';
+import { opensIn } from './tab-target.js';
 
-export const selectionFor = (item, resource) => ({ context: state.context, namespace: item.metadata?.namespace || '', resource, name: item.metadata?.name, item });
+export const selectionFor = (item, resource, context = state.context) => ({ context, namespace: item.metadata?.namespace || '', resource, name: item.metadata?.name, item });
 const done = message => result => { toast((result?.output || '').split('\n').filter(Boolean).slice(-1)[0] || message); hooks.afterMutation?.(); return result; };
 const closeDrawerFor = selected => { if (state.selected?.name === selected.name && state.selected?.resource === selected.resource) { state.selected = null; $('#drawer').classList.add('hidden'); } };
 
@@ -153,9 +154,34 @@ export const attach = (selected, container) => hooks.openTerminal({ context: sel
 export const nodeShell = selected => hooks.openTerminal({ context: selected.context, node: selected.name, image: state.preferences.nodeShellImage || undefined, title: `Node ${selected.name}` });
 export const edit = (item, resource, context) => hooks.showResource(item, resource, { tab: 'yaml', context });
 
-// Context menu for a table row (also shown with right click).
-export function rowMenu(resource, item) {
-  const selected = selectionFor(item, resource);
+// Compare this resource with the same (or another) one in another cluster or namespace. Secrets are not offered.
+export function compareDialog(selected) {
+  const names = [...new Set([...state.tabs.map(tab => tab.context).filter(Boolean), ...state.contexts.map(context => context.name)])];
+  const other = names.find(name => name !== selected.context) || selected.context;
+  const form = makeForm([
+    { name: 'context', label: 'Cluster', options: names.map(name => ({ value: name, label: hooks.labelFor?.(name) || name })), value: other },
+    { name: 'namespace', label: 'Namespace', value: selected.namespace || '', placeholder: selected.namespace ? '' : 'Cluster scoped', help: selected.namespace ? 'Defaults to the same namespace.' : '' },
+    { name: 'name', label: 'Name', value: selected.name, required: true },
+  ], 'Compare', values => {
+    document.getElementById('action-dialog').close();
+    hooks.openCompare({ context: selected.context, namespace: selected.namespace || '', resource: selected.resource, name: selected.name }, { context: values.context, namespace: values.namespace.trim(), resource: selected.resource, name: values.name.trim() });
+    return 'Opened in a new tab.';
+  });
+  modal('Compare', `${selected.name} · ${hooks.labelFor?.(selected.context) || selected.context} with…`, form);
+}
+
+// Runs what the page, its details or the production guard has to see with the object's cluster in front:
+// that cluster's own tab, or a new one, comes there first. Not when another switch overtakes this one.
+export async function inFront(context, run) {
+  await hooks.toCluster?.(context);
+  if (opensIn(context, state.context)) await run();
+}
+const front = (context, run) => (context === state.context ? run : task(() => inFront(context, run)));
+
+// What can be done with an object of a kind: its own actions, those of the add-ons, Edit and what deletes
+// it. The details show them as buttons; a list's menu puts them in order with the common items (menus.js).
+export function rowMenu(resource, item, { context = state.context } = {}) {
+  const selected = selectionFor(item, resource, context);
   const menu = [];
   const running = item.status?.phase === 'Running';
   if (resource === 'pods') {
@@ -165,9 +191,9 @@ export function rowMenu(resource, item) {
     else menu.push({ icon: '›_', label: 'Shell', action: () => shell(selected, containers[0]), disabled: !running });
     menu.push({ icon: '⇢', label: 'Attach', action: () => attach(selected, containers[0]), disabled: !running });
     if (forwardablePorts(item).length) menu.push({ icon: '⇄', label: 'Port forward', action: () => forwardDialog(selected) });
-    menu.push({ icon: '⤴', label: 'Evict', action: task(() => evict(selected)) });
+    menu.push({ icon: '⤴', label: 'Evict', danger: true, action: task(() => evict(selected)) });
   }
-  if (['deployments', 'statefulsets', 'replicasets', 'replicationcontrollers'].includes(resource)) menu.push({ icon: '⇕', label: 'Scale', action: () => scaleDialog(selected) });
+  if (['deployments', 'statefulsets', 'replicasets', 'replicationcontrollers'].includes(resource)) menu.push({ icon: '⇕', label: 'Scale', action: front(context, () => scaleDialog(selected)) });
   if (['deployments', 'statefulsets', 'daemonsets'].includes(resource)) menu.push({ icon: '↻', label: 'Restart', action: task(() => restart(selected)) });
   if (['deployments', 'statefulsets', 'daemonsets'].includes(resource) && hooks.trackRollout) menu.push({ icon: '◔', label: 'Watch rollout', action: () => hooks.trackRollout(selected, { action: 'watch' }) });
   if (resource === 'deployments') menu.push(item.spec?.paused ? { icon: '⏵', label: 'Resume rollout', action: task(() => pauseRollout(selected, false)) } : { icon: '⏸', label: 'Pause rollout', action: task(() => pauseRollout(selected, true)) });
@@ -179,17 +205,18 @@ export function rowMenu(resource, item) {
   if (resource === 'nodes') {
     menu.push({ icon: '›_', label: 'Node shell', action: () => nodeShell(selected) });
     menu.push(item.spec?.unschedulable ? { icon: '✓', label: 'Uncordon', action: task(() => cordon(selected, false)) } : { icon: '⊘', label: 'Cordon', action: task(() => cordon(selected, true)) });
-    menu.push({ icon: '⇣', label: 'Drain', action: () => drainDialog(selected) });
+    menu.push({ icon: '⇣', label: 'Drain', action: front(context, () => drainDialog(selected)) });
   }
   if (resource === 'services' && forwardablePorts(item).length) menu.push({ icon: '⇄', label: 'Port forward', action: () => forwardDialog(selected) });
   if (['ingressclasses', 'storageclasses'].includes(resource) && !isDefaultClass(item)) menu.push({ icon: '★', label: 'Set as default', action: task(() => setDefaultClass(selected)) });
   if (resource === 'serviceaccounts') menu.push({ icon: '⚿', label: 'Kubeconfig', action: () => kubeconfigDialog(selected) });
-  if (resource === 'customresourcedefinitions') menu.push({ icon: '▤', label: 'Open resources', action: () => hooks.openView('resource', `${item.spec?.names?.plural}.${item.spec?.group}`, item.spec?.names?.kind) });
-  if (resource === 'applications.argoproj.io' && hooks.argoMenu) return hooks.argoMenu(item);
+  if (resource === 'customresourcedefinitions') menu.push({ icon: '▤', label: 'Open resources', action: front(context, () => hooks.openView('resource', `${item.spec?.names?.plural}.${item.spec?.group}`, item.spec?.names?.kind)) });
+  if (resource === 'applications.argoproj.io' && hooks.argoMenu) return hooks.argoMenu(item, context);
   if (resource !== 'events') {
+    menu.push(...(hooks.addonItems?.(resource, item, context) || []));
     if (menu.length) menu.push('-');
-    menu.push({ icon: '✎', label: 'Edit', action: () => edit(item, resource, selected.context) });
-    menu.push({ icon: '✕', label: 'Delete', danger: true, action: task(() => deleteResource(selected)) });
+    menu.push({ icon: '✎', label: 'Edit', edit: true, action: front(context, () => edit(item, resource, context)) });
+    menu.push({ icon: '✕', label: 'Delete', danger: true, action: task(() => inFront(context, () => deleteResource(selected))) });
   }
   return menu;
 }

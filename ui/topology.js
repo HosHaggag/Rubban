@@ -4,6 +4,7 @@
 // highlighting) and keeps them live from the shared watch feeds.
 import { $, state, hooks, el, button, badge, actions, info, loading, empty, page, readStore, writeStore } from './kit.js';
 import { resourceForKind } from './kinds.js';
+import { namespaceItems } from './menus-core.js';
 import { TOPOLOGY_RESOURCES, CHOOSER_RESOURCES, LAYER_TITLES, KIND_LABEL, RESOURCE_OF, WORKLOAD_KINDS, buildGraph, layoutGraph, connectedPath, neighbourhood, matchNodes, summarizeNamespaces, graphCounts, nodeId } from './topology-core.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -76,7 +77,7 @@ function edgeTitle(edge, nodes) {
 
 // ---- Canvas: SVG with pan, zoom, keyboard and highlighting ---------------------------------------
 let canvasSeq = 0;
-function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' }) {
+function createCanvas({ context, onOpen, signal, compact = false, label = 'Topology map' }) {
   const prefix = `topo${++canvasSeq}`;
   const root = el('div', { class: `topo-canvas${compact ? ' compact' : ''}`, tabindex: '-1' });
   const grid = svg('pattern', { id: `${prefix}-grid`, width: 24, height: 24, patternUnits: 'userSpaceOnUse' }, svg('circle', { class: 'topo-grid-dot', cx: 1, cy: 1, r: 1 }));
@@ -223,6 +224,7 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
       const tail = `${dots.length > max ? `+${dots.length - max} · ` : ''}${node.pods.ready}/${node.pods.total}`;
       group.append(svg('text', { class: 'topo-pods-text', x: w - 11, y: h - 8.5 }, tail));
     }
+    group._menu = () => (node.missing || !node.item ? null : hooks.objectMenu(resourceOf(node), { kind: node.kind, ...node.item }, { context }));
     group.addEventListener('pointerenter', () => { hoverId = node.id; paint(); });
     group.addEventListener('pointerleave', () => { if (hoverId === node.id) { hoverId = null; paint(); } });
     group.addEventListener('focus', () => { focusId = node.id; reveal(node.id); paint(); });
@@ -344,7 +346,7 @@ export function topologyPage({ liveList, liveBadge, consumeResync, refreshView }
   const notes = el('div', { class: 'topo-notes' });
   const host = el('div', { class: 'topo-host' }, loading('Mapping the namespace…'));
   root.append(el('div', { class: 'topo-toolbar' }, search, matchCount, unused, el('span', { class: 'spacer' }), stats), issues, notes, host);
-  const canvas = createCanvas({ onOpen: openNode, signal, label: `Topology of namespace ${namespace}` });
+  const canvas = createCanvas({ context, onOpen: openNode, signal, label: `Topology of namespace ${namespace}` });
   let graph = null; let data = {}; let errors = new Map(); let expanded = false;
   const filter = () => { const count = canvas.setFilter(search.value); matchCount.textContent = search.value.trim() ? `${count} ${count === 1 ? 'match' : 'matches'}` : ''; };
   search.addEventListener('input', filter);
@@ -394,6 +396,7 @@ function chooserPage({ liveList, liveBadge, consumeResync, refreshView }) {
   const status = liveBadge();
   const root = page('Topology', 'Pick a namespace to map how its Ingresses, Services, workloads, config and storage connect.', actions(status, button('↻ Refresh', refreshView, 'compact')));
   root.classList.add('topo-page');
+  const { context } = state;
   const search = el('input', { class: 'table-search', type: 'search', placeholder: 'Filter namespaces…', 'aria-label': 'Filter namespaces' });
   const body = el('div', {}, loading('Counting workloads…'));
   root.append(el('div', { class: 'topo-toolbar' }, search), body);
@@ -408,6 +411,7 @@ function chooserPage({ liveList, liveBadge, consumeResync, refreshView }) {
       el('span', { class: 'card-detail', text: [podWords(row.pods, row.standalone), words].filter(Boolean).join(' · ') }),
     ], () => chooseNamespace(row.namespace), `card workload-card topo-ns-card health-${row.worst}`);
     node.title = `Map namespace ${row.namespace}`;
+    node._menu = () => namespaceItems(row.namespace, context, { map: () => chooseNamespace(row.namespace), onlyNamespace: hooks.onlyNamespace, open: hooks.openRef, copy: hooks.copy });
     return node;
   };
   const paint = () => {
@@ -449,7 +453,7 @@ export function topologyMap(selected, { liveList }) {
   let seen = false;
   const timer = setInterval(() => { if (root.isConnected) seen = true; alive(); }, 1500);
   abort.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
-  const canvas = createCanvas({ compact: true, signal: abort.signal, label: `Map around ${kind} ${selected.name}`, onOpen: node => { if (node.id !== id) openNode(node); } });
+  const canvas = createCanvas({ context: selected.context, compact: true, signal: abort.signal, label: `Map around ${kind} ${selected.name}`, onOpen: node => { if (node.id !== id) openNode(node); } });
   subscribe({ liveList, context: selected.context, namespace: selected.namespace, signal: abort.signal, resources: TOPOLOGY_RESOURCES, onChange: (data, errors) => {
     if (!alive()) return;
     const graph = neighbourhood(buildGraph(data, { include: id, showUnreferenced: true }), id);

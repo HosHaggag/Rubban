@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeMenu } from './menus-core.js';
+import { readFileSync } from 'node:fs';
+import * as core from './menus-core.js';
+const { placeMenu } = core;
 
 const WINDOW = { width: 1000, height: 700 };
 const SIZE = { width: 200, height: 300 };
@@ -29,4 +31,108 @@ test('wherever the pointer is, the menu is inside the window and never under the
     assert.ok(place.left >= 0 && place.top >= 0 && place.left + SIZE.width <= viewport.width && place.top + height <= viewport.height, `${x},${y} in ${viewport.width}x${viewport.height}: ${JSON.stringify(place)}`);
     assert.ok(!covers(place, SIZE, { x, y }), `under the pointer at ${x},${y} in ${viewport.width}x${viewport.height}`);
   }
+});
+
+const items = list => list.filter(item => item && item !== '-' && !item.heading);
+const labels = list => items(list).map(item => item.label);
+const run = (list, label) => items(list).find(item => item.label === label).action();
+// Actions that only note what they were asked for.
+const recorder = (...names) => { const calls = []; return [calls, Object.fromEntries(names.map(name => [name, (...args) => { calls.push([name, ...args]); }]))]; };
+
+test('an object\'s menu: heading, Open details, its kind\'s actions, the common items, Edit, then what deletes', () => {
+  const own = [{ label: 'Logs' }, { label: 'Evict', danger: true }, '-', { label: 'Edit', edit: true }, { label: 'Delete', danger: true }, { label: 'Renew now' }, false];
+  const list = core.arrange({ heading: core.headingOf({ kind: 'Pod', name: 'web-1' }), first: [{ label: 'Open details' }], own, common: [{ label: 'Copy name' }] });
+  assert.deepEqual(list[0], { heading: 'Pod', name: 'web-1', cluster: '' });
+  assert.deepEqual(labels(list), ['Open details', 'Logs', 'Renew now', 'Copy name', 'Edit', 'Evict', 'Delete']);
+});
+
+test('an object that a cell links to comes last, under its own heading, with nothing that changes it', () => {
+  const list = core.arrange({ heading: { heading: 'Pod', name: 'web-1' }, own: [{ label: 'Delete', danger: true }], linked: core.linkedItems({ kind: 'Namespace', name: 'shop' }, 'prod', {}) });
+  assert.deepEqual(labels(list), ['Delete', 'Open', 'Copy name', 'Show only this namespace']);
+  assert.equal(list.filter(item => item.heading).at(-1).name, 'shop');
+  assert.deepEqual(labels(core.linkedItems({ kind: 'Node', name: 'node-1' }, 'prod', {})), ['Open', 'Copy name']);
+});
+
+test('a Secret offers neither Copy YAML nor Compare', () => {
+  const object = { resource: 'secrets', name: 'login', namespace: 'shop', context: 'prod' };
+  assert.deepEqual(labels(core.commonItems(object, { secret: true, map: true }, {})), ['Copy name', 'Copy namespace/name', 'Copy as kubectl', 'Show only this namespace', 'Map']);
+});
+
+test('a cluster-scoped object offers nothing about a namespace', () => {
+  assert.deepEqual(labels(core.commonItems({ resource: 'nodes', name: 'node-1', namespace: '', context: 'prod' }, { timeline: true }, {})), ['Copy name', 'Copy as kubectl', 'Copy YAML', 'Compare…', 'Timeline of this object']);
+});
+
+test('Copy as kubectl names the kind, the object, its namespace and its own cluster, quoted where a shell needs it', () => {
+  assert.equal(core.kubectlGet({ resource: 'certificates.cert-manager.io', name: 'web', namespace: 'shop', context: 'prod' }), 'kubectl get certificates.cert-manager.io web -n shop --context=prod -o yaml');
+  assert.equal(core.kubectlGet({ resource: 'nodes', name: 'node-1', namespace: '', context: 'my prod' }), "kubectl get nodes node-1 '--context=my prod' -o yaml");
+  assert.throws(() => core.kubectlGet({ resource: 'nodes', name: 'node-1', context: 'a"; rm' }), /Not copied/);
+});
+
+test('every item acts on the cluster its menu was built for', () => {
+  const object = { resource: 'pods', name: 'web-1', namespace: 'shop', context: 'prod' };
+  const [calls, act] = recorder('copy', 'copyYAML', 'onlyNamespace', 'compare', 'snapshot', 'map', 'timeline', 'open', 'only', 'whatChanged', 'onlyCluster', 'target');
+  for (const item of items(core.commonItems(object, { snapshot: true, map: true, timeline: true }, act))) item.action();
+  assert.ok(calls.filter(([name]) => name !== 'copy').every(call => call.flat().some(value => value === 'prod' || value?.context === 'prod')), JSON.stringify(calls));
+  calls.length = 0;
+  run(core.linkedItems({ kind: 'Namespace', name: 'shop' }, 'prod', act), 'Show only this namespace'); run(core.linkedItems({ kind: 'Node', name: 'n' }, 'prod', act), 'Open');
+  run(core.eventItems({ reason: 'Failed', target: { kind: 'Pod', name: 'web-1' } }, 'prod', act), 'Open the involved object');
+  run(core.forwardItems({ resource: 'services', name: 'web', namespace: 'shop' }, 'prod', act), 'Open the Service');
+  run(core.problemItems({ kind: 'Pod', name: 'web-1', namespace: 'shop' }, 'prod', { ...act, own: [] }), 'Show only this cluster');
+  run(core.applicationItems({ name: 'web', namespace: 'shop' }, 'prod', act), 'Show only this namespace');
+  assert.equal(calls.length, 6); assert.ok(calls.every(call => call.includes('prod')), JSON.stringify(calls));
+});
+
+test('an object outside the cluster in front says which cluster it is in', () => {
+  assert.equal(core.problemItems({ kind: 'Pod', name: 'web-1', elsewhere: 'Production' }, 'prod', { own: [] })[0].cluster, 'Production');
+  assert.equal(core.fleetCellItems({ kind: 'Deployment', name: 'web', label: 'Production' }, 'prod', {})[0].cluster, 'Production');
+});
+
+test('an event without an object, and one in a list that cannot be filtered, leave those items out', () => {
+  assert.deepEqual(labels(core.eventItems({ reason: 'Started', message: 'ok', target: {} }, 'prod', {})), ['Open details', 'Copy message']);
+  assert.deepEqual(labels(core.eventItems({ reason: 'Started', target: { kind: 'Pod', name: 'a' } }, 'prod', {})), ['Open details', 'Open the involved object']);
+});
+
+test('a label chip copies and filters; a finalizer has only its name', () => {
+  const [calls, act] = recorder('copy', 'filter');
+  for (const item of items(core.labelItems('app', 'web', act))) item.action();
+  assert.deepEqual(calls, [['copy', 'app=web'], ['copy', 'web'], ['filter', 'app=web']]);
+  assert.deepEqual(labels(core.labelItems('kubernetes.io/pvc-protection', '', { copy: act.copy })), ['Copy key']);
+});
+
+test('a container that does not run offers its logs and no shell, and an earlier run its previous logs', () => {
+  const container = { name: 'web', image: 'web:1', running: false, previous: true, ports: [8080] };
+  const list = core.containerItems(container, {});
+  assert.deepEqual(items(list).filter(item => item.disabled).map(item => item.label), ['Shell', 'Attach', 'Forward port 8080…']);
+  assert.ok(labels(list).includes('Previous logs'));
+  assert.ok(!labels(core.containerItems({ ...container, init: true, ports: [] }, {})).includes('Shell'));
+});
+
+test('a tab closes what it says, and items with nothing to close are off', () => {
+  const tab = { id: 't', context: 'prod' };
+  const off = others => items(core.tabItems(tab, others, {})).filter(item => item.disabled).map(item => item.label);
+  assert.deepEqual(off({ all: 1, right: 0, cluster: 1 }), ['Close others', 'Close tabs to the right', "Close this cluster's tabs"]);
+  assert.deepEqual(off({ all: 3, right: 1, cluster: 2 }), []);
+  assert.ok(!labels(core.tabItems(tab, { all: 1 }, {})).includes('Sign in again'));
+  assert.ok(labels(core.tabItems({ ...tab, expired: true }, { all: 1 }, {})).includes('Sign in again'));
+});
+
+test('a pinned cluster is unpinned, and the one in front is not opened again', () => {
+  const list = core.clusterItems({ context: 'prod', label: 'Production', front: true, pinned: true }, {});
+  assert.ok(labels(list).includes('Unpin') && !labels(list).includes('Pin'));
+  assert.equal(items(list).find(item => item.label === 'Open in this tab').disabled, true);
+});
+
+test('no menu starts with something destructive', () => {
+  const danger = { label: 'Delete', danger: true };
+  for (const list of [core.arrange({ heading: {}, own: [danger], common: [{ label: 'Copy name' }] }), core.releaseItems({ name: 'web', namespace: 'shop' }, 'prod', { own: [danger] }), core.problemItems({ name: 'a' }, 'prod', { own: [danger] }), core.forwardItems({ resource: 'pods', name: 'a', localPort: 1 }, 'prod', {})]) {
+    assert.ok(!items(list)[0].danger); assert.ok(items(list).at(-1).danger);
+  }
+});
+
+test('the lists are built from the cluster they are given, never from the one in front', () => {
+  assert.doesNotMatch(readFileSync(new URL('./menus-core.js', import.meta.url), 'utf8'), /\bstate\b/);
+  // menus.js compares with the cluster in front (is the object elsewhere?) and passes it on for the parts
+  // of the window that show it: the sidebar, the page's links, the details, which hold their own.
+  const lines = readFileSync(new URL('./menus.js', import.meta.url), 'utf8').split('\n').filter(line => line.includes('state.context') && !/===? state\.context|state\.contexts/.test(line));
+  assert.deepEqual(lines.map(line => line.trim().slice(0, 60)).filter(line => !/^contextMenu\(\$\('(#navigation|\.context-control|\.status-conn)'\)|^const (main|remove) = /.test(line)), []);
 });

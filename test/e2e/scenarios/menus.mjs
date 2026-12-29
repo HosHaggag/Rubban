@@ -157,6 +157,106 @@ async function place(page) {
   return { failures, done };
 }
 
+// Every kind of object that has a menu: what the menu says it is, some of its items, and what the items do.
+async function objects(page, { apiUrl }) {
+  const failures = []; const done = [];
+  const { ui, rightClick, choose, gone, expect } = menus(page);
+  let shown = '';
+  const open = async view => { if (view && view !== shown) { if (view.startsWith('#')) await page.click(view); else await ui.openView(view); shown = view; } };
+  // object: { view, sel, text } to right-click, head what the menu calls it, has and hasNot its labels.
+  async function check(label, { view, sel = '#main tbody tr[data-key] td.name', text, head, has = [], hasNot = [], then }) {
+    try {
+      await open(view); const menu = await rightClick(sel, text);
+      if (head && menu.heads[0] !== head) throw new Error(`the menu is of "${menu.heads[0]}", not "${head}"`);
+      expect(menu, has, hasNot);
+      if (then) await then(menu); else { await page.press('Escape'); await gone(); }
+      done.push(label);
+    } catch (error) { failures.push(`[menus] ${label}: ${error.message}`); await page.press('Escape'); await page.press('Escape'); }
+  }
+  const is = async (js, wanted, what) => { const now = await ui.until(() => page.eval(js), value => value === wanted); if (now !== wanted) throw new Error(`${what} is ${JSON.stringify(now)}, not ${JSON.stringify(wanted)}`); };
+  const heading = wanted => is(`document.querySelector('#main h1')?.textContent`, wanted, 'the page');
+  const namespace = wanted => is(`document.querySelector('#namespace').value`, wanted, 'the namespace');
+  const all = () => page.eval(`(() => { const select = document.querySelector('#namespace'); select.value = '*'; select.dispatchEvent(new Event('change')); })()`);
+  // What is copied, without asking the machine's clipboard.
+  await page.eval(`(() => { const clip = navigator.clipboard; clip.writeText = async text => { window.__copied = text; }; clip.write = async ([item]) => { window.__copied = await (await item.getType('text/plain')).text(); }; })()`);
+  const copied = (test, what) => ui.until(() => page.eval('window.__copied'), text => test.test(text || '')).then(text => { if (!test.test(text || '')) throw new Error(`${what}: copied ${JSON.stringify(text)?.slice(0, 200)}`); });
+
+  const COMMON = ['Open details', 'Copy name', 'Copy namespace/name', 'Copy as kubectl', 'Copy YAML', 'Show only this namespace', 'Compare…', 'Edit', 'Delete'];
+  await open('Pods'); await page.waitFor('#main tbody td.name'); await page.type('#main input.table-search', 'checkout-7c9d4f6b8-m8z3k');
+  const pod = 'checkout-7c9d4f6b8-m8z3k';
+  await check('a pod', { text: pod, head: `Pod ${pod}`, has: [...COMMON, 'Logs', 'Shell', 'Attach', 'Evict', 'Previous logs', 'Open node', 'Open owner', 'Snapshot', 'Timeline of this object'] });
+  await check('a pod, with the pointer on its Namespace cell', { sel: '#main tbody tr[data-key] a.link', text: 'incidents', head: `Pod ${pod}`, has: [...COMMON, 'Evict'], then: async menu => {
+    if (menu.heads[1] !== 'Namespace incidents') throw new Error(`the linked object is "${menu.heads[1]}"`);
+    if (menu.labels.slice(-3).join() !== 'Open,Copy name,Show only this namespace') throw new Error(`it ends with ${menu.labels.slice(-3)}`);
+    await choose('Copy as kubectl'); await copied(new RegExp(`^kubectl get pods ${pod} -n incidents --context=fakeapi -o yaml$`), 'Copy as kubectl');
+  } });
+  await check('Copy YAML', { text: pod, then: async () => { await choose('Copy YAML'); await copied(/kind: Pod/, 'Copy YAML'); } });
+  await check('Show only this namespace', { text: pod, then: async () => { await choose('Show only this namespace'); await namespace('incidents'); await heading('Pods'); await all(); } });
+  await check('Open owner', { view: 'Pods', text: pod, then: async () => { await choose('Open owner'); await ui.until(() => page.text('#drawer-name'), name => name === 'checkout-7c9d4f6b8'); if (await page.text('#drawer-name') !== 'checkout-7c9d4f6b8') throw new Error('its ReplicaSet did not open'); await page.press('Escape'); } });
+  await check('Timeline of this object', { text: pod, then: async () => { await choose('Timeline of this object'); await heading('Timeline'); await is(`document.querySelector('#main .tl-search').value`, pod, 'the filter'); shown = 'Timeline'; } });
+  await check('a Timeline entry', { view: 'Timeline', sel: '#main .tl-entry .tl-title', text: /./, has: ['Open object', 'Copy title', 'Show only this object'] });
+  await check('a Secret has neither Copy YAML nor Compare…', { view: 'Secrets', text: /./, has: ['Copy as kubectl', 'Edit', 'Delete'], hasNot: ['Copy YAML', 'Compare…'] });
+  await check('a Deployment: Roll back… opens its revisions', { view: 'Deployments', text: 'checkout', head: 'Deployment checkout', has: [...COMMON, 'Scale', 'Restart', 'Map', 'Roll back…'], then: async () => { await choose('Roll back…'); await is(`[...document.querySelectorAll('#drawer details.detail-section')].find(node => node.querySelector('summary').textContent.startsWith('Revisions'))?.open`, true, 'Revisions'); await page.press('Escape'); } });
+  await check('its Map', { text: 'checkout', then: async () => { await choose('Map'); await is(`document.querySelector('#drawer .detail-tabs .active')?.textContent`, 'Map', 'the tab in its details'); await page.waitFor('#drawer .topo-node'); } });
+  await check('a node of the map', { sel: '#drawer .topo-node .topo-name', text: /./, has: ['Open details', 'Copy name', 'Delete'], then: () => page.press('Escape') });
+  await page.press('Escape');
+  await check('a volume claim', { view: 'Persistent Volume Claims', text: 'data-nearly-full', has: ['Expand…'] });
+  await check('a node: Show in Capacity', { view: 'Nodes', text: 'node-02', head: 'Node node-02', has: ['Cordon', 'Drain', 'Copy name'], hasNot: ['Show only this namespace', 'Copy namespace/name'], then: async () => { await choose('Show in Capacity'); await heading('Capacity'); await is(`document.activeElement.textContent`, 'node-02', 'the keyboard'); shown = 'Capacity'; } });
+  await check('a tile of Capacity', { view: 'Capacity', sel: '#main .cap-tile', text: /./, has: ['Open details', 'Logs', 'Evict', 'Delete'] });
+  await check('a waiting pod', { sel: '#main .cap-wait strong', text: 'unschedulable', head: 'Pod unschedulable', has: ['Evict'] });
+  await check('a node of Capacity', { sel: '#main .cap-node-name', text: 'node-00', head: 'Node node-00', has: ['Cordon'] });
+  await check('a Namespace: its Topology', { view: 'Namespaces', text: 'incidents', has: ['Show only this namespace', 'Snapshot'], then: async () => { await choose('Topology of this namespace'); await heading('Topology'); await namespace('incidents'); await page.waitFor('#main .topo-node'); shown = 'Topology'; } });
+  await check('a node of Topology', { sel: '#main .topo-node[data-id^="Deployment/"] .topo-name', text: /./, has: ['Scale', 'Restart', 'Map', 'Delete'] });
+  await all();
+  await check('a namespace card', { view: 'Topology', sel: '#main .topo-ns-name span', text: 'incidents', head: 'Namespace incidents', has: ['Map it', 'Show only this namespace', 'Open namespace details'] });
+  await check('an event', { view: 'Events', sel: '#main tbody tr[data-key] td', text: /./, has: ['Open the involved object', 'Copy message'], then: async () => { await choose("Show only this object's events"); await is(`/^\\w+ \\S+$/.test(document.querySelector('#main input.table-search').value)`, true, 'a filter of a kind and a name'); } });
+  await check('a Problems row', { view: '#problems-button', sel: `#main .problem-row strong`, text: pod, head: `Pod ${pod}`, has: ['Open details', 'Logs', 'What changed?', 'Snapshot', 'Snooze 1 h', 'Copy name', 'Show only this cluster', 'Evict'] });
+  await check('a Fleet cell', { view: 'Fleet', sel: '#main .fleet-cell .fleet-tags', text: /./, has: ['Open in fakeapi', 'Open in a new tab', 'Compare with…', 'Copy image tags'] });
+  await check('a Fleet column', { sel: '#main .fleet-col-head', text: 'fakeapi', head: 'Cluster fakeapi', has: ['Open cluster in a new tab', 'Remove from the matrix'] });
+  await check('a Helm release', { view: 'Releases', text: /./, has: ['Details', 'Upgrade', 'Rollback', 'Copy name', 'Uninstall'] });
+  await check('a workload in Rightsizing', { view: 'Rightsizing', sel: '#main .rs-row .rs-workload', text: /./, has: ['Apply…', 'Open workload', 'Copy name'] });
+  await check('an Advisor finding', { view: 'Advisor', sel: '#main .advisor-row .problem-kind', text: /./, has: ['Suppress', 'Open object', 'Copy name'] });
+  await check('an Argo CD application', { view: 'Argo CD · Manage', text: /./, has: ['Open details', 'Sync…', 'Copy name', 'Edit', 'Delete', 'Delete without cascade'] });
+  await check('an application', { view: 'Applications', text: /./, has: ['Open details', 'Copy name', 'Show only this namespace'] });
+
+  // The details of the pod: its header, a label, a container, a link.
+  try { await ui.openDetails('Pods', pod); shown = 'Pods'; await page.eval(`document.querySelectorAll('#drawer details').forEach(node => { node.open = true; })`); } catch (error) { failures.push(`[menus] the details: ${error.message}`); }
+  await check('the header of the details', { sel: '#drawer-name', text: pod, head: `Pod ${pod}`, has: ['Copy kind/name', 'Logs', 'Delete'], hasNot: ['Open details'] });
+  await check('a container', { sel: '#drawer .container-card strong', text: /./, has: ['Logs', 'Previous logs', 'Shell', 'Copy image', 'Copy container name'] });
+  await check('an owner', { sel: '#drawer a.link', text: 'checkout-7c9d4f6b8', head: 'ReplicaSet checkout-7c9d4f6b8', has: ['Open', 'Copy name'] });
+  await check('a label: Filter the list by this label', { sel: '#drawer .chip', text: /^app=/, has: ['Copy key=value', 'Copy value'], then: async () => { await choose('Filter the list by this label'); await is(`document.querySelector('#main input.table-search').value.startsWith('app=')`, true, 'the filter of the list'); } });
+  await page.press('Escape');
+
+  // The window around the page.
+  await check('a sidebar entry: Open in a new tab', { sel: '#navigation .nav-label', text: 'Nodes', has: ['Open'], then: async () => { const before = await page.count('#tabbar .tab'); await choose('Open in a new tab'); await heading('Nodes'); await is(`document.querySelectorAll('#tabbar .tab').length`, before + 1, 'the number of tabs'); shown = 'Nodes'; } });
+  await check('a sidebar entry of an add-on', { sel: '#navigation [data-addon] .nav-label', text: /./, has: ['Remove from the sidebar'] });
+  await check('a sidebar group: Collapse all', { sel: '#navigation .nav-group .nav-label', text: 'Config', has: ['Expand all'], then: async () => { await choose('Collapse all'); await is(`document.querySelectorAll('#navigation .nav-children').length`, 0, 'the number of open groups'); } });
+  await check('a certificate has the action of its add-on', { view: 'cert-manager Certificates', text: /./, has: ['Renew now', 'Copy as kubectl', 'Edit', 'Delete'] });
+  await check('a rail button', { sel: '.rail-button[data-section="ai"]', text: /^$/, has: ['Open in a new tab'] });
+  await check('the sidebar\'s cluster', { sel: '#context-switcher .context-name', text: 'fakeapi', head: 'Cluster fakeapi', has: ['Open in a new tab', 'Pin', 'Check my access', 'Manage clusters…', 'Copy context name', 'Reload kubeconfig'] });
+  await check('the status bar\'s cluster', { sel: '#workspace-context', text: 'fakeapi', head: 'Cluster fakeapi' });
+  try {
+    await page.press('Control+Shift+K'); await page.waitFor('#switcher-list .switcher-row');
+    await rightClick('#switcher-list .switcher-text strong', 'fakeapi'); await page.press('Escape'); await gone();
+    if (!await page.eval(`document.querySelector('#switcher-dialog').open`)) throw new Error('Escape closed the switcher with the menu');
+    await rightClick('#switcher-list .switcher-text strong', 'fakeapi'); await choose('Pin'); await is(`document.querySelectorAll('#context-favorites [data-name="fakeapi"]').length`, 1, 'the number of pins');
+    await page.press('Escape'); done.push('a row of the switcher, inside its dialog');
+  } catch (error) { failures.push(`[menus] a row of the switcher: ${error.message}`); await page.press('Escape'); }
+  await check('a pinned cluster', { sel: '#context-favorites [data-name="fakeapi"]', text: /^$/, head: 'Cluster fakeapi', then: async () => { await choose('Unpin'); await is(`document.querySelectorAll('#context-favorites [data-name="fakeapi"]').length`, 0, 'the number of pins'); } });
+  await check('a row of the Clusters page', { view: 'Clusters', sel: '#main .cluster-table small', text: 'fakeapi', head: 'Cluster fakeapi', has: ['Check my access'] });
+  await check('a session in the dock', { view: 'Pods', text: /./, then: async () => { await choose('Logs'); await page.waitFor('#dock-tabs .dock-tab'); expect(await rightClick('#dock-tabs .dock-tab-title', /./), ['Copy title', 'Copy as kubectl', 'Close', 'Close others', 'Close all']); await choose('Close all'); await is(`document.querySelectorAll('#dock-tabs .dock-tab').length`, 0, 'the number of sessions'); } });
+  await check('a tab: Close others', { sel: '#tabbar .tab-title', text: 'Overview', has: ['Refresh', 'New tab on this cluster', 'Switch cluster…', 'Copy cluster name', 'Close', 'Close tabs to the right', "Close this cluster's tabs"], hasNot: ['Sign in again'], then: async () => { await choose('Close others'); await heading('Cluster overview'); await is(`document.querySelectorAll('#tabbar .tab').length`, 1, 'the number of tabs'); shown = ''; } });
+
+  // A destructive item does what its button does.
+  await open('Pods'); await page.waitFor('#main input.table-search'); await page.type('#main input.table-search', 'app-1-');
+  await check('Evict', { text: /^app-1-/, then: async menu => {
+    const name = menu.heads[0].replace('Pod ', ''); const after = (await (await fetch(`${apiUrl}/_fakeapi/requests?after=999999999`)).json()).next;
+    await choose('Evict'); const sent = await ui.until(async () => (await (await fetch(`${apiUrl}/_fakeapi/requests?after=${after}`)).json()).items.filter(item => item.method === 'POST' && item.path.includes(`${name}/eviction`)).length, count => count > 0);
+    if (sent !== 1) throw new Error(`${sent} evictions of ${name} reached the cluster`);
+  } });
+  return { failures, done };
+}
+
 async function run(page) {
   const failures = []; const done = [];
   const ui = drive(page);
@@ -187,4 +287,4 @@ async function run(page) {
   return { failures, done };
 }
 
-export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', clusters: 2, run }];
+export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', run: objects }, { name: 'menus', clusters: 2, run }];
