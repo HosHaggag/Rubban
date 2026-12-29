@@ -4,7 +4,7 @@
 import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, link, popupMenu, empty } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { simpleTable, refLink, kindRef, conditionsList, muted } from './detail-common.js';
-import { SYNC_FLAGS, SYNC_OPTIONS, syncDefaults, syncOptionsSent } from './argocd-core.js';
+import { SYNC_FLAGS, SYNC_OPTIONS, syncDefaults, syncOptionsSent, autoSync } from './argocd-core.js';
 
 export const APPS = 'applications.argoproj.io';
 const short = value => String(value || '').slice(0, 7);
@@ -15,7 +15,6 @@ export const operationBadge = phase => (phase ? badge(phase, phase === 'Succeede
 const sourcesOf = app => (app.spec?.sources?.length ? app.spec.sources : [app.spec?.source || {}]);
 const destinationText = app => `${app.spec?.destination?.name || app.spec?.destination?.server?.replace(/^https:\/\/kubernetes\.default\.svc$/, 'in-cluster') || '—'} / ${app.spec?.destination?.namespace || '—'}`;
 const operationRunning = app => Boolean(app.operation) || ['Running', 'Terminating'].includes(app.status?.operationState?.phase);
-const autoSyncText = app => { const a = app.spec?.syncPolicy?.automated; return a ? `On${a.prune ? ' · prune' : ''}${a.selfHeal ? ' · self-heal' : ''}` : 'Off'; };
 
 // Everything that needs attention in one Application: conditions, failed operations and resource problems.
 export function appErrors(app) {
@@ -141,7 +140,7 @@ export function autoSyncDialog(app) {
   bind(app);
   const current = app.spec?.syncPolicy?.automated;
   const form = el('form');
-  const enabled = checkbox('enabled', 'Automated sync', Boolean(current), 'Sync automatically when Git changes');
+  const enabled = checkbox('enabled', 'Automated sync', autoSync(app).on, 'Sync automatically when Git changes');
   form.append(el('div', { class: 'check-grid' }, enabled, checkbox('prune', 'Prune resources', Boolean(current?.prune), 'Delete resources removed from Git'), checkbox('selfHeal', 'Self heal', Boolean(current?.selfHeal), 'Revert changes made in the cluster'), checkbox('allowEmpty', 'Allow empty', Boolean(current?.allowEmpty), 'Allow syncing to an empty set of resources')),
     el('div', { class: 'form-actions' }, el('button', { type: 'submit', class: 'primary', text: 'Save sync policy' })));
   form.addEventListener('submit', task(async event => {
@@ -152,11 +151,11 @@ export function autoSyncDialog(app) {
     await call(app, body, 'Sync policy updated.');
     document.querySelector('#action-dialog')?.close();
   }));
-  modal(`Sync policy · ${app.metadata.name}`, `Currently ${autoSyncText(app)}.`, form);
+  modal(`Sync policy · ${app.metadata.name}`, `Currently ${autoSync(app).text}.`, form);
 }
 async function rollback(app, entry) {
   bind(app);
-  if (app.spec?.syncPolicy?.automated) { toast('Turn off auto-sync before rolling back, or Argo CD will sync forward again.', true); autoSyncDialog(app); return; }
+  if (autoSync(app).on) { toast('Turn off auto-sync before rolling back, or Argo CD will sync forward again.', true); autoSyncDialog(app); return; }
   if (!await confirmAction(`Roll back ${app.metadata.name} to history ${entry.id} (revision ${short(entry.revision || entry.revisions?.[0])}, deployed ${age(entry.deployedAt)} ago).`, app.metadata.name, { context: clusterOf(app) })) return;
   await call(app, { action: 'rollback', id: entry.id }, 'Rollback requested.');
 }
@@ -170,7 +169,7 @@ export function appMenu(app) {
     { icon: '⟳', label: 'Sync…', action: () => syncDialog(app), disabled: running },
     { icon: '⟳', label: 'Sync out-of-sync resources…', action: () => syncDialog(app, { preset: { outOfSyncOnly: true } }), disabled: running || app.status?.sync?.status !== 'OutOfSync' },
     running ? { icon: '■', label: 'Terminate operation', action: task(() => terminate(app)) } : null,
-    { icon: '⚙', label: `Auto-sync: ${autoSyncText(app)}…`, action: () => autoSyncDialog(app) },
+    { icon: '⚙', label: `Auto-sync: ${autoSync(app).text}…`, action: () => autoSyncDialog(app) },
     '-',
     { icon: '✎', label: 'Edit', action: () => hooks.showResource(app, APPS, { tab: 'yaml' }) },
     ...deleteOptions(app),
@@ -243,7 +242,7 @@ export function argoDetails(selected) {
     el('div', {}, el('span', { class: 'muted', text: 'Sync' }), syncBadge(status.sync?.status), el('span', { class: 'mono muted', text: short(status.sync?.revision || status.sync?.revisions?.[0]) })),
     el('div', {}, el('span', { class: 'muted', text: 'Health' }), healthBadge(status.health?.status)),
     el('div', {}, el('span', { class: 'muted', text: 'Last operation' }), operationBadge(status.operationState?.phase), status.operationState?.finishedAt ? el('span', { class: 'muted', text: `${age(status.operationState.finishedAt)} ago` }) : ''),
-    el('div', {}, el('span', { class: 'muted', text: 'Auto-sync' }), el('span', { text: autoSyncText(app) }))));
+    el('div', {}, el('span', { class: 'muted', text: 'Auto-sync' }), el('span', { text: autoSync(app).text }))));
   root.append(el('div', { class: 'detail-actions' },
     button('↻ Refresh', task(() => refresh(app)), 'compact'), button('⟲ Hard refresh', task(() => refresh(app, true)), 'compact'),
     (() => { const b = button('⟳ Sync…', () => syncDialog(app), 'primary compact'); b.disabled = running; return b; })(),
@@ -305,7 +304,7 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
     { id: 'operation', title: 'Last operation', render: app => el('span', { class: 'condition-list argo-operation' }, operationBadge(app.status?.operationState?.phase), app.status?.operationState?.finishedAt ? muted(`${age(app.status.operationState.finishedAt)} ago`) : ''), sort: app => -(new Date(app.status?.operationState?.finishedAt || 0).getTime()) },
     { id: 'problems', title: 'Problems', class: 'wrap', render: app => { const errors = appErrors(app); if (!errors.length) return muted('—'); const first = errors.find(e => e.level === 'error') || errors[0]; return el('span', { class: 'argo-problem' }, el('span', { class: `problem-count ${errors.some(e => e.level === 'error') ? 'bad' : 'warn'}`, text: String(errors.length) }), el('span', { class: 'argo-message', text: first.message.length > 140 ? `${first.message.slice(0, 140)}…` : first.message })); }, sort: app => -appErrors(app).length, tooltip: app => appErrors(app).map(e => `${e.source}: ${e.message}`).join('\n') },
     { id: 'revision', title: 'Revision', class: 'mono-cell', render: app => short(app.status?.sync?.revision || app.status?.sync?.revisions?.[0]) || '—' },
-    { id: 'autosync', title: 'Auto-sync', class: 'wrap', render: app => autoSyncText(app), sort: app => (app.spec?.syncPolicy?.automated ? 0 : 1) },
+    { id: 'autosync', title: 'Auto-sync', class: 'wrap', render: app => autoSync(app).text, sort: app => (autoSync(app).on ? 0 : 1) },
     { id: 'destination', title: 'Destination', render: destinationText, sort: destinationText },
     { id: 'source', title: 'Source', class: 'wrap', hidden: true, render: app => sourcesOf(app).map(s => `${shortRepo(s.repoURL)}${s.path ? ` · ${s.path}` : ''}${s.chart ? ` · ${s.chart}` : ''}`).join(', ') },
   ], app => hooks.showResource(app, APPS), { id: 'argo:manage', key: liveKey, pending: true, menu: appMenu, sortBy: 'problems', placeholder: 'Filter applications…', empty: 'No Argo CD applications match these filters.',

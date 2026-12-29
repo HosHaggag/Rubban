@@ -138,10 +138,6 @@ func TestArgoCDActions(t *testing.T) {
 		t.Fatalf("missing history %d", r.Status)
 	}
 
-	post(map[string]any{"action": "auto-sync", "enabled": true, "prune": true, "selfHeal": false})
-	if got := argoPatchOf(t, f.Last()); !reflect.DeepEqual(got, argoNorm(t, map[string]any{"spec": map[string]any{"syncPolicy": map[string]any{"automated": map[string]any{"prune": true, "selfHeal": false}}}})) {
-		t.Fatalf("auto-sync on %v", got)
-	}
 	if r := post(map[string]any{"action": "auto-sync", "enabled": false}); r.Value["output"] != "web: auto-sync off" {
 		t.Fatalf("auto-sync off %v", r.Value)
 	}
@@ -259,6 +255,72 @@ func TestArgoCDOperationsCarryTheApplicationsOwnSyncPolicy(t *testing.T) {
 	sync := operation(map[string]any{"action": "rollback", "id": 3})["sync"].(map[string]any)
 	if !reflect.DeepEqual(sync["syncOptions"], argoNorm(t, own)) || !reflect.DeepEqual(sync["syncStrategy"], map[string]any{"apply": map[string]any{}}) {
 		t.Errorf("rollback %v", sync)
+	}
+}
+
+// mergePatch applies a JSON merge patch (RFC 7386), as the API server does.
+func mergePatch(target, patch any) any {
+	changes, ok := patch.(map[string]any)
+	if !ok {
+		return patch
+	}
+	out := map[string]any{}
+	if current, ok := target.(map[string]any); ok {
+		for k, v := range current {
+			out[k] = v
+		}
+	}
+	for k, v := range changes {
+		if v == nil {
+			delete(out, k)
+		} else {
+			out[k] = mergePatch(out[k], v)
+		}
+	}
+	return out
+}
+
+// A merge patch leaves alone what it does not name: an "Allow empty" that was unticked stayed on, and so
+// did an `enabled: false` (Argo CD 3.1 and later) when auto-sync was turned on.
+func TestArgoCDSavedSyncPolicyIsTheOneInTheDialog(t *testing.T) {
+	live := map[string]any{"syncOptions": []any{"CreateNamespace=true"}, "automated": map[string]any{"enabled": false, "allowEmpty": true, "prune": true}}
+	app := map[string]any{"metadata": map[string]any{"name": "web", "namespace": "argocd", "resourceVersion": "42"}, "spec": map[string]any{"syncPolicy": live},
+		"status": map[string]any{"history": []any{map[string]any{"id": 3, "revision": "abc123"}}}}
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
+		if slices.Contains(args, "get") {
+			return servertest.Out(app, 0)
+		}
+		return servertest.Out("done", 0)
+	})
+	post := func(body map[string]any) servertest.Response {
+		body["context"], body["namespace"], body["name"] = "dev", "argocd", "web"
+		return f.Post("/api/argocd", body)
+	}
+	for name, c := range map[string]struct{ dialog, automated map[string]any }{
+		"on, allow empty unticked": {map[string]any{"enabled": true, "prune": true, "selfHeal": true, "allowEmpty": false}, map[string]any{"prune": true, "selfHeal": true}},
+		"on, allow empty ticked":   {map[string]any{"enabled": true, "prune": false, "selfHeal": false, "allowEmpty": true}, map[string]any{"prune": false, "selfHeal": false, "allowEmpty": true}},
+		"off":                      {map[string]any{"enabled": false, "prune": true, "allowEmpty": true}, nil},
+	} {
+		c.dialog["action"] = "auto-sync"
+		if r := post(c.dialog); r.Status != 200 {
+			t.Fatalf("%s: %d %s", name, r.Status, r.Raw)
+		}
+		saved := mergePatch(argoNorm(t, app["spec"]), argoPatchOf(t, f.Last()).(map[string]any)["spec"]).(map[string]any)["syncPolicy"].(map[string]any)
+		want := map[string]any{"syncOptions": []any{"CreateNamespace=true"}}
+		if c.automated != nil {
+			want["automated"] = c.automated
+		}
+		if !reflect.DeepEqual(saved, want) {
+			t.Errorf("%s: saved %v, want %v", name, saved, want)
+		}
+	}
+	// `enabled: false` is off, so a rollback may run.
+	if r := post(map[string]any{"action": "rollback", "id": 3}); r.Status != 200 {
+		t.Errorf("rollback with automated.enabled false: %d %s", r.Status, r.Raw)
+	}
+	live["automated"] = map[string]any{"enabled": true}
+	if r := post(map[string]any{"action": "rollback", "id": 3}); r.Status != 409 {
+		t.Errorf("rollback with automated.enabled true: %d", r.Status)
 	}
 }
 

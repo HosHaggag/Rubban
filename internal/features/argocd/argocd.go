@@ -119,6 +119,13 @@ var argoInitiatedBy = kobj.Obj{"username": "rubban"}
 // argoSyncPolicy is spec.syncPolicy: the application's own sync options, retry and automated sync.
 func argoSyncPolicy(app kobj.Obj) kobj.Obj { return kobj.ObjOf(kobj.ObjOf(app["spec"])["syncPolicy"]) }
 
+// argoAutoSync reports whether Argo CD syncs the application by itself: automated is there, and not
+// switched off with `enabled: false` (Argo CD 3.1 and later).
+func argoAutoSync(app kobj.Obj) bool {
+	automated := argoSyncPolicy(app)["automated"]
+	return automated != nil && kobj.ObjOf(automated)["enabled"] != false
+}
+
 // argoOperationOptions are the sync options of an operation: the application's own, except those the
 // request decides (true or false; for the propagation policy a value, or "" for Argo CD's default).
 func argoOperationOptions(app kobj.Obj, options map[string]any) ([]any, error) {
@@ -309,7 +316,7 @@ func run(ctx context.Context, kubectl server.Kubectl, body map[string]any) (any,
 		if app["operation"] != nil {
 			return nil, apierr.New(argoBusyMessage, 409)
 		}
-		if argoSyncPolicy(app)["automated"] != nil {
+		if argoAutoSync(app) {
 			return nil, apierr.New(argoRollbackAutoMessage, 409)
 		}
 		id, err := validate.Integer(body["id"], "history id", 0, 1e9, nil)
@@ -375,7 +382,9 @@ func run(ctx context.Context, kubectl server.Kubectl, body map[string]any) (any,
 		summary := "off"
 		if body["enabled"] == true {
 			prune, selfHeal := body["prune"] == true, body["selfHeal"] == true
-			value := kobj.Obj{"prune": prune, "selfHeal": selfHeal}
+			// A merge patch leaves alone what it does not name: null removes an allowEmpty that was
+			// unticked and an `enabled: false`.
+			value := kobj.Obj{"prune": prune, "selfHeal": selfHeal, "allowEmpty": nil, "enabled": nil}
 			if body["allowEmpty"] == true {
 				value["allowEmpty"] = true
 			}

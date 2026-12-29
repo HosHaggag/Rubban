@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { syncDefaults, syncOptionsSent } from './argocd-core.js';
+import { syncDefaults, syncOptionsSent, autoSync } from './argocd-core.js';
 
 const app = syncPolicy => ({ metadata: { name: 'storefront' }, spec: { syncPolicy } });
 // What a form answers for its boxes and fields: a ticked box is 'on', an unticked one is not there.
@@ -37,4 +37,13 @@ test('for several applications only a ticked box is sent, and each keeps its own
   assert.deepEqual(sent, { prune: true, dryRun: false, applyOnly: false, force: false, createNamespace: true });
   const more = JSON.parse(JSON.stringify(syncOptionsSent(form({ prunePropagationPolicy: 'orphan', retry: 'on', retryLimit: '7' }), false)));
   assert.deepEqual([more.prunePropagationPolicy, more.retry, more.retryLimit], ['orphan', true, 7]);
+});
+
+test('auto-sync is on when it is declared and not switched off with enabled: false', () => {
+  assert.equal(autoSync(app({ automated: {} })).on, true);
+  assert.equal(autoSync(app({ automated: { enabled: true } })).on, true);
+  assert.equal(autoSync(app({ automated: { enabled: false, prune: true } })).on, false);
+  for (const none of [undefined, null, {}, { automated: null }]) assert.equal(autoSync(app(none)).on, false);
+  assert.equal(autoSync(app({ automated: { prune: true, selfHeal: true } })).text, 'On · prune · self-heal');
+  assert.equal(autoSync(app({ automated: { enabled: false, prune: true } })).text, 'Off');
 });

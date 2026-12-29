@@ -1,4 +1,4 @@
-// What the Argo CD Sync dialog opens with and what it sends. Pure.
+// What the Argo CD Sync dialog opens with and what it sends, and whether auto-sync is on. Pure.
 // Argo CD takes the sync options and the retry of an operation from the operation and not from the
 // application, so the dialog opens with the application's own: what is ticked is what will apply.
 export const SYNC_FLAGS = [
@@ -40,4 +40,12 @@ export function syncOptionsSent(data, single) {
   if (single || data.get('prunePropagationPolicy')) sent.prunePropagationPolicy = data.get('prunePropagationPolicy') || '';
   if (single || on('retry')) { sent.retry = on('retry'); sent.retryLimit = Number(data.get('retryLimit')) || undefined; }
   return sent;
+}
+
+// Auto-sync is on when it is declared and not switched off with enabled: false (Argo CD 3.1 and later).
+// text: "On · prune · self-heal" or "Off".
+export function autoSync(app) {
+  const automated = app?.spec?.syncPolicy?.automated;
+  const on = Boolean(automated) && automated.enabled !== false;
+  return { on, text: on ? `On${automated.prune ? ' · prune' : ''}${automated.selfHeal ? ' · self-heal' : ''}` : 'Off' };
 }
