@@ -279,8 +279,13 @@ export function table(items, columns, onRow, options = {}) {
     for (const tr of body.children) if (tr._check) { const id = tr.dataset.key; tr._check.checked = selection.has(id); tr.classList.toggle('selected-row', selection.has(id)); }
     if (headCheck) { headCheck.checked = lastFiltered.length > 0 && selection.size >= lastFiltered.length && lastFiltered.every(item => selection.has(keyOf(item))); headCheck.indeterminate = !headCheck.checked && selection.size > 0 && lastFiltered.some(item => selection.has(keyOf(item))); headCheck.disabled = Boolean(partial); headCheck.title = partial ? 'Select all when the whole list has loaded' : ''; }
   }
+  // Every live update comes by here. The bulk bar is drawn again only for another selection: a button
+  // replaced between the press and the release of the mouse gets no click.
+  let bulkFor = new Set();
   function syncSelection() {
     syncRows();
+    if (selection.size === bulkFor.size && [...selection.keys()].every(id => bulkFor.has(id))) return;
+    bulkFor = new Set(selection.keys());
     const size = selection.size;
     bulkBar.classList.toggle('hidden', !size);
     if (size) bulkBar.replaceChildren(el('span', { class: 'bulk-count', text: `${size} selected` }), options.bulk([...selection.values()], () => { selection.clear(); syncSelection(); }), button('Clear', () => { selection.clear(); syncSelection(); }, 'quiet compact'));
@@ -487,8 +492,13 @@ export function table(items, columns, onRow, options = {}) {
   } };
   liveTables.add(entry);
   // Health facets ("All · Healthy · Warning · Failing"): one click narrows a long list to what needs attention.
+  // The chips are made once and live updates change their counts (see syncSelection).
   let facet = '';
-  const facetBar = options.facets ? el('div', { class: 'facet-bar', role: 'group', 'aria-label': 'Filter by health' }) : null;
+  const facetChips = (options.facets ? [{ id: '', label: 'All' }, ...options.facets] : []).map(({ id, label, tone = '' }) => {
+    const count = el('b');
+    return { id, tone, count, node: el('button', { type: 'button', onclick: () => { facet = facet === id ? '' : id; rows(); } }, tone ? el('i', { class: `facet-dot ${tone}` }) : null, label, count) };
+  });
+  const facetBar = options.facets ? el('div', { class: 'facet-bar', role: 'group', 'aria-label': 'Filter by health' }, facetChips.map(chip => chip.node)) : null;
   function renderFacets() {
     if (!facetBar) return;
     // One pass when the facets say which one an item belongs to (classify); a test per facet otherwise.
@@ -500,8 +510,12 @@ export function table(items, columns, onRow, options = {}) {
       counts = options.facets.map(entry => byId.get(entry.id) || 0);
     } else counts = options.facets.map(entry => current.reduce((sum, item) => { try { return sum + (entry.test(item) ? 1 : 0); } catch { return sum; } }, 0));
     if (facet && !options.facets.some(entry => entry.id === facet)) facet = '';
-    const chip = (id, label, count, tone = '') => el('button', { type: 'button', class: `facet${facet === id ? ' active' : ''}${tone ? ` facet-${tone}` : ''}${count === 0 && id && !partial ? ' empty' : ''}`, 'aria-pressed': facet === id ? 'true' : 'false', onclick: () => { facet = facet === id ? '' : id; rows(); } }, tone ? el('i', { class: `facet-dot ${tone}` }) : null, label, el('b', { text: pending || partial ? '…' : count.toLocaleString() }));
-    facetBar.replaceChildren(chip('', 'All', current.length), ...options.facets.map((entry, index) => chip(entry.id, entry.label, counts[index], entry.tone)));
+    facetChips.forEach(({ id, tone, count, node }, index) => {
+      const number = index ? counts[index - 1] : current.length;
+      node.className = `facet${facet === id ? ' active' : ''}${tone ? ` facet-${tone}` : ''}${number === 0 && id && !partial ? ' empty' : ''}`;
+      node.setAttribute('aria-pressed', String(facet === id));
+      count.textContent = pending || partial ? '…' : number.toLocaleString();
+    });
   }
   function rows(filter = search.value) {
     const needle = filter.toLowerCase().trim();

@@ -1338,23 +1338,29 @@ function workloadSummary(app) {
   for (const w of app.workloads) counts.set(w.kind, (counts.get(w.kind) || 0) + 1);
   return [...counts].map(([kind, count]) => `${count} ${kind}${count === 1 ? '' : 's'}`).join(', ');
 }
+// The details of an application. Live data is filled into the panel as it stands (selected.fill): the filter
+// typed into its table, the scroll position, the keyboard's place and selected text stay.
 function showApplication(app) {
-  state.selected = { context: state.context, application: app.key };
+  const podsOf = (current, w) => (current.pods || []).filter(p => (p.metadata?.labels && w.item.spec?.selector) ? Object.entries(w.item.spec.selector.matchLabels || {}).every(([k, v]) => p.metadata.labels[k] === v) : false);
+  const workloads = table([], [{ title: 'Kind', render: w => w.kind }, { title: 'Name', class: 'name', render: w => w.item.metadata?.name }, { title: 'Ready', render: w => `${w.ready}/${w.desired}` },
+    { title: 'CPU', class: 'num', render: w => (w.usage.measured ? formatCPU(w.usage.cpu) : '—') },
+    { title: 'Memory', class: 'num', render: w => (w.usage.measured ? formatBytes(w.usage.memory) : '—') },
+    { title: 'Status', render: w => badge(...appStatus(w.ready, w.desired, w.progressing)) }], w => showResource(w.item, w.resource), { key: w => liveKey(w.item), stamp: w => `${liveStamp(w.item)}|${w.usage.cpu}|${w.usage.memory}|${w.usage.measured}`, searchText: w => `${w.kind} ${w.item.metadata?.name}` });
+  let head = el('div'); let meters = el('div'); let facts = el('dl');
+  const put = (now, next) => { if (now.isEqualNode(next)) return now; now.replaceWith(next); return next; };
+  const fill = current => {
+    head = put(head, el('div', { class: 'actions' }, badge(...current.status), badge(`${current.ready}/${current.desired} ready`)));
+    meters = put(meters, el('div', {}, current.summary ? [el('h3', { class: 'mini-title', text: 'Consumption' }), consumption(current.summary)] : null));
+    facts = put(facts, el('dl', { class: 'definition' }, [['Namespace', current.namespace], ['Managed by', current.managedByText], ['Version', current.versionText], ['Workloads', workloadSummary(current)], ['Oldest workload', current.created ? new Date(current.created).toLocaleString() : '—']].map(([label, value]) => [el('dt', { text: label }), el('dd', { text: value || '—' })])));
+    workloads.update(current.workloads.map(w => ({ ...w, usage: usage.summarize(podsOf(current, w)) })));
+  };
+  state.selected = { context: state.context, application: app.key, fill };
   $('#drawer').classList.remove('hidden');
   $('#drawer-kind').textContent = `Application / ${app.namespace || 'cluster scoped'}`;
   $('#drawer-name').textContent = app.name;
-  const root = el('div');
-  root.append(el('div', { class: 'actions' }, badge(...app.status), badge(`${app.ready}/${app.desired} ready`)));
-  if (app.summary) root.append(el('h3', { class: 'mini-title', text: 'Consumption' }), consumption(app.summary));
-  const definition = el('dl', { class: 'definition' });
-  for (const [label, value] of [['Namespace', app.namespace], ['Managed by', app.managedByText], ['Version', app.versionText], ['Workloads', workloadSummary(app)], ['Oldest workload', app.created ? new Date(app.created).toLocaleString() : '—']]) definition.append(el('dt', { text: label }), el('dd', { text: value || '—' }));
-  root.append(definition, el('h3', { class: 'mini-title', text: 'Workloads' }));
-  root.append(table(app.workloads, [{ title: 'Kind', render: w => w.kind }, { title: 'Name', class: 'name', render: w => w.item.metadata?.name }, { title: 'Ready', render: w => `${w.ready}/${w.desired}` },
-    { title: 'CPU', class: 'num', render: w => { const pods = (app.pods || []).filter(p => (p.metadata?.labels && w.item.spec?.selector) ? Object.entries(w.item.spec.selector.matchLabels || {}).every(([k, v]) => p.metadata.labels[k] === v) : false); const s = usage.summarize(pods); return s.measured ? formatCPU(s.cpu) : '—'; } },
-    { title: 'Memory', class: 'num', render: w => { const pods = (app.pods || []).filter(p => (p.metadata?.labels && w.item.spec?.selector) ? Object.entries(w.item.spec.selector.matchLabels || {}).every(([k, v]) => p.metadata.labels[k] === v) : false); const s = usage.summarize(pods); return s.measured ? formatBytes(s.memory) : '—'; } },
-    { title: 'Status', render: w => badge(...appStatus(w.ready, w.desired, w.progressing)) }], w => showResource(w.item, w.resource), { searchText: w => `${w.kind} ${w.item.metadata?.name}` }));
-  root.append(el('p', { class: 'list-note', text: 'Grouped by app.kubernetes.io/instance, Argo CD tracking, Helm release, app.kubernetes.io/name or app labels, in that order.' }));
-  $('#drawer-content').replaceChildren(root);
+  $('#drawer-content').replaceChildren(el('div', {}, head, meters, facts, el('h3', { class: 'mini-title', text: 'Workloads' }), workloads,
+    el('p', { class: 'list-note', text: 'Grouped by app.kubernetes.io/instance, Argo CD tracking, Helm release, app.kubernetes.io/name or app labels, in that order.' })));
+  fill(app);
 }
 async function applicationsPage() {
   const signal = state.pageAbort.signal;
@@ -1382,7 +1388,7 @@ async function applicationsPage() {
     const changed = new Set(apps.filter(app => previous.has(app.key) && previous.get(app.key).metadata.resourceVersion !== app.metadata.resourceVersion || !previous.has(app.key) && previous.size).map(app => app.key));
     previous = next;
     view.update(apps, { changed });
-    if (state.selected?.application && next.has(state.selected.application) && !$('#drawer').classList.contains('hidden')) showApplication(next.get(state.selected.application));
+    if (state.selected?.application && next.has(state.selected.application) && !$('#drawer').classList.contains('hidden')) state.selected.fill(next.get(state.selected.application));
   };
   for (const [resource] of APP_WORKLOADS) {
     liveList({ resource, signal, resync, onStatus: value => status.track(resource, value),

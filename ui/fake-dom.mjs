@@ -28,6 +28,7 @@ class FakeElement extends FakeNode {
   append(...nodes) { for (const node of nodes) { if (node instanceof FakeElement) { node.parent = this; this.children.push(node); } } }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   prepend(...nodes) { this.append(...nodes); }
+  insertBefore(node, before) { node.remove?.(); node.parent = this; const at = before ? this.children.indexOf(before) : this.children.length; this.children.splice(at, 0, node); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this); this.parent = null; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   removeEventListener() {}
@@ -47,6 +48,8 @@ class FakeElement extends FakeNode {
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   get isConnected() { let at = this; while (at.parent) at = at.parent; return at.tagName === 'BODY'; }
   get firstElementChild() { return this.children[0] || null; }
+  // The rows of a table or of a part of it; no layout, so nothing has a width.
+  get rows() { return [...this.walk()].filter(node => node.tagName === 'TR'); }
   // Every element in the subtree, depth first.
   *walk() { for (const child of this.children) { yield child; yield* child.walk(); } }
 }
