@@ -452,6 +452,7 @@ This folder holds:
 - `update-state.json` and `updates/`: the last update check and downloaded updates;
 - `window.json`: the size and place of the desktop window, and whether it was maximized;
 - `consoles.json`: the loopback port of each embedded console, so that it has the same address, and with it its own login and settings, after a restart;
+- `proxies/`: on macOS and Linux, one small file for each `kubectl proxy` that Rubban runs, so that the next start can end those a crash left behind;
 - `connection.json`: the local API address and token, written while Rubban runs, for the MCP bridge;
 - `kubeconfigs/`: private copies of kubeconfigs you imported (mode 0600), one file each plus `index.json`;
 - `logs/rubban.log`: errors and start-up problems as JSON lines (rotated at 5 MB, three old files kept). Open its folder with **Settings › Help › Open log folder** (on macOS also **Help › Open log folder** in the menu bar).

@@ -289,6 +289,7 @@ func (b *Backend) Start(port int) (Connection, error) {
 	}
 	go func() { _ = b.srv.Serve(ln) }()
 	go b.watchIdentities(b.identityStop, b.opts.IdentityPoll)
+	go b.endLeftoverProxies()
 	for _, h := range hooks {
 		if h.Start != nil {
 			h.Start(b)

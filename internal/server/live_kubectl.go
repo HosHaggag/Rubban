@@ -108,7 +108,7 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 	token := make([]byte, 16)
 	_, _ = rand.Read(token)
 	prefix := "/rubban-" + hex.EncodeToString(token)
-	args := []string{"--context=" + kubeContext, "proxy", "--address=127.0.0.1", "--port=0", "--api-prefix=" + prefix + "/", `--accept-hosts=^127\.0\.0\.1$`}
+	args := []string{"--context=" + kubeContext, "proxy", "--address=127.0.0.1", "--port=0", apiPrefixFlag + prefix + "/", `--accept-hosts=^127\.0\.0\.1$`}
 	cmd := exec.Command(tool, args...)
 	procutil.Configure(cmd)
 	cmd.Env = b.KubeEnv()
@@ -119,10 +119,13 @@ func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (liv
 		return nil, &live.Error{Status: 503, Message: "Unable to start kubectl proxy: " + err.Error()}
 	}
 	b.procs.add(cmd.Process)
+	procutil.EndWithUs(cmd.Process)
+	forget := b.recordProxy(cmd.Process.Pid, prefix+"/")
 	proxy := &kubectlProxy{b: b, cmd: cmd, done: make(chan struct{})}
 	var exitErr error
 	go func() {
 		exitErr = cmd.Wait()
+		forget()
 		b.procs.remove(cmd.Process)
 		close(proxy.done)
 	}()
