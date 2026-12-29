@@ -102,7 +102,7 @@ func readBody(ctx context.Context, body io.Reader, limit int) ([]byte, error) {
 		e := connectionFailure(err)
 		if err == io.ErrUnexpectedEOF {
 			e = newError("Kubernetes API response was interrupted", 502)
-			e.ConnectionLost = true
+			e.Interrupted = true
 		}
 		return nil, e
 	}

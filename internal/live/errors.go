@@ -24,7 +24,8 @@ type Error struct {
 
 	KubeStatus       int // upstream HTTP status, when the API server answered
 	Reason           string
-	ConnectionLost   bool // the proxy connection dropped; invalidate it
+	ConnectionLost   bool // the proxy does not answer; invalidate it
+	Interrupted      bool // an answer broke off; the proxy itself may be fine (its Done says when it ended)
 	Canceled         bool
 	ProxyUnavailable bool // the proxy process could not be spawned or did not become ready
 	Gone             bool // 410: the resourceVersion expired
@@ -51,7 +52,8 @@ func asError(err error) (*Error, bool) {
 	return nil, false
 }
 
-// connectionFailure turns a transport error into an *Error, marking dropped connections.
+// connectionFailure turns a transport error into an *Error, marking a proxy that cannot be reached and
+// connections that dropped.
 func connectionFailure(err error) *Error {
 	if e, ok := asError(err); ok {
 		return e
@@ -61,11 +63,16 @@ func connectionFailure(err error) *Error {
 		msg = err.Error()
 	}
 	e := newError("Cluster connection lost: "+msg, 502)
-	e.ConnectionLost = isConnectionLost(err)
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		e.ConnectionLost = true
+	} else {
+		e.Interrupted = isInterrupted(err)
+	}
 	return e
 }
 
-func isConnectionLost(err error) bool {
+func isInterrupted(err error) bool {
 	if err == nil {
 		return false
 	}

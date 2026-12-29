@@ -4,8 +4,17 @@ package live
 
 import (
 	"context"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/HosHaggag/rubban/internal/live/livetest"
 )
 
 func configMapsWatch(h *harness) *ResourceWatch {
@@ -73,5 +82,71 @@ func TestForgetAsTheRetryPauseBeginsIsNotLost(t *testing.T) {
 	w.pause(5 * time.Second)
 	if d := time.Since(t0); d > time.Second {
 		t.Fatalf("slept %v although the context had moved", d)
+	}
+}
+
+// cutFront stands between the live layer and the fake API server like kubectl proxy with a tunnel
+// behind it: cut ends its open answers half way, and it goes on working.
+type cutFront struct {
+	*httptest.Server
+	cutPath string // every answer for this path breaks off
+}
+
+func newCutFront(t *testing.T, api *livetest.Server, cutPath string) *cutFront {
+	target, err := url.Parse(api.BaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0)
+	f := &cutFront{cutPath: cutPath}
+	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == f.cutPath {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, `{"node":`)
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	f.Config.ErrorLog = rp.ErrorLog
+	f.Start()
+	t.Cleanup(f.Close)
+	return f
+}
+
+// An answer that breaks off half way (a kubelet behind the API server, a connection that is cut) says
+// nothing about kubectl proxy: stopping it would cut every other view of the cluster too.
+func TestAnAnswerThatBreaksOffLeavesTheProxyRunning(t *testing.T) {
+	const summary = "/api/v1/nodes/n1/proxy/stats/summary"
+	var front *cutFront
+	h := newHarness(t, func(c *Config) {
+		inner := c.Starter
+		c.Starter = StarterFunc(func(ctx context.Context, kubeContext string) (Proxy, error) {
+			p, err := inner.Start(ctx, kubeContext)
+			p.(*fakeProxy).url = front.URL
+			return p, err
+		})
+	})
+	front = newCutFront(t, h.api, summary)
+	h.api.Put("ADDED", configMap("a"))
+	rec, unsub := h.watch("configmaps", "default", WatchOptions{})
+	defer unsub()
+	_, pos := rec.next(t, 0, isState("live"))
+	waitFor(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+	_, err := h.live.Raw(context.Background(), "fake", summary, RawOptions{})
+	if e, _ := asError(err); e == nil || e.Status != 502 || !strings.Contains(e.Message, "interrupted") {
+		t.Fatalf("a cut answer is an error of that request, got %v", err)
+	}
+	// The watch's own stream cut: it comes back at once, through the same proxy.
+	front.CloseClientConnections()
+	st, pos := rec.next(t, pos, isState("reconnecting"))
+	if !strings.Contains(st.status.Message, "Retrying in 1s.") {
+		t.Fatalf("status %+v", st.status)
+	}
+	rec.next(t, pos, isState("live"))
+	if n := h.starts.Load(); n != 1 || h.proxies[0].isStopped() {
+		t.Fatalf("%d proxies started, the first one stopped: %v", n, h.proxies[0].isStopped())
 	}
 }

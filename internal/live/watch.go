@@ -429,9 +429,10 @@ func (w *ResourceWatch) loop() {
 		if attempt >= 3 {
 			w.resourceVersion = ""
 		}
-		// A dropped proxy is usually replaced within milliseconds; retry the first time quickly.
+		// A dropped connection usually works again when dialled, and a dropped proxy is replaced within
+		// milliseconds; retry the first time quickly.
 		delay := backoff(attempt, w.tm.MaxBackoff)
-		if e.ConnectionLost && attempt == 1 {
+		if (e.ConnectionLost || e.Interrupted) && attempt == 1 {
 			delay = 250 * time.Millisecond
 		}
 		secs := int(math.Round(delay.Seconds()))
@@ -747,7 +748,7 @@ func (w *ResourceWatch) watch(lease *Lease) error {
 			return nil
 		case errors.Is(readErr, io.ErrUnexpectedEOF):
 			e := newError("Watch stream interrupted", 502)
-			e.ConnectionLost = true
+			e.Interrupted = true
 			return e
 		}
 		return connectionFailure(readErr)
