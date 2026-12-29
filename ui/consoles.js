@@ -29,6 +29,26 @@ function tellShown(entry, shown) {
   entry.frame.contentWindow.postMessage({ type: 'rubban:shown', shown }, entry.origin);
 }
 
+// The keyboard is Rubban's while a console is off the screen. `inert` and `visibility` do not reach the
+// scripts of a page from another origin: for five seconds after the last click or key in it the page can
+// still focus itself, and every key it gets that way gives it five more. All Rubban hears of it is that
+// its window lost the focus to that frame. It takes the keyboard back; a page that tries again before it
+// is looked at is closed, or it would get a key now and then.
+let hadKeyboard = null; // what of Rubban had it last
+const noteKeyboard = () => { const at = document.activeElement; if (at && at.tagName !== 'IFRAME') hadKeyboard = at; };
+for (const type of ['focusin', 'mouseup', 'keydown']) document.addEventListener(type, noteKeyboard, true);
+function guardKeyboard() {
+  const taker = [...entries.values()].find(entry => entry !== front && entry.frame && entry.frame === document.activeElement);
+  if (!taker) return;
+  taker.frame.blur();
+  if (hadKeyboard?.isConnected) hadKeyboard.focus({ preventScroll: true });
+  if (!taker.tookKeyboard) { taker.tookKeyboard = true; return; }
+  taker.turn = {}; taker.frame = null; taker.unloaded = true;
+  taker.box.replaceChildren();
+  toast(`${taker.def.title} took the keyboard twice while it was not on screen, so Rubban closed its page. It is loaded again when you go back to it.`, true);
+}
+window.addEventListener('blur', () => setTimeout(guardKeyboard, 0));
+
 // Takes the console on screen off it. render() calls this before it draws a page; a console's page
 // puts its console back in the same moment, and the console notices nothing.
 export function leaveConsoles() {
@@ -57,6 +77,8 @@ export function showConsole(key) {
   front = entry;
   entry.shownAt = Date.now();
   tellShown(entry, true);
+  entry.tookKeyboard = false;
+  if (entry.unloaded) load(entry);
 }
 
 export const consoleOnScreen = () => Boolean(front);
@@ -80,7 +102,7 @@ function entryFor(def, context, instance) {
 // asked for it, so a login that was refused before is tried again.
 async function load(entry, { fresh = false } = {}) {
   const turn = entry.turn = {}; // a later load takes over
-  Object.assign(entry, { phase: 'opening', tunnel: undefined, reason: '', login: null, loginError: '', frame: null });
+  Object.assign(entry, { phase: 'opening', tunnel: undefined, reason: '', login: null, loginError: '', frame: null, unloaded: false });
   entry.box.replaceChildren(loading(`Starting a port forward to ${entry.instance.namespace}/${entry.instance.service}…`));
   changed(entry);
   try {

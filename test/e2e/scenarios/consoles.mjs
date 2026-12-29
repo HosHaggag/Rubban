@@ -113,6 +113,30 @@ async function run(page, { url, apiUrl, stack }) {
     await kept('after a rest');
   });
 
+  await step('off screen it cannot take the keyboard, and one that goes on trying is closed', async () => {
+    // The page of the console focuses its text field once it is left, `times` times. The click in it and
+    // each key that reaches it let it do so for five more seconds.
+    const steal = times => frames.evalIn(origin, `(() => { let left = ${times}; window.__got = ''; const field = document.querySelector('textarea'); field.addEventListener('keydown', event => { window.__got += event.key; });
+      const take = () => { if (left-- > 0) { field.focus(); setTimeout(take, 100); } };
+      addEventListener('message', event => { if (event.data?.type === 'rubban:shown' && !event.data.shown) setTimeout(take, 700); }); return true; })()`);
+    const leaveAndType = async () => {
+      const frame = await shown(); await page.mouse(frame.x + 200, frame.y + 60);
+      await sidebar('Events'); await page.waitFor('#main input.table-search'); await page.click('#main input.table-search'); await sleep(900);
+      for (const key of 'hunter2') { await page.type(null, key); await sleep(120); }
+      return page.eval(`document.querySelector('#main input.table-search').value`);
+    };
+    await work(); await steal(1);
+    if (await leaveAndType() !== 'hunter2') fail(`typed after one focus(): the field of Rubban holds "${await page.eval(`document.querySelector('#main input.table-search').value`)}" and the console got "${await frames.evalIn(origin, 'window.__got')}"`);
+    if (await frames.evalIn(origin, `window.__mark`) !== 'mine') fail('one focus() closed the console');
+    await sidebar('RabbitMQ'); await steal(100);
+    const typed = await leaveAndType();
+    if (typed !== 'hunter2') fail(`typed while it goes on: the field of Rubban holds "${typed}"`);
+    if (!(await page.eval(`[...document.querySelectorAll('#toast-region .toast')].map(node => node.dataset.message).join()`)).includes('took the keyboard')) fail('nothing says that the console was closed');
+    await sidebar('RabbitMQ'); await says(`Signed in as ${ORDERS.user}`);
+    await inside(`document.querySelector('#main h1')?.textContent === 'Queue orders' && !window.__mark`, { what: 'the console loaded again at its place' });
+    await work();
+  });
+
   await step('its own reload after 200 refreshes waits until nothing is lost by it', async () => {
     await frames.evalIn(origin, '(update_counter = 200, true)');
     await sleep(1500);
