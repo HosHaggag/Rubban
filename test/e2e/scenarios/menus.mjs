@@ -153,7 +153,8 @@ async function place(page) {
   await check('a node picked in Capacity', async () => { await page.focus('#main .cap-node input[type=checkbox]'); await page.press('Space'); }, `main: ${pick}`);
   await ui.openView('Clusters'); await page.waitFor('#main .cluster-table input[type=checkbox]');
   await check('the pin of Clusters', async () => { await page.focus('#main .cluster-table input[type=checkbox]'); await page.press('Space'); }, `main: Pin fakeapi`);
-  await page.press('Space');
+  // Unpinned again, and saved, before the next browser starts.
+  await page.waitFor('#context-favorites [data-name]'); await page.press('Space'); await page.waitForFunction(`!document.querySelector('#context-favorites [data-name]')`);
   return { failures, done };
 }
 
@@ -287,4 +288,69 @@ async function run(page) {
   return { failures, done };
 }
 
-export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', run: objects }, { name: 'menus', clusters: 2, run }];
+// With staging in front, a menu opened on something of prod acts on prod: each cluster's own request log
+// shows what about the object arrived where, and that staging was sent no change.
+async function across(page, { apiUrls }) {
+  const failures = []; const done = [];
+  const { ui, rightClick, choose, gone } = menus(page);
+  const log = async (cluster, after) => (await (await fetch(`${apiUrls[cluster]}/_fakeapi/requests?after=${after}`)).json());
+  const env = () => page.eval(`document.documentElement.dataset.env || ''`);
+  const front = async wanted => { const now = await ui.until(env, value => value === wanted); if (now !== wanted) throw new Error(`${now || 'no cluster'} is in front, not ${wanted}`); };
+  const tabs = () => page.eval(`[...document.querySelectorAll('#tabbar .tab .tab-ctx')].map(node => node.textContent.trim())`);
+  const staging = async () => { if (await env() !== 'staging') await ui.click('#tabbar .tab', /staging/); await front('staging'); };
+  const writes = items => items.filter(item => !['GET', 'HEAD'].includes(item.method)).map(item => `${item.method} ${item.path.split('?')[0]}`);
+  // act() is done with staging in front. name: what the requests about the object hold; wrote: the change
+  // that has to reach prod, none when it is left out; ends: which cluster is in front afterwards.
+  async function check(label, { go, act, name, wrote, ends }) {
+    try {
+      await staging(); await go(); await staging();
+      const marks = {}; for (const cluster of Object.keys(apiUrls)) marks[cluster] = (await log(cluster, 999999999)).next;
+      const open = await tabs();
+      await act();
+      const arrived = async () => (await log('prod', marks.prod)).items.filter(item => item.path.includes(name) && (!wrote || wrote.test(`${item.method} ${item.path}`)));
+      if (name && !(await ui.until(arrived, items => items.length)).length) throw new Error(`nothing about ${name}${wrote ? ` that changes it (${wrote})` : ''} reached prod: ${(await log('prod', marks.prod)).items.slice(0, 8).map(item => `${item.method} ${item.path}`).join(', ')}`);
+      if (ends) await front(ends);
+      const other = (await log('staging', marks.staging)).items; const about = name ? other.filter(item => item.path.includes(name)) : [];
+      if (writes(other).length) throw new Error(`staging was sent ${writes(other).join(', ')}`);
+      if (about.length) throw new Error(`staging was asked about it: ${about.map(item => item.path).slice(0, 3).join(', ')}`);
+      if (!wrote && writes((await log('prod', marks.prod)).items).filter(path => !path.includes('selfsubject')).length) throw new Error(`prod was changed: ${writes((await log('prod', marks.prod)).items).join(', ')}`);
+      if (!(await tabs()).some(title => title === 'staging') || (await tabs()).length < open.length) throw new Error(`the tab of staging is gone: ${await tabs()}`);
+      done.push(label);
+    } catch (error) { failures.push(`[menus] ${label}: ${error.message}`); }
+    await page.eval(`document.querySelectorAll('dialog[open]').forEach(node => node.close())`); await page.press('Escape'); await page.press('Escape');
+  }
+  const says = async (menu, cluster) => { const head = await page.text('.popup-menu .menu-heading .menu-cluster'); if (head?.trim() !== `in ${cluster}`) throw new Error(`the menu says "${menu.heads[0]}", not that it is in ${cluster}`); };
+  const problems = async () => { await page.click('.rail-button[data-section="problems"]'); await page.waitFor('#main .problem-row'); };
+  const problem = async name => { await says(await rightClick('#main .problem-row strong', name), 'prod'); };
+  const fleet = async () => { await ui.openView('Fleet'); await page.waitFor('#main .fleet-cell'); await page.type('#main .fleet-search', 'leaky-app', { clear: true }); };
+
+  await ui.click('.context-choice strong', 'staging'); await front('staging');
+  await page.press('Control+t'); await ui.click('#switcher-list .switcher-main strong', 'prod'); await front('production');
+  await page.click('#pin-context'); await page.waitFor('#context-favorites [data-name="prod"]');
+
+  await check('Restart from a prod Problems row', { go: problems, name: 'deployments/leaky-app', wrote: /^PATCH/, act: async () => { await problem('leaky-app'); await choose('Restart'); } });
+  await check('Logs from a prod Problems row', { go: problems, name: 'checkout-7c9d4f6b8-m8z3k', act: async () => { await problem('checkout-7c9d4f6b8-m8z3k'); await choose('Previous logs'); } });
+  await page.eval(`document.querySelector('#dock-close').click()`);
+  await check('Evict from a prod Problems row asks the production guard first', { go: problems, act: async () => {
+    await problem('checkout-7c9d4f6b8-m8z3k'); await choose('Evict'); await page.waitFor('.guard-dialog[open]');
+    const said = await page.text('.guard-dialog'); if (!said.includes('checkout-7c9d4f6b8-m8z3k')) throw new Error(`the guard asks for something else: ${said}`);
+    await page.press('Escape'); await ui.until(() => page.count('.guard-dialog'), count => !count);
+  } });
+  await check('Delete from a prod Problems row brings prod to the front and asks there', { go: problems, ends: 'production', act: async () => { await problem('limitrange-refused'); await choose('Delete'); await front('production'); await page.waitFor('.guard-dialog[open]'); await page.press('Escape'); } });
+  await check('Scale from a prod Problems row', { go: problems, name: 'deployments/limitrange-refused', ends: 'production', act: async () => { await problem('limitrange-refused'); await choose('Scale'); await page.waitFor('#action-dialog[open]'); } });
+  await check('Open details from a prod Problems row', { go: problems, name: 'deployments/limitrange-refused', ends: 'production', act: async () => { await problem('limitrange-refused'); await choose('Open details'); await ui.drawerShows('limitrange-refused'); } });
+  await check('Open in a new tab from a prod Fleet cell', { go: fleet, name: 'deployments/leaky-app', ends: 'production', act: async () => { const before = (await tabs()).length; await rightClick('#main td.fleet-cell[data-focus$="|prod"] .fleet-tags', /./); await choose('Open in a new tab'); await ui.drawerShows('leaky-app'); if ((await tabs()).length !== before + 1) throw new Error(`${(await tabs()).length} tabs, not one more than ${before}`); } });
+  await check('Refresh on the prod tab', { go: async () => {}, name: '/api/v1/', ends: 'production', act: async () => { await rightClick('#tabbar .tab', /prod/); await choose('Refresh'); } });
+  await check('Check my access on the prod pin', { go: async () => {}, name: 'selfsubjectaccessreviews', ends: 'production', act: async () => { await rightClick('#context-favorites [data-name="prod"]', /^$/); await choose('Check my access'); await page.waitFor('#settings-access'); } });
+  try {
+    await staging(); await rightClick('#tabbar .tab', /prod/); await choose("Close this cluster's tabs"); await gone();
+    const left = await ui.until(tabs, titles => !titles.length); // with one cluster open the tabs do not name it
+    if (left.length) throw new Error(`tabs left: ${left.join(', ')}`);
+    await front('staging'); done.push("Close this cluster's tabs on a prod tab");
+    await rightClick('#context-favorites [data-name="prod"]', /^$/); await choose('Unpin');
+  } catch (error) { failures.push(`[menus] Close this cluster's tabs on a prod tab: ${error.message}`); }
+  await ui.until(() => page.count('#context-favorites [data-name]'), count => !count);
+  return { failures, done };
+}
+
+export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', run: objects }, { name: 'menus', clusters: 2, run }, { name: 'menus', clusters: 2, run: across }];

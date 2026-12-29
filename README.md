@@ -274,6 +274,7 @@ To turn the start-up check off, set `RUBBAN_SKIP_SHELL_ENV=1` (for example with 
 9. **Expired credentials show up where you look.** A cluster whose credentials expired gets an amber ring on its tab, in the selector and on the hotbar, and a banner with **Sign in again**. It opens the terminal dock running the one command that fixes it (`gcloud auth login`, `az login` or `aws sso login --profile …`, chosen from the cluster's kubeconfig); when the login finishes, the views reconnect.
    **Workloads › Rightsizing** shows requested against used CPU and memory per workload, the monthly cost of the requests (set your prices per vCPU-hour and GiB-hour above the table) and what the recommendations would save (or add, when the requests are too low overall). Filter by status, expand a row for each container, and use **Apply…** to review and apply a recommendation or **Copy as kubectl** to run it yourself. Without Prometheus the numbers come from metrics-server samples taken while Rubban has the cluster open, so leave it open a while before trusting a recommendation.
 10. **Click any row** for its details: overview, metrics, YAML and events. Use ⋮ or right-click for that row's actions.
+   **Right-click works on everything else that stands for something**, too: the head of a column, rows of Problems, entries of the Timeline, cells of Fleet, resources on a map, tiles of Capacity, labels, containers and links in the details, tabs, sidebar entries, clusters and the sessions in the dock. The menu says what it is on, and in which cluster when that is not the one in front. After the object's own actions come the ones every object has: copy its name, the `kubectl` command that reads it or its YAML (never a Secret's), show only its namespace, compare, map, snapshot, timeline. What deletes or evicts is always last, and the production guard asks as it does everywhere. Shift+right-click, text fields, terminals and selected text show the system's own menu.
 11. **Settings** is the gear at the bottom of the sidebar. It holds:
    - what your identity may do in the current cluster (**Access**);
    - the Prometheus service used for each cluster (or none);
@@ -293,8 +294,12 @@ To turn the start-up check off, set `RUBBAN_SKIP_SHELL_ENV=1` (for example with 
 | Filter the sidebar | / | / |
 | Close the details panel | Esc | Esc |
 | Move between rows of a list (with a row focused) | ↑ ↓ · PageUp PageDown · Home End | ↑ ↓ · PageUp PageDown · Home End |
-| Move between the items of a menu (row ⋮, Columns, the log dock's More) | ↑ ↓ · Home End | ↑ ↓ · Home End |
+| Open the menu of the row, column or button that has the focus | Shift+F10 or the Menu key | Right-click only |
+| The system's own menu instead of Rubban's | Shift+right-click | Shift+right-click |
+| Move between the items of a menu (row ⋮, right-click, Columns, the log dock's More) | ↑ ↓ · Home End | ↑ ↓ · Home End |
 | Next · previous match in the log search | Enter · Shift+Enter | Enter · Shift+Enter |
+
+Labels, containers, map nodes and the cluster's name in the status bar take no keyboard focus: their menus open with the mouse only.
 
 Logs opened for a workload follow its pods, up to 20 containers at once: when there are more, the first container of every pod comes before the second of any, the status line counts the ones not followed and a pod with none has a dashed chip. Each pod has its own colour and a chip in the toolbar to hide it, **Include** and **Exclude** accept text or `/regex/`, and **Pause** holds the view while new lines are still collected (up to about 4 MB are kept). **Patterns** (next to **Lines**) groups the lines into templates with counts, pods and a trend, and flags new and spiking ones; click a row to filter the lines to it, **Hide** to leave it out, and remove the `pattern:` chip to see everything again.
 
