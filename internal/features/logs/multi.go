@@ -26,13 +26,14 @@ import (
 // defaultLogPoll is how often the pod list of a selector is read again (testHooks.poll overrides it in tests).
 const defaultLogPoll = 10 * time.Second
 
-// restartSince is how many seconds back a reader looks when it is started again after its kubectl ended
-// while the pod was still running.
-const restartSince = 5
-
 // A reader whose kubectl ends while its pod still runs (a container restart, a dropped stream) is started
 // again after a growing delay, up to maxReaderRestarts times in a row; output from it starts the count over.
+// After that it rests, and the pod list says when there is something to read again (worthReading): a
+// container that keeps crashing waits up to five minutes for its next start.
 const maxReaderRestarts = 5
+
+// readerRest is how long the resting reader of a running container waits for one more try.
+const readerRest = time.Minute
 
 func readerRestartDelay(n int) time.Duration { return min(time.Second<<min(n, 4), 15*time.Second) }
 
@@ -108,23 +109,20 @@ func parseMultiLog(query map[string]string) (multiLog, error) {
 	return m, nil
 }
 
-// readerArgs is the kubectl command line of one container's reader. A restarted reader asks for the
-// last few seconds instead of the tail, so the lines it already sent are not repeated.
-func (m multiLog) readerArgs(pod, container string, restarted bool) []string {
-	args := []string{"--context=" + m.context, "--namespace=" + m.namespace, "logs", pod, "--container=" + container, fmt.Sprintf("--follow=%t", m.follow)}
-	if restarted {
-		args = append(args, fmt.Sprintf("--since=%ds", restartSince))
-	} else {
-		args = append(args, fmt.Sprintf("--tail=%d", m.tail))
-		if m.since > 0 {
-			args = append(args, fmt.Sprintf("--since=%ds", m.since))
-		} else if m.sinceTime != "" {
-			args = append(args, "--since-time="+m.sinceTime)
-		}
+// readerArgs is the kubectl command line of one container's reader. A restarted reader goes on after the
+// last line it has sent, which is why every line is asked for with its timestamp. --since-time counts in
+// whole seconds, so the lines of that second come again and take drops them.
+func (m multiLog) readerArgs(pod, container string, after time.Time) []string {
+	args := []string{"--context=" + m.context, "--namespace=" + m.namespace, "logs", pod, "--container=" + container, fmt.Sprintf("--follow=%t", m.follow), fmt.Sprintf("--tail=%d", m.tail)}
+	switch {
+	case !after.IsZero():
+		args = append(args, "--since-time="+after.UTC().Format(time.RFC3339))
+	case m.since > 0:
+		args = append(args, fmt.Sprintf("--since=%ds", m.since))
+	case m.sinceTime != "":
+		args = append(args, "--since-time="+m.sinceTime)
 	}
-	if m.timestamps {
-		args = append(args, "--timestamps=true")
-	}
+	args = append(args, "--timestamps=true")
 	if m.previous {
 		args = append(args, "--previous=true")
 	}
@@ -135,16 +133,59 @@ type logPod struct {
 	Pod        string   `json:"pod"`
 	Containers []string `json:"containers"`
 	Phase      string   `json:"phase"`
+	runs       map[string]containerRun
+}
+
+// containerRun is what the pod list says about a container; it changes when the container starts again.
+type containerRun struct {
+	restarts string
+	running  bool
 }
 
 type logReader struct {
 	pod, container string
 	child          server.ChildProc
 	buf            string
-	restarted      bool
-	restarts       int  // consecutive restarts without output
+	last           time.Time // the timestamp of the last line sent
+	after          time.Time // last when this kubectl was started: its lines up to there were sent before
+	partial, skip  bool      // buf goes on with a line whose beginning was sent, or dropped
+	restarts       int       // consecutive restarts without output
+	resting        time.Time // since when it waits for something new to read (zero: it does not)
+	run            containerRun
 	stopped        bool // killed on purpose: no restart
 	gen            int
+}
+
+// take is a piece of the reader's output as the dock gets it: without kubectl's timestamp unless the user
+// asked for it, and false for a line that was sent before. What has no timestamp is not from the container
+// but from kubectl, and goes out as it is. more says that the line goes on in the next piece.
+func (r *logReader) take(piece string, more, timestamps bool) (string, bool) {
+	if r.partial {
+		r.partial = more
+		return piece, !r.skip
+	}
+	r.partial, r.skip = more, false
+	stamp, text, _ := strings.Cut(piece, " ")
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		return piece, true
+	}
+	if !at.After(r.after) {
+		r.skip = true
+		return "", false
+	}
+	r.last = at
+	if timestamps {
+		return piece, true
+	}
+	return text, true
+}
+
+// worthReading says whether a resting reader is started again: its container has started since, the pod
+// list can be read again after a failure (the network or the sign-in is back), or it has rested long
+// enough while the container runs. A container that is not running has nothing more to say.
+func (r *logReader) worthReading(now containerRun, relisted bool, rest time.Duration) bool {
+	return !r.resting.IsZero() && (now != r.run || relisted || now.running && time.Since(r.resting) >= rest)
 }
 
 type multiLogSession struct {
@@ -163,6 +204,7 @@ type multiLogSession struct {
 	live    int                   // readers that have not ended
 	warned  bool
 	started bool
+	relist  bool          // the last reading of the pod list failed
 	idle    chan struct{} // signalled when a reader ends (follow=false sessions finish with the last one)
 }
 
@@ -184,12 +226,13 @@ func (s *multiLogSession) control(v any) {
 	}
 }
 
-// testHooks replace the log readers' process spawning, the pod list refresh and the reader restart
-// delay of one Backend (tests). They were Backend fields before this package moved out.
+// testHooks replace the log readers' process spawning, the pod list refresh, the reader restart delay and
+// the rest after them of one Backend (tests). They were Backend fields before this package moved out.
 type testHooks struct {
 	spawn        server.ChildSpawner
 	poll         time.Duration
 	restartDelay func(n int) time.Duration
+	rest         time.Duration
 }
 
 var hooksByBackend sync.Map // Backend (the *server.Backend) -> *testHooks
@@ -213,24 +256,20 @@ func spawnLogChild(b Backend, command string, args, env []string, hooks server.C
 const maxPartialLine = 64 * 1024
 
 // emit prefixes complete lines of a reader's output and keeps the unfinished line for the next chunk.
-func (s *multiLogSession) emit(r *logReader, gen int, chunk string, flush bool) {
+func (s *multiLogSession) emit(r *logReader, gen int, chunk string) {
 	s.mu.Lock()
 	if r.gen != gen {
 		s.mu.Unlock()
 		return
 	}
 	r.buf += chunk
-	if chunk != "" {
-		r.restarts = 0
-	}
 	var out strings.Builder
-	prefix := "[" + r.pod + "/" + r.container + "] "
 	for {
 		i := strings.IndexByte(r.buf, '\n')
 		if i < 0 {
 			break
 		}
-		out.WriteString(prefix + strings.TrimSuffix(r.buf[:i], "\r") + "\n")
+		s.addLine(&out, r, strings.TrimSuffix(r.buf[:i], "\r"), false)
 		r.buf = r.buf[i+1:]
 	}
 	for len(r.buf) >= maxPartialLine {
@@ -239,21 +278,48 @@ func (s *multiLogSession) emit(r *logReader, gen int, chunk string, flush bool) 
 		for cut > maxPartialLine-utf8.UTFMax && (cut == len(r.buf) || !utf8.RuneStart(r.buf[cut])) {
 			cut--
 		}
-		out.WriteString(prefix + r.buf[:cut] + "\n")
+		s.addLine(&out, r, r.buf[:cut], true)
 		r.buf = r.buf[cut:]
 	}
-	if flush && r.buf != "" {
-		out.WriteString(prefix + r.buf + "\n")
-		r.buf = ""
-	}
 	s.mu.Unlock()
-	if out.Len() > 0 && !s.writeText(out.String()) {
+	s.sendLines(out.String())
+}
+
+// flush sends the line a reader's kubectl ended in. A stream that broke off (a code other than 0) may
+// have cut the line short: it does not count as sent, so the next kubectl brings it whole.
+func (s *multiLogSession) flush(r *logReader, gen int, code int) {
+	s.mu.Lock()
+	if r.gen != gen || r.buf == "" {
+		s.mu.Unlock()
+		return
+	}
+	var out strings.Builder
+	last := r.last
+	s.addLine(&out, r, r.buf, false)
+	if code != 0 {
+		r.last = last
+	}
+	r.buf = ""
+	s.mu.Unlock()
+	s.sendLines(out.String())
+}
+
+// addLine adds one line of a reader to out, unless it was sent before (requires s.mu).
+func (s *multiLogSession) addLine(out *strings.Builder, r *logReader, piece string, more bool) {
+	if text, ok := r.take(piece, more, s.req.timestamps); ok {
+		out.WriteString("[" + r.pod + "/" + r.container + "] " + text + "\n")
+		r.restarts = 0
+	}
+}
+
+func (s *multiLogSession) sendLines(text string) {
+	if text != "" && !s.writeText(text) {
 		s.cancel()
 	}
 }
 
 // startReader launches kubectl logs for one container (requires s.mu is NOT held).
-func (s *multiLogSession) startReader(pod, container string, restarted bool) {
+func (s *multiLogSession) startReader(pod, container string) {
 	key := pod + "/" + container
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
@@ -276,14 +342,15 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 	}
 	r.gen++
 	gen := r.gen
-	r.restarted, r.stopped, r.buf = restarted, false, ""
+	r.stopped, r.buf, r.partial, r.after, r.resting = false, "", false, r.last, time.Time{}
+	args := s.req.readerArgs(pod, container, r.after)
 	s.live++
 	s.mu.Unlock()
 	hooks := server.ChildHooks{
-		Output: func(chunk string) { s.emit(r, gen, chunk, false) },
+		Output: func(chunk string) { s.emit(r, gen, chunk) },
 		Exited: func(code int) { s.readerExited(r, gen, code) },
 	}
-	child, err := spawnLogChild(s.b, s.tool, s.req.readerArgs(pod, container, restarted), s.b.KubeEnv(), hooks)
+	child, err := spawnLogChild(s.b, s.tool, args, s.b.KubeEnv(), hooks)
 	if err != nil {
 		s.writeText(fmt.Sprintf("[%s/%s] could not start kubectl logs: %s\n", pod, container, apierr.ShortError(err)))
 		s.mu.Lock()
@@ -304,16 +371,18 @@ func (s *multiLogSession) startReader(pod, container string, restarted bool) {
 }
 
 func (s *multiLogSession) readerExited(r *logReader, gen int, code int) {
-	s.emit(r, gen, "", true)
+	s.flush(r, gen, code)
 	s.mu.Lock()
 	if r.gen != gen {
 		s.mu.Unlock()
 		return
 	}
 	pod, running := s.pods[r.pod]
-	again := s.req.follow && !r.stopped && r.restarts < maxReaderRestarts && s.ctx.Err() == nil && running && pod.Phase == "Running"
+	again := s.req.follow && !r.stopped && s.ctx.Err() == nil && running && pod.Phase == "Running"
 	delay := time.Duration(0)
-	if again {
+	if again && r.restarts == maxReaderRestarts {
+		again, r.resting, r.run = false, time.Now(), pod.runs[r.container]
+	} else if again {
 		delay = readerDelay(s.b, r.restarts)
 		r.restarts++
 	}
@@ -327,7 +396,7 @@ func (s *multiLogSession) readerExited(r *logReader, gen int, code int) {
 			ok := r.gen == gen && !r.stopped && s.ctx.Err() == nil && running && pod.Phase == "Running"
 			s.mu.Unlock()
 			if ok {
-				s.startReader(r.pod, r.container, true)
+				s.startReader(r.pod, r.container)
 			}
 		})
 		return
@@ -357,16 +426,24 @@ func podsOf(doc kobj.Obj) []logPod {
 				containers = append(containers, n)
 			}
 		}
-		out = append(out, logPod{Pod: name, Containers: containers, Phase: kobj.StrOf(kobj.ObjOf(item["status"])["phase"])})
+		status := kobj.ObjOf(item["status"])
+		runs := map[string]containerRun{}
+		for _, c := range kobj.ListOf(status["containerStatuses"]) {
+			c := kobj.ObjOf(c)
+			runs[kobj.StrOf(c["name"])] = containerRun{restarts: fmt.Sprint(c["restartCount"]), running: kobj.ObjOf(c["state"])["running"] != nil}
+		}
+		out = append(out, logPod{Pod: name, Containers: containers, Phase: kobj.StrOf(status["phase"]), runs: runs})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Pod < out[j].Pod })
 	return out
 }
 
-// sync reads the pod list and starts readers for new pods and containers and stops readers of pods that
-// are gone. It reports whether the list could be read.
+// sync reads the pod list, starts readers for new pods and containers and for resting ones that have
+// something to read again, and stops readers of pods that are gone. It reports whether the list could be read.
 func (s *multiLogSession) sync() error {
 	doc, err := s.b.ListObjects(s.ctx, s.req.context, "pods", s.req.namespace, server.ListOptions{LabelSelector: s.req.selector})
+	relisted := s.relist
+	s.relist = err != nil
 	if err != nil {
 		return err
 	}
@@ -415,10 +492,11 @@ func (s *multiLogSession) sync() error {
 				continue
 			}
 			s.mu.Lock()
-			_, known := s.readers[p.Pod+"/"+c]
+			r := s.readers[p.Pod+"/"+c]
+			start := r == nil || r.worthReading(p.runs[c], relisted, readerRestOf(s.b))
 			s.mu.Unlock()
-			if !known {
-				s.startReader(p.Pod, c, false)
+			if start {
+				s.startReader(p.Pod, c)
 			}
 		}
 	}
@@ -527,4 +605,11 @@ func readerDelay(b Backend, n int) time.Duration {
 		return delay(n)
 	}
 	return readerRestartDelay(n)
+}
+
+func readerRestOf(b Backend) time.Duration {
+	if rest := hooksOf(b).rest; rest > 0 {
+		return rest
+	}
+	return readerRest
 }

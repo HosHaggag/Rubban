@@ -69,6 +69,9 @@ func newLogBackend(t *testing.T, pods ...map[string]any) *logBackend {
 
 func (lb *logBackend) setPods(pods ...map[string]any) { lb.mu.Lock(); lb.pods = pods; lb.mu.Unlock() }
 
+// setFail makes the pod list fail with a message, or work again.
+func (lb *logBackend) setFail(message string) { lb.mu.Lock(); lb.fail = message; lb.mu.Unlock() }
+
 type logClient struct {
 	t       *testing.T
 	ws      *websocket.Conn
@@ -153,7 +156,7 @@ func TestMultiLogsStartAReaderPerPodAndPrefixEveryLine(t *testing.T) {
 		c := lb.spawner.child(i)
 		args[c.args[3]] = c.args
 	}
-	want := []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--container=app", "--follow=true", "--tail=50"}
+	want := []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--container=app", "--follow=true", "--tail=50", "--timestamps=true"}
 	if !reflect.DeepEqual(args["web-1"], want) || args["web-2"][3] != "web-2" || lb.spawner.command != "test-kubectl" {
 		t.Fatalf("args %v", args)
 	}
@@ -238,17 +241,17 @@ func TestMultiLogsPickUpNewPodsAndStopDeletedOnes(t *testing.T) {
 	}
 }
 
-func TestMultiLogsRestartAReaderWhileThePodRunsAndGiveUpAfterFive(t *testing.T) {
+func TestMultiLogsRestartAReaderWhileThePodRunsAndRestAfterFive(t *testing.T) {
 	lb := newLogBackend(t, pod("web-1", "Running", "app"))
-	lc := lb.dial(logQuery())
+	lb.dial(logQuery())
 	fwdWaitFor(t, "reader", func() bool { return lb.spawner.count() == 1 })
 	lb.spawner.child(0).exit(0) // the container restarted: kubectl logs ended
 	fwdWaitFor(t, "restart", func() bool { return lb.spawner.count() == 2 })
-	again := lb.spawner.child(1).args
-	if !reflect.DeepEqual(again, []string{"--context=dev", "--namespace=apps", "logs", "web-1", "--container=app", "--follow=true", "--since=5s"}) {
+	// Nothing was sent yet, so the restarted reader asks for the same lines.
+	if first, again := lb.spawner.child(0).args, lb.spawner.child(1).args; !reflect.DeepEqual(again, first) {
 		t.Fatalf("restart args %v", again)
 	}
-	// A crash loop: every restart ends at once. Five restarts, then it stops trying.
+	// Every restart ends at once without a line. Five restarts, then the reader rests.
 	for i := 1; i < 6; i++ {
 		i := i
 		fwdWaitFor(t, "child", func() bool { return lb.spawner.count() > i })
@@ -258,7 +261,6 @@ func TestMultiLogsRestartAReaderWhileThePodRunsAndGiveUpAfterFive(t *testing.T) 
 	if lb.spawner.count() != 6 {
 		t.Fatalf("1 start + 5 restarts expected, got %d", lb.spawner.count())
 	}
-	_ = lc
 }
 
 func TestMultiLogsRestartCountStartsOverOnceTheReaderProducesOutput(t *testing.T) {
@@ -436,10 +438,10 @@ func TestLogsSinceTimeBecomesSinceTimeInUTC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if args := m.readerArgs("web-1", "app", false); !slices.Contains(args, "--since-time=2026-12-01T03:12:00Z") {
+	if args := m.readerArgs("web-1", "app", time.Time{}); !slices.Contains(args, "--since-time=2026-12-01T03:12:00Z") {
 		t.Errorf("reader args %v", args)
 	}
-	if args := m.readerArgs("web-1", "app", true); slices.Contains(args, "--since-time=2026-12-01T03:12:00Z") {
-		t.Errorf("a restarted reader asks for the last seconds only: %v", args)
+	if args := m.readerArgs("web-1", "app", time.Date(2026, 12, 1, 7, 0, 3, 5e8, time.FixedZone("", 3*3600))); slices.Contains(args, "--since-time=2026-12-01T03:12:00Z") || !slices.Contains(args, "--since-time=2026-12-01T04:00:03Z") {
+		t.Errorf("a restarted reader goes on at the last line it sent: %v", args)
 	}
 }
