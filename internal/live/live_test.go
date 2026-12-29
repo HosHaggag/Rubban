@@ -816,7 +816,7 @@ func TestRawAndEviction(t *testing.T) {
 		t.Fatalf("PDB rejection passes through: %#v", err)
 	}
 	v, err := h.live.Raw(ctx, "fake", "/api/v1/namespaces/default/configmaps", RawOptions{Accept: "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json"})
-	if err != nil || objOf(v)["kind"] != "ConfigMapList" {
+	if err != nil || objOf(v)["kind"] != "PartialObjectMetadataList" {
 		t.Fatalf("raw %v %v", v, err)
 	}
 }

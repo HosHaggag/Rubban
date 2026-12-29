@@ -433,11 +433,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if end > len(matching) {
 		end = len(matching)
 	}
+	// A client that asks for metadata only gets nothing else, as from the API server: what reads more
+	// than names and labels out of such a list fails here too.
+	metadataOnly := strings.Contains(r.Header.Get("Accept"), "as=PartialObjectMetadataList")
 	items := []any{}
 	for _, o := range matching[start:end] {
 		stripped := Object{}
 		for k, v := range o {
-			if k != "kind" && k != "apiVersion" {
+			if k != "kind" && k != "apiVersion" && (!metadataOnly || k == "metadata") {
 				stripped[k] = v
 			}
 		}
@@ -448,8 +451,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		meta["continue"] = strconv.Itoa(end)
 		meta["remainingItemCount"] = len(matching) - end
 	}
-	apiVersion := strings.TrimPrefix(strings.TrimPrefix(info.prefix, "/apis/"), "/api/")
-	s.sendList(w, Object{"kind": info.kind + "List", "apiVersion": apiVersion, "metadata": meta, "items": items})
+	kind, apiVersion := info.kind+"List", strings.TrimPrefix(strings.TrimPrefix(info.prefix, "/apis/"), "/api/")
+	if metadataOnly {
+		kind, apiVersion = "PartialObjectMetadataList", "meta.k8s.io/v1"
+	}
+	s.sendList(w, Object{"kind": kind, "apiVersion": apiVersion, "metadata": meta, "items": items})
 }
 
 func rawSuffix(r *http.Request) string {

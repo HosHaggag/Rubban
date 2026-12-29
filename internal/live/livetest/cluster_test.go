@@ -283,3 +283,29 @@ func TestGeneratedPodsCarryTheirReplicaSetsHash(t *testing.T) {
 		}
 	}
 }
+
+// Rubban asks for the metadata alone where it needs names and labels; a list that came with everything
+// would hide a reader that takes more.
+func TestAMetadataOnlyListCarriesNothingElse(t *testing.T) {
+	s := New()
+	defer s.Close()
+	s.Put("ADDED", Object{"kind": "ConfigMap", "metadata": Object{"name": "a", "namespace": "default", "labels": Object{"app": "x"}}, "data": Object{"k": "v"}})
+	req, _ := http.NewRequest("GET", s.BaseURL()+"/api/v1/configmaps", nil)
+	req.Header.Set("Accept", "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var list Object
+	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	item := list["items"].([]any)[0].(Object)
+	if list["kind"] != "PartialObjectMetadataList" || item["data"] != nil || item["metadata"].(Object)["labels"].(Object)["app"] != "x" {
+		t.Fatalf("%v", list)
+	}
+	if _, whole := getJSON(t, s, "/api/v1/configmaps"); whole["items"].([]any)[0].(Object)["data"] == nil {
+		t.Fatalf("any other client gets the objects: %v", whole)
+	}
+}

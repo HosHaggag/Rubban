@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/HosHaggag/rubban/internal/live"
+	"github.com/HosHaggag/rubban/internal/live/livetest"
 	"github.com/HosHaggag/rubban/internal/server"
 )
 
@@ -52,6 +54,32 @@ type Response struct {
 // the test ends.
 func New(t *testing.T, handler Handler) *Fixture {
 	t.Helper()
+	return start(t, handler, server.Options{})
+}
+
+// NewLive is New with the live layer on: reads go to api, a fake API server of the livetest package,
+// the way they go through kubectl proxy, and handler answers the commands that are left (the writes).
+// The server is closed with the Backend.
+func NewLive(t *testing.T, api *livetest.Server, handler Handler) *Fixture {
+	t.Helper()
+	t.Cleanup(api.Close)
+	return start(t, handler, server.Options{ProxyStarter: live.StarterFunc(func(context.Context, string) (live.Proxy, error) {
+		return proxy{api.BaseURL(), make(chan struct{})}, nil
+	})})
+}
+
+// proxy stands in for a kubectl proxy that is already running.
+type proxy struct {
+	url  string
+	done chan struct{}
+}
+
+func (p proxy) BaseURL() string       { return p.url }
+func (p proxy) Stop()                 {}
+func (p proxy) Done() <-chan struct{} { return p.done }
+
+func start(t *testing.T, handler Handler, opts server.Options) *Fixture {
+	t.Helper()
 	f := &Fixture{T: t}
 	if handler == nil {
 		handler = func(Call) server.Result { return Out(map[string]any{"items": []any{}}, 0) }
@@ -69,7 +97,8 @@ func New(t *testing.T, handler Handler) *Fixture {
 		"xterm.css":  {Data: []byte(".xterm{}")},
 		"secret.txt": {Data: []byte("nope")},
 	}
-	f.B = server.New(server.Options{DataDir: filepath.Join(t.TempDir(), "data"), KubectlPath: "test-kubectl", HelmPath: "test-helm", Runner: runner, UI: ui})
+	opts.DataDir, opts.KubectlPath, opts.HelmPath, opts.Runner, opts.UI = filepath.Join(t.TempDir(), "data"), "test-kubectl", "test-helm", runner, ui
+	f.B = server.New(opts)
 	conn, err := f.B.Start(0)
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +245,33 @@ func DiscoveryAnswer(args []string, argo bool) (server.Result, bool) {
 		return Out(map[string]any{"groups": groups}, 0), true
 	case strings.Contains(joined, "--raw=/api/v1"):
 		return Out(map[string]any{"resources": []any{}}, 0), true
+	}
+	return server.Result{}, false
+}
+
+// DiscoveryOf is DiscoveryAnswer for the kinds given, each written plural.group ("deployments.apps",
+// "pods") and with a * in front when it has no namespace ("*clusterissuers.cert-manager.io"). Every
+// group serves its kinds in v1.
+func DiscoveryOf(args []string, kinds ...string) (server.Result, bool) {
+	groups := map[string][]any{}
+	names := []any{}
+	for _, k := range kinds {
+		id := strings.TrimPrefix(k, "*")
+		plural, group, _ := strings.Cut(id, ".")
+		if group != "" && groups[group] == nil {
+			names = append(names, map[string]any{"name": group, "preferredVersion": map[string]any{"groupVersion": group + "/v1"}})
+		}
+		groups[group] = append(groups[group], map[string]any{"name": plural, "kind": plural, "namespaced": id == k, "verbs": []any{"get", "list"}})
+	}
+	switch path := RawPath(args); {
+	case path == "/api/v1":
+		return Out(map[string]any{"resources": groups[""]}, 0), true
+	case path == "/apis":
+		return Out(map[string]any{"groups": names}, 0), true
+	case strings.HasPrefix(path, "/apis/") && strings.Count(path, "/") == 3 && strings.HasSuffix(path, "/v1"):
+		if list := groups[strings.TrimSuffix(strings.TrimPrefix(path, "/apis/"), "/v1")]; list != nil {
+			return Out(map[string]any{"resources": list}, 0), true
+		}
 	}
 	return server.Result{}, false
 }
