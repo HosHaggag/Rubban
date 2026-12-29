@@ -179,9 +179,38 @@ func TestScansOfOneClusterDoNotRunSideBySide(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	// Twelve callers, some of them pressing Look again: they share the scan that runs, so at most one more follows it.
+	// Twelve callers, some of them pressing Look again: they share the scans that run instead of starting their own.
 	if n := api.Count(func(r string) bool { return strings.HasPrefix(r, "/apis/apps/v1/deployments") }); n < 1 || n > 3 {
 		t.Fatalf("%d scans", n)
+	}
+}
+
+// The user signs in again, or installs something and presses Look again, while a scan is under way.
+func TestLookAgainIsNotAnsweredByAScanThatRanBefore(t *testing.T) {
+	listing, signedIn := make(chan struct{}), make(chan struct{})
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
+		select {
+		case <-signedIn:
+			return servertest.Out(kobj.Obj{"items": []any{}, "groups": []any{}, "resources": []any{}}, 0)
+		default:
+		}
+		if servertest.HasArg(args, "services") {
+			close(listing)
+		}
+		<-signedIn
+		return servertest.Fail("error: You must be logged in to the server (Unauthorized)")
+	})
+	first, again := make(chan servertest.Response, 1), make(chan servertest.Response, 1)
+	go func() { first <- f.Get("/api/addons?context=dev") }()
+	<-listing
+	go func() { again <- f.Get("/api/addons?context=dev&refresh=1") }()
+	time.Sleep(50 * time.Millisecond) // for it to find the scan that runs
+	close(signedIn)
+	if r := <-first; r.Value["code"] != "credentials" {
+		t.Errorf("the scan with the old sign-in: %d %s", r.Status, r.Raw)
+	}
+	if r := <-again; r.Status != 200 {
+		t.Errorf("after signing in again: %d %s", r.Status, r.Raw)
 	}
 }
 

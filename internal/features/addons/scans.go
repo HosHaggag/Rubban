@@ -33,6 +33,7 @@ type scan struct {
 // dropped and the lists of entries are guarded by state.mu.
 type scanEntry struct {
 	namespace string
+	refresh   bool // Look again or a reconnect asked for it, so it read the served kinds afresh
 	done      chan struct{}
 	scan      *scan
 	err       error
@@ -77,8 +78,9 @@ func (s *state) forget(kubeContext string) {
 }
 
 // scanOf answers from the kept scan of a context, or scans now. One scan of a context runs at a time
-// and later callers wait for it. namespace is where to look when the sign-in may not list all of them;
-// an answer that did not need it serves every namespace.
+// and later callers wait for it. With refresh the answer is one of a scan asked for that way: what was
+// under way before may have the old sign-in, or the kinds of some minutes ago. namespace is where to
+// look when the sign-in may not list all of them; an answer that did not need it serves every namespace.
 func scanOf(ctx context.Context, b Scanner, kubeContext, namespace string, refresh bool) (*scan, error) {
 	s := stateOf(b)
 	for {
@@ -93,6 +95,8 @@ func scanOf(ctx context.Context, b Scanner, kubeContext, namespace string, refre
 		s.mu.Unlock()
 		switch {
 		case dropped: // it describes the cluster the name meant before
+		case refresh && !e.refresh:
+			continue
 		case e.err != nil:
 			return nil, e.err
 		case e.namespace == namespace || e.scan.everywhere:
@@ -123,19 +127,19 @@ func (s *state) entry(ctx context.Context, b Scanner, kubeContext, namespace str
 			}
 		}
 	}
-	e := &scanEntry{namespace: namespace, done: make(chan struct{})}
+	e := &scanEntry{namespace: namespace, refresh: refresh, done: make(chan struct{})}
 	s.scans[kubeContext] = append(slices.DeleteFunc(kept, func(old *scanEntry) bool { return refresh || old.namespace == namespace }), e)
-	go s.run(ctx, b, kubeContext, e, refresh)
+	go s.run(ctx, b, kubeContext, e)
 	return e
 }
 
 // run scans for an entry. It outlives the request that asked for it, so that a page that goes away
 // does not cost the next one the same readings again; Close ends it.
-func (s *state) run(ctx context.Context, b Scanner, kubeContext string, e *scanEntry, refresh bool) {
+func (s *state) run(ctx context.Context, b Scanner, kubeContext string, e *scanEntry) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scanTimeout)
 	defer cancel()
 	defer b.TrackRun(cancel)()
-	if refresh {
+	if e.refresh {
 		b.ForgetServed(kubeContext)
 	}
 	result, err := scanCluster(ctx, b, kubeContext, e.namespace)
