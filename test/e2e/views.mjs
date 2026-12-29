@@ -7,6 +7,9 @@ import { sleep } from './cdp.mjs';
 // Problems the fake cluster causes on purpose (kinds it does not serve), keyed by view. None today:
 // with -gitops it serves Argo CD too.
 const EXPECTED = {};
+// The two themes run at once on one Rubban: a console that one browser closed (four stay open) is closed
+// already when the other wants to.
+const CLOSED_BY_THE_OTHER = /HOST\/api\/consoles\/\d+( 404)?$/;
 
 // Under Add-ons in the sidebar, with the seeds of the default stack (stack.mjs): a view that is missing
 // here would only be left out, and nobody would notice.
@@ -35,7 +38,7 @@ export async function smokeViews(page, { theme, shot } = {}) {
     if (s.len < 15) failures.push(`[${theme}] ${label}: blank main pane`);
     if (s.loading) failures.push(`[${theme}] ${label}: still Loading after 4.5 s`);
     for (const problem of describe(page.problems())) {
-      const allowed = (EXPECTED[label] || []).some(re => re.test(problem)) && !problem.startsWith('exception:');
+      const allowed = [CLOSED_BY_THE_OTHER, ...(EXPECTED[label] || [])].some(re => re.test(problem)) && !problem.startsWith('exception:');
       if (!allowed) failures.push(`[${theme}] ${label}: ${problem}`);
     }
   };
