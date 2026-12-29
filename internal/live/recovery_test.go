@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,5 +182,40 @@ func TestAReconnectThatHeldStartsTheRetryDelaysOver(t *testing.T) {
 		if n := h.api.Count(func(r string) bool { return strings.Contains(r, "configmaps?limit=") }); n != 1 {
 			t.Fatalf("the whole list was read %d times", n)
 		}
+	}
+}
+
+// An API server that is shutting down, or a gateway that does not hold streams, answers a watch with
+// 200 and ends it at once. That is a failure like any other: a pause that grows, and a status that
+// says so, not thousands of watches a second behind a "live" badge.
+func TestAWatchThatEndsAtOnceBacksOff(t *testing.T) {
+	var watches atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("watch") == "1" {
+			watches.Add(1)
+			return
+		}
+		_, _ = io.WriteString(w, `{"kind":"ConfigMapList","apiVersion":"v1","metadata":{"resourceVersion":"5"},"items":[]}`)
+	}))
+	defer srv.Close()
+	h := newHarness(t, func(c *Config) {
+		c.Starter = StarterFunc(func(context.Context, string) (Proxy, error) { return newFakeProxy(srv.URL), nil })
+	})
+	w := configMapsWatch(h)
+	defer w.stop()
+	rec := &recorder{}
+	if _, ok := w.subscribe(rec); !ok {
+		t.Fatal("not subscribed")
+	}
+	_, pos := rec.next(t, 0, isKind("reset"))
+	st, pos := rec.next(t, pos, isState("reconnecting"))
+	if !strings.Contains(st.status.Message, "ended the watch at once") {
+		t.Fatalf("status %+v", st.status)
+	}
+	if st, _ = rec.next(t, pos, isState("reconnecting")); st.status.Attempt != 2 {
+		t.Fatalf("the second one is attempt %d", st.status.Attempt)
+	}
+	if n := watches.Load(); n != 2 {
+		t.Fatalf("%d watches for two attempts", n)
 	}
 }

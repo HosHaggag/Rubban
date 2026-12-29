@@ -27,6 +27,7 @@ const (
 	defaultFlushInterval = 150 * time.Millisecond
 	defaultMaxBackoff    = 30 * time.Second
 	defaultSettled       = 10 * time.Second
+	shortWatch           = time.Second // a watch that ends sooner without an event did not work (client-go's rule)
 )
 
 // Status is the state of a watch, sent to subscribers as {type:'status', ...}.
@@ -723,9 +724,11 @@ func (w *ResourceWatch) watch(lease *Lease) error {
 
 	var buffer bytes.Buffer
 	chunk := make([]byte, 64*1024)
+	received := false
 	for {
 		n, readErr := resp.Body.Read(chunk)
 		if n > 0 {
+			received = true
 			idle.Reset(w.tm.StreamIdle)
 			buffer.Write(chunk[:n])
 			for {
@@ -758,6 +761,9 @@ func (w *ResourceWatch) watch(lease *Lease) error {
 		case abortCtx.Err() != nil:
 			return canceled()
 		case errors.Is(readErr, io.EOF):
+			if !received && time.Since(opened) < shortWatch {
+				return newError("The cluster ended the watch at once.", 502)
+			}
 			return nil
 		case errors.Is(readErr, io.ErrUnexpectedEOF):
 			e := newError("Watch stream interrupted", 502)
