@@ -64,6 +64,7 @@ import { createForwardsPoller, forwardsMovedText, serverChangedText, serverChang
 import { healthTone, healthFacets } from './health.js';
 import { volumeFill } from './volumes-core.js';
 import { createStaging, stage, partialList } from './feed-staging.js';
+import { createRetry } from './retry.js';
 import { diagnosisCard } from './diagnosis-view.js';
 import { explainError, clusterDown } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
@@ -807,7 +808,7 @@ async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
   $('#drawer').classList.add('hidden'); state.drawerHistory = [];
   usage.setContext(name);
   renderContextCaption();
-  $('#connection-status').textContent = name ? (cache.namespaces ? 'Cluster connected' : 'Context selected') : 'No cluster selected';
+  $('#connection-status').textContent = name ? (cache.namespaces ? 'Cluster connected' : 'Context selected') : 'No cluster selected'; $('#connection-status').title = '';
   // The dot turns green only once the cluster has answered (see the namespaces feed below).
   for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.remove('connected', 'error'); dot.classList.toggle('pending', Boolean(name)); }
   $('#namespace').replaceChildren(el('option', { value: '*', text: 'All namespaces' }), ...(cache.namespaces || []).map(value => el('option', { value, text: value })));
@@ -817,12 +818,25 @@ async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
   renderTabs();
   render();
   saveTabs();
-  if (!name) return;
-  liveList({ resource: 'customresourcedefinitions', context: name, namespace: '*', signal: contextAbort.signal,
+  if (name) await watchCluster(name, contextAbort.signal);
+}
+// What every page shows of the cluster in front: its custom kinds, its namespaces with the state of the
+// connection, and the kinds it serves. What it did not answer (it was opened before the VPN was up) is
+// asked again every half minute, and at once when a page is drawn (Try again, Refresh, another view).
+let clusterRetry = createRetry();
+async function watchCluster(name, signal) {
+  const cache = cacheOf(name);
+  const retry = createRetry(); clusterRetry = retry;
+  signal.addEventListener('abort', retry.stop, { once: true });
+
+  const customKinds = () => liveList({ resource: 'customresourcedefinitions', context: name, namespace: '*', signal,
     onData: items => { cache.crds = items; problemsStore.sync(state.tabs.map(tab => tab.context)); if (state.context === name) { state.crds = items; navigation(); } },
-    onError: () => { if (state.context === name) { state.crds = null; navigation(); } } });
-  let namespacesLoaded = false; let namespacesForbidden = false;
-  liveList({ resource: 'namespaces', context: name, namespace: '*', signal: contextAbort.signal,
+    onError: error => { retry.failed('customKinds', customKinds, error); if (state.context === name) { state.crds = null; navigation(); } } });
+
+  let namespacesLoaded = false; let namespacesForbidden = false; let lost = false;
+  // The cluster answers again: a page that still says it does not is drawn again too.
+  const answered = () => { if (!lost) return; lost = false; $('#connection-status').title = ''; if ($('#main .error-state')) render(); };
+  const namespaces = () => liveList({ resource: 'namespaces', context: name, namespace: '*', signal,
     onStatus: value => { if (namespacesForbidden) return; if (state.context === name) { const up = value.state === 'live'; for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.toggle('connected', up); dot.classList.toggle('error', value.state === 'error'); dot.classList.toggle('pending', !up && value.state !== 'error'); } } if (state.context === name) $('#connection-status').textContent = value.state === 'live' ? 'Cluster connected · live' : value.state === 'reconnecting' ? 'Reconnecting to cluster…' : value.state === 'error' ? 'Connection needs attention' : value.state === 'snapshot' ? 'Cluster connected' : $('#connection-status').textContent; },
     onData: items => {
       if (state.context !== name) return;
@@ -832,6 +846,7 @@ async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
       $('#namespace').replaceChildren(el('option', { value: '*', text: 'All namespaces' }), ...names.map(value => el('option', { value, text: value })));
       $('#namespace').value = state.namespace;
       namespacesLoaded = true;
+      answered();
     },
     onError: error => {
       if (state.context !== name) return;
@@ -844,19 +859,32 @@ async function selectContext(name, { namespace = '*', fromTab = false } = {}) {
         for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.remove('error', 'pending'); dot.classList.add('connected'); }
         // Namespace-scoped identities cannot read "All namespaces": open their own namespace instead.
         if (own && state.namespace === '*') { state.namespace = own; activeTab().namespace = own; $('#namespace').value = own; renderTabs(); render(); saveTabs(); toast(`You can read namespace ${own} only, so Rubban opened it.`); }
+        answered();
         return;
       }
+      retry.failed('namespaces', namespaces, error);
       for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.remove('connected', 'pending'); dot.classList.add('error'); }
       const explained = explainError(error, { context: labelFor(name) });
       $('#connection-status').textContent = clusterDown(explained) ? explained.title : namespacesLoaded ? 'Connection needs attention' : 'Namespaces unavailable';
       $('#connection-status').title = error.message;
-      toast(clusterDown(explained) ? `${explained.title}. ${explained.text}` : error.message, true);
+      if (!lost) toast(clusterDown(explained) ? `${explained.title}. ${explained.text}` : error.message, true);
+      lost = true;
     } });
-  try {
-    const discovery = await get('/api/discovery', { context: name }, { signal: contextAbort.signal });
-    if (state.context !== name || contextAbort.signal.aborted) return;
-    cache.discovery = discovery.resources || []; state.discovery = cache.discovery; navigation(); if (activeTab().section === 'discovery') render();
-  } catch (error) { if (!contextAbort.signal.aborted && !clusterDown(explainError(error))) toast(`Could not read the kinds this cluster serves: ${error.message}`, true); }
+
+  let told = false;
+  const kinds = async () => {
+    try {
+      const discovery = await get('/api/discovery', { context: name }, { signal });
+      if (state.context !== name || signal.aborted) return;
+      cache.discovery = discovery.resources || []; state.discovery = cache.discovery; navigation(); if (activeTab().section === 'discovery') render();
+    } catch (error) {
+      if (signal.aborted) return;
+      retry.failed('kinds', kinds, error);
+      if (!told && !clusterDown(explainError(error))) { told = true; toast(`Could not read the kinds this cluster serves: ${error.message}`, true); }
+    }
+  };
+  customKinds(); namespaces();
+  await kinds();
 }
 function welcome() {
   const root = el('div', { class: 'welcome' }, el('span', { class: 'welcome-tag' }, '◈  RUBBAN · رُبّان'), el('h1', { text: state.contexts.length ? 'Pick a cluster to start.' : 'Your clusters. A clearer perspective.' }), el('p', { text: state.contexts.length ? `Rubban found ${state.contexts.length} context${state.contexts.length === 1 ? '' : 's'} in your kubeconfig. It connects only to the one you open, and never changes your kubeconfig. ${MOD}+T opens another cluster in a new tab.` : 'Explore Kubernetes, troubleshoot workloads, and manage your infrastructure from one local desktop workspace. Add a kubeconfig to get started.' }));
@@ -877,6 +905,7 @@ function toolAvailable(value) { return typeof value === 'object' ? value?.availa
 async function render() {
   // An open menu acts on the page, tab and cluster it was opened on: it does not stay over another one.
   closeMenus();
+  clusterRetry.now();
   state.pageAbort?.abort(); state.pageAbort = new AbortController(); state.pageLive = false;
   const id = ++state.renderId;
   const tab = activeTab();

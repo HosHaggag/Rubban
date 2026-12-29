@@ -18,7 +18,7 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 // have it for a minute) is skipped.
 let nextPort = Number(process.env.RUBBAN_E2E_PORT_BASE) || 0;
 const lastPort = nextPort + 40;
-function freePort() {
+export function freePort() {
   const wanted = nextPort ? nextPort++ : 0;
   return new Promise((ok, fail) => {
     const server = createServer();

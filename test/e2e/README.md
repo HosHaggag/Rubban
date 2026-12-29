@@ -115,6 +115,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `sessions.mjs` | A pod shell from the dock and a port forward that comes back after the connection drops. |
 | `incidents.mjs` | Problems rows and Diagnosis cards for the incidents scenario. |
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
+| `scenarios/reconnect.mjs` | A cluster opened before it can be reached comes back whole, with Try again and by itself. |
 | `scenarios/menus.mjs` | An open menu closes when a key brings another tab, cluster or view to the front. |
 | `scenarios/editors.mjs` | A RoleBinding's subjects and the data of a ConfigMap and a Secret, changed several times in a row in their details. |
 | `scenarios/rightsizing.mjs` | Apply… changes the resources and leaves the image and the replicas as they are. |
