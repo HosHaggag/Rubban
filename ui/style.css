@@ -496,7 +496,7 @@ tr:hover .row-menu{color:var(--strong)}
 .bulk-bar{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--accent-text)}
 .bulk-count{font-weight:600}
 .column-chooser{font-size:11px}
-.popup-menu{position:fixed;z-index:200;min-width:170px;max-height:70vh;overflow:auto;background:var(--raised);border:1px solid var(--line-strong);border-radius:var(--radius);box-shadow:0 18px 50px var(--shadow-dialog);padding:4px}
+.popup-menu{position:fixed;z-index:200;min-width:170px;max-height:calc(100vh - 16px);overflow:auto;background:var(--raised);border:1px solid var(--line-strong);border-radius:var(--radius);box-shadow:0 18px 50px var(--shadow-dialog);padding:4px}
 .menu-item{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;border:0;background:transparent;color:var(--cell);padding:6px 10px;font-size:12px;font-weight:450;border-radius:2px;text-align:left}
 .menu-item:hover:not(:disabled),.menu-item:focus{background:var(--hover);color:var(--strong)}
 .menu-item.danger{color:var(--bad-text)}

@@ -24,7 +24,18 @@ test('without room below it opens above the pointer, a row away from its last it
 const POD = { width: 240, height: 563, danger: [500, 556] };
 const SMALL = { width: 1280, height: 752 };
 
-test('in a window too low for the menu it scrolls inside the larger side', () => {
+test('a menu that fits the window but neither side of the pointer slides up beside it, whole', () => {
+  assert.deepEqual(placeMenu({ x: 300, y: 408 }, POD, SMALL), { left: 302, top: 181 });
+  assert.deepEqual(placeMenu({ x: 1200, y: 408 }, POD, SMALL), { left: 958, top: 181 });
+});
+
+test('beside the pointer it slides on until what deletes is a row away', () => {
+  const high = { width: 240, height: 650, danger: [400, 456] };
+  assert.deepEqual(placeMenu({ x: 300, y: 500 }, high, SMALL), { left: 302, top: 16 });
+  assert.deepEqual(placeMenu({ x: 300, y: 480 }, high, SMALL), { left: 302, top: 8, height: 444 }, 'it cannot: it scrolls above');
+});
+
+test('in a window too low for the menu, or too narrow to stand beside the pointer, it scrolls inside the larger side', () => {
   assert.deepEqual(placeMenu({ x: 150, y: 100 }, SIZE, { width: 320, height: 320 }), { left: 112, top: 102, height: 210 });
   assert.deepEqual(placeMenu({ x: 150, y: 250 }, SIZE, { width: 320, height: 320 }), { left: 112, top: 8, height: 214 });
 });

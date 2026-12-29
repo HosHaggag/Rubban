@@ -17,13 +17,17 @@ function topBeside(y, { height, danger }, viewport, wanted) {
 }
 // A menu opened at the pointer: its corner 2 px from it, to the right and below, or to the left where the
 // window ends. Without room below it opens above, a row's height away, as the end of a menu is where
-// Delete is; without room there either it scrolls inside, on the larger side.
+// Delete is; without room there either it slides up beside the pointer. Only a window too small for all
+// of that makes it scroll, on the larger side.
 export function placeMenu(point, size, viewport) {
   const right = point.x + GAP; const left = point.x - GAP - size.width;
-  const x = right + size.width <= viewport.width - EDGE ? right : left >= EDGE ? left : Math.max(EDGE, viewport.width - EDGE - size.width);
+  const beside = right + size.width <= viewport.width - EDGE ? right : left >= EDGE ? left : undefined;
+  const x = beside ?? Math.max(EDGE, viewport.width - EDGE - size.width);
   const below = viewport.height - EDGE - (point.y + GAP); const above = point.y - ROW - EDGE;
   if (size.height <= below) return { left: x, top: point.y + GAP };
   if (size.height <= above) return { left: x, top: point.y - ROW - size.height };
+  const top = beside === undefined ? undefined : topBeside(point.y, size, viewport, point.y + GAP);
+  if (top !== undefined) return { left: x, top };
   return below >= above ? { left: x, top: point.y + GAP, height: below } : { left: x, top: EDGE, height: above };
 }
 // A menu opened by a button (rect): below it, their right edges in line, else above it (a row away when

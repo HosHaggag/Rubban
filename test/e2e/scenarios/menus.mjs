@@ -370,11 +370,11 @@ async function across(page, { apiUrls }) {
   return { failures, done };
 }
 
-// The smallest usual window: most rows have no room for their menu below or above. A second click
-// on ⋮ chooses nothing of it.
+// The smallest usual window: most rows have no room for their menu below or above. Opened by ⋮ or with the
+// right button it is whole all the same, and a second click in the same place chooses nothing of it.
 async function low(page) {
   const failures = []; const done = [];
-  const { ui, rules } = menus(page);
+  const { ui, read, rules } = menus(page);
   for (const view of ['Pods', 'Nodes', 'Persistent Volume Claims']) {
     await ui.openView(view); await page.waitFor('#main tbody td.name');
     const rows = await page.eval(`[...document.querySelectorAll('#main tbody tr[data-key]')].map(row => {
@@ -382,17 +382,19 @@ async function low(page) {
       return { name: row.querySelector('td.name').textContent, dots: middle(row.querySelector('.row-menu')), at: middle(row.querySelector('td.name')) };
     }).filter(row => row.dots.y > 0 && row.dots.y < innerHeight - 40 && document.elementFromPoint(row.dots.x, row.dots.y)?.closest('.row-menu'))`);
     const wrong = [];
-    for (const row of rows) for (const [how, at, options] of [['⋮', row.dots, {}]]) {
+    for (const row of rows) for (const [how, at, options] of [['⋮', row.dots, {}], ['the right button', row.at, { button: 'right' }]]) {
       await page.mouse(at.x, at.y, options);
       try {
-        await rules(at);
+        await rules(at); const menu = await read();
+        const cut = menu.labels.filter((label, index) => menu.bottoms[index] > menu.bottom + 1 || menu.tops[index] < menu.top - 1);
+        if (cut.length) throw new Error(`the menu hides ${cut.join(', ')}`);
         const under = await page.eval(`document.elementFromPoint(${at.x}, ${at.y})?.closest('.popup-menu')?.innerText || ''`);
         if (under) throw new Error('the menu lies over the place that was clicked');
       } catch (error) { wrong.push(`${row.name} at ${at.y} with ${how}: ${error.message.split(':')[0]}`); }
       await page.press('Escape');
     }
     if (!rows.length) wrong.push('no row with ⋮ is on screen');
-    if (wrong.length) failures.push(`[menus] ${view} in a low window: ${wrong.length} of ${rows.length} menus: ${wrong.slice(0, 4).join(' | ')}`); else done.push(`${view} in a low window (${rows.length} rows)`);
+    if (wrong.length) failures.push(`[menus] ${view} in a low window: ${wrong.length} of ${rows.length * 2} menus: ${wrong.slice(0, 4).join(' | ')}`); else done.push(`${view} in a low window (${rows.length} rows)`);
   }
   return { failures, done };
 }
