@@ -112,7 +112,7 @@ func newCutFront(t *testing.T, api *livetest.Server, cutPath string) *cutFront {
 	}))
 	f.Config.ErrorLog = rp.ErrorLog
 	f.Start()
-	t.Cleanup(f.Close)
+	t.Cleanup(func() { f.CloseClientConnections(); f.Close() })
 	return f
 }
 
@@ -148,5 +148,38 @@ func TestAnAnswerThatBreaksOffLeavesTheProxyRunning(t *testing.T) {
 	rec.next(t, pos, isState("live"))
 	if n := h.starts.Load(); n != 1 || h.proxies[0].isStopped() {
 		t.Fatalf("%d proxies started, the first one stopped: %v", n, h.proxies[0].isStopped())
+	}
+}
+
+// A watch that came back and stayed open for a while has recovered: the next cut is a first failure
+// again, retried at once and without reading the whole list, not one more in a growing row. A
+// connection that is cut as soon as it is back has not recovered, and the delay grows.
+func TestAReconnectThatHeldStartsTheRetryDelaysOver(t *testing.T) {
+	for _, c := range []struct {
+		settled  time.Duration
+		attempts []int
+	}{{50 * time.Millisecond, []int{1, 1, 1, 1}}, {time.Hour, []int{1, 2}}} {
+		h := newHarness(t, nil)
+		h.live.tm.Settled = c.settled
+		front := newCutFront(t, h.api, "")
+		h.live.pool.starter = StarterFunc(func(context.Context, string) (Proxy, error) { return newFakeProxy(front.URL), nil })
+		h.api.Put("ADDED", configMap("a"))
+		rec, unsub := h.watch("configmaps", "default", WatchOptions{})
+		defer unsub()
+		_, pos := rec.next(t, 0, isState("live"))
+		for cut, want := range c.attempts {
+			waitFor(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+			time.Sleep(100 * time.Millisecond)
+			front.CloseClientConnections()
+			var st event
+			st, pos = rec.next(t, pos, isState("reconnecting"))
+			if st.status.Attempt != want {
+				t.Fatalf("settled after %v: cut %d is attempt %d, want %d (%s)", c.settled, cut+1, st.status.Attempt, want, st.status.Message)
+			}
+			_, pos = rec.next(t, pos, isState("live"))
+		}
+		if n := h.api.Count(func(r string) bool { return strings.Contains(r, "configmaps?limit=") }); n != 1 {
+			t.Fatalf("the whole list was read %d times", n)
+		}
 	}
 }

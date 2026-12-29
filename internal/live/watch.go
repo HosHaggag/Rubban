@@ -26,6 +26,7 @@ const (
 	defaultPollInterval  = 15 * time.Second
 	defaultFlushInterval = 150 * time.Millisecond
 	defaultMaxBackoff    = 30 * time.Second
+	defaultSettled       = 10 * time.Second
 )
 
 // Status is the state of a watch, sent to subscribers as {type:'status', ...}.
@@ -102,6 +103,7 @@ func (o *omap[V]) values() []V {
 // timings are the intervals the watch loop uses; tests shorten them.
 type timings struct {
 	StreamIdle, Linger, Poll, Flush, MaxBackoff time.Duration
+	Settled                                     time.Duration // a stream open this long has recovered
 }
 
 func (t timings) withDefaults() timings {
@@ -115,6 +117,7 @@ func (t timings) withDefaults() timings {
 	def(&t.Poll, defaultPollInterval)
 	def(&t.Flush, defaultFlushInterval)
 	def(&t.MaxBackoff, defaultMaxBackoff)
+	def(&t.Settled, defaultSettled)
 	return t
 }
 
@@ -704,7 +707,17 @@ func (w *ResourceWatch) watch(lease *Lease) error {
 	}
 	w.mu.Lock()
 	w.setStatus("live", "Receiving live updates", 0)
+	settled := w.tm.Settled
 	w.mu.Unlock()
+	opened := time.Now()
+	defer func() {
+		// A stream that held is over what broke the one before: its own end is a first failure again.
+		if time.Since(opened) >= settled {
+			w.mu.Lock()
+			w.attempt = 0
+			w.mu.Unlock()
+		}
+	}()
 
 	defer w.flush()
 
