@@ -3,7 +3,7 @@
 import { state, hooks, el, button, badge, info, loading, get, post, table, dl, link, chips, section, age, dateText, statusOf, liveKey, task, toast, confirmAction, makeForm, modal, copyButton, targetOf } from './kit.js';
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, selectorText, formatDuration, certificateSummary } from './format.js';
 import { meter } from './charts.js';
-import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell, certCell } from './kinds.js';
+import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell, certCell, isStatusColumn, statusBadge } from './kinds.js';
 import { trueWhenHealthy } from './kinds-core.js';
 import { rowMenu, forwardDialog, logsFor, shell, rollback, setDefaultClass, kubeconfigDialog, openExternal } from './ops.js';
 import { muted, refLink, kindRef, metaSection, conditionsList, tolerationsTable, simpleTable, jsonBlock, affinitySummary, consumption, podsSection, metricsView } from './detail-common.js';
@@ -890,7 +890,7 @@ function customOverview(selected) {
   const crd = (state.crds || []).find(c => `${c.spec?.names?.plural}.${c.spec?.group}` === selected.resource);
   const version = crd ? crdStorageVersion(crd) : null;
   const columns = (version?.additionalPrinterColumns || []).filter(c => !/^\.metadata\.(name|namespace|creationTimestamp)$/.test(c.jsonPath));
-  const facts = columns.map(c => [c.name, jsonPath(item, c.jsonPath).map(v => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', ')]);
+  const facts = columns.map(c => { const text = jsonPath(item, c.jsonPath).map(v => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', '); return [c.name, text && isStatusColumn(c.name) ? statusBadge(text) : text]; });
   return [
     facts.length ? section(item.kind || 'Resource', dl(facts)) : '',
     item.status?.conditions?.length ? section('Conditions', conditionsList(item.status.conditions)) : '',
@@ -931,7 +931,7 @@ export function kindOverview(selected) {
   else if (r === 'events') sections = eventOverview(selected);
   else if (/\.toolkit\.fluxcd\.io$/.test(r)) sections = fluxOverview(selected);
   else if (/\.gateway\.networking\.k8s\.io$/.test(r)) sections = gatewayOverview(selected);
-  else sections = simpleFacts(selected) || (r.includes('.') && !r.endsWith('.argoproj.io') ? customOverview(selected) : []);
+  else sections = simpleFacts(selected) || (r.includes('.') && r !== 'applications.argoproj.io' ? customOverview(selected) : []);
   return el('div', { class: 'kind-overview' }, sections, section('Metadata', metaSection(selected), { open: !sections.length }));
 }
 

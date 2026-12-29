@@ -10,6 +10,7 @@ import { workloadState, replicaCounts } from './health.js';
 import { volumeFill, usedText } from './volumes-core.js';
 import { nextRunOf, lastRun, lastRunText } from './cronjobs-core.js';
 import { certExpiry } from './certs-core.js';
+import { printedTone } from './status.js';
 
 // ---- Kind ↔ resource mapping ------------------------------------------------------------------
 export const resourceForKind = (kind, apiVersion = '') => resourceForKindIn(state.discovery, kind, apiVersion);
@@ -455,6 +456,10 @@ export function eventColumns() {
   ];
 }
 
+// What a printer column called Ready, Status, Phase, State or Health says, as a badge: "True", "2/3", or a word.
+const STATUS_TITLE = /^(ready|status|phase|state|health)$/i;
+export const isStatusColumn = title => STATUS_TITLE.test(String(title).trim());
+export const statusBadge = text => badge(text, printedTone(text));
 function printerColumns(crd) {
   if (!crd) return [];
   const version = (crd.spec?.versions || []).find(v => v.storage) || (crd.spec?.versions || []).find(v => v.served) || {};
@@ -462,11 +467,11 @@ function printerColumns(crd) {
   return columns.filter(c => !/^\.metadata\.(name|namespace|creationTimestamp)$/.test(c.jsonPath || c.JSONPath || '')).map(column => {
     const path = column.jsonPath || column.JSONPath;
     const valueOf = item => jsonPath(item, path);
-    const type = column.type;
+    const type = column.type; const status = isStatusColumn(column.name);
     return {
       id: `printer:${column.name}`, title: column.name, hidden: (column.priority || 0) > 0, help: column.description || '',
-      class: type === 'integer' || type === 'number' ? 'num' : 'wrap',
-      render: item => { const values = valueOf(item); if (!values.length) return '—'; if (type === 'date') return age(values[0]); return values.map(v => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', '); },
+      class: type === 'integer' || type === 'number' ? 'num' : status ? '' : 'wrap', keep: status,
+      render: item => { const values = valueOf(item); if (!values.length) return '—'; if (type === 'date') return age(values[0]); if (status && values.length === 1 && typeof values[0] !== 'object') return statusBadge(String(values[0])); return values.map(v => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', '); },
       sort: item => { const v = valueOf(item)[0]; if (v === undefined) return null; if (type === 'date') return -(new Date(v).getTime() || 0); if (type === 'integer' || type === 'number') return Number(v); return String(v); },
     };
   });

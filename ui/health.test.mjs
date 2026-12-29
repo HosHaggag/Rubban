@@ -65,3 +65,13 @@ test('Argo CD applications: the chips use Argo CD\'s words, a Degraded applicati
   assert.deepEqual(facets.map(f => f.label), ['Healthy', 'Progressing / out of sync', 'Degraded / missing']);
   assert.equal(facets.find(f => f.test({ status: { health: { status: 'Degraded' }, sync: { status: 'OutOfSync' } } })).label, 'Degraded / missing');
 });
+
+test('a kind of an operator has the tone of its status, a built-in kind without rules has none', () => {
+  const failed = { status: { phase: 'Failed' } };
+  assert.equal(healthTone('backups.velero.io', failed), 'bad');
+  assert.equal(healthTone('certificates.cert-manager.io', { status: { conditions: [{ type: 'Ready', status: 'False', reason: 'DoesNotExist' }] } }), 'warn');
+  assert.equal(healthTone('backups.velero.io', { status: { phase: 'WaitingForPluginOperations' } }), '');
+  assert.equal(healthTone('persistentvolumes', failed), '');
+  assert.equal(healthTone('applications.argoproj.io', { status: { health: { status: 'Healthy' }, sync: { status: 'OutOfSync' } } }), 'warn', 'its own rules come first');
+  assert.equal(healthFacets('backups.velero.io'), null, 'and no filter chips');
+});

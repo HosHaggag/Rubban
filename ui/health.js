@@ -2,6 +2,7 @@
 // tint the rows that need attention and offer "Healthy · Warning · Failing" filters. Pure: no DOM.
 import { certExpiry } from './certs-core.js';
 import { nodeTroubles } from './kinds-core.js';
+import { statusTone } from './status.js';
 
 const WAITING_BAD = /BackOff|Err|Error|OOMKilled|Invalid|CreateContainerConfigError|DeadlineExceeded/;
 
@@ -79,7 +80,8 @@ export function healthTone(resource, item, { fill = '' } = {}) {
     if (health === 'Progressing' || health === 'Suspended' || sync === 'OutOfSync') return 'warn';
     return health === 'Healthy' ? 'good' : '';
   }
-  return '';
+  // The kinds of an operator (their names have a dot): what their status says, when that is known.
+  return resource.includes('.') ? statusTone(item) : '';
 }
 
 const FACET_KINDS = new Set(['pods', 'jobs', 'nodes', 'persistentvolumeclaims', 'applications.argoproj.io', ...WORKLOADS]);
