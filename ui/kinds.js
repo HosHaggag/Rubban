@@ -3,8 +3,8 @@
 import { el, badge, age, statusOf, liveKey, liveStamp, state, link, hooks } from './kit.js';
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, jsonPath, eventLastSeen } from './format.js';
 export { jsonPath };
-import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, jobStatus, conditionMarks, badWhenTrue } from './kinds-core.js';
-export { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, badWhenTrue };
+import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, jobStatus, conditionMarks, badWhenTrue, eventsOf } from './kinds-core.js';
+export { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, badWhenTrue, eventsOf };
 import { indexPods } from './usage.js';
 import { workloadState, replicaCounts } from './health.js';
 import { volumeFill, usedText } from './volumes-core.js';

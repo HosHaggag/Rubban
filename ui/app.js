@@ -46,7 +46,7 @@ import { setupSidebar } from './small.js';
 import { setupUpdates, updatesPanel } from './updates.js';
 import { formatCPU, formatBytes, formatPercent, parseCPU, parseMemory, eventLastSeen } from './format.js';
 import { lineChart, meter } from './charts.js';
-import { kindColumns, pageContext, needsPods, usesUsage, podScopeFor, searchTextFor, eventColumns, eventTime, involved, usageCell, controllerOf, resourceForKind, isControlPlane, nodeCondition, detailStatus } from './kinds.js';
+import { kindColumns, pageContext, needsPods, usesUsage, podScopeFor, searchTextFor, eventColumns, eventTime, involved, usageCell, controllerOf, resourceForKind, isControlPlane, nodeCondition, detailStatus, eventsOf } from './kinds.js';
 import { rowMenu, bulkActions, logsFor, openExternal as openExternalLink } from './ops.js';
 import { kindOverview, kindMetrics, detailActions, metricsView } from './details.js';
 import { openLogs, openTerminal, setupDock, toggleDock, localShellTarget } from './dock.js';
@@ -1692,9 +1692,9 @@ function resourceDetails(selected) {
       if (id === 'map') body.replaceChildren(topologyMap(selected, { liveList }));
       if (id === 'yaml') await yamlDetail(selected, body, false, live);
       if (id === 'events') {
-        const uid = selected.item.metadata?.uid;
-        const response = await get('/api/events', { context: selected.context, namespace: selected.namespace || '*', ...(uid ? { fieldSelector: `involvedObject.uid=${uid}` } : {}) });
-        const events = (response.items || []).filter(event => { const target = involved(event); return uid && target.uid ? target.uid === uid : target.name === selected.name; }).sort((a, b) => eventTime(b) - eventTime(a));
+        const own = eventsOf(selected.item, selected.name);
+        const response = await get('/api/events', { context: selected.context, namespace: selected.namespace || '*', fieldSelector: own.fieldSelector });
+        const events = (response.items || []).filter(own.has).sort((a, b) => eventTime(b) - eventTime(a));
         if (live()) body.replaceChildren(events.length ? eventTable(events, { empty: 'No events.' }) : empty('No events', 'Kubernetes keeps events for about an hour by default; nothing has been recorded for this object recently.', null, '⚑'));
       }
     } catch (error) { if (live()) body.replaceChildren(info(error.message, 'error')); }

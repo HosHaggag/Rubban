@@ -49,6 +49,13 @@ export function nodeCondition(item) {
   parts.push(...nodeTroubles(item));
   return [parts.join(', '), ready?.status !== 'True' ? 'bad' : parts.length > 1 ? 'warn' : 'good'];
 }
+// The events of an object: how to ask the cluster for them, and which of the answer are its own. The
+// kubelet writes a node's name where other components write its uid, so a node is asked for by name.
+export function eventsOf(item, name = item.metadata?.name) {
+  const uid = item.metadata?.uid; const node = item.kind === 'Node';
+  return { fieldSelector: node ? `involvedObject.kind=Node,involvedObject.name=${name}` : uid ? `involvedObject.uid=${uid}` : undefined,
+    has: event => { const target = event.involvedObject || event.regarding || {}; return uid && target.uid ? target.uid === uid || (node && target.kind === 'Node' && target.uid === name) : target.name === name; } };
+}
 // A Job's status in a word and a tone, the same in its list and its details.
 export function jobStatus(item) {
   const is = type => (item.status?.conditions || []).some(c => c.type === type && c.status === 'True');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, conditionMarks } from './kinds-core.js';
+import { resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, conditionMarks, eventsOf } from './kinds-core.js';
 
 test('kinds map to the resources they are served under', () => {
   const discovery = [{ name: 'certificates', kind: 'Certificate', group: 'cert-manager.io' }, { name: 'applications', kind: 'Application', group: 'argoproj.io' }, { name: 'widgets', kind: 'Widget', group: '' }];
@@ -120,4 +120,17 @@ test('a condition that stands for trouble is named in the list, and one that is 
   assert.deepEqual(marks(['Accepted'], ['Accepted', 'False', 'InvalidParameters'], ['SupportedVersion', 'True']), [['Not accepted', 'bad']]);
   assert.deepEqual(marks(['Available', 'Progressing', 'ReplicaFailure'], ['Available', 'False'], ['Progressing', 'True'], ['ReplicaFailure', 'True']), [['Not available', 'bad'], ['ReplicaFailure', 'bad'], ['Progressing', 'info']]);
   assert.deepEqual(marks(['Accepted']), []);
+});
+
+test("a node's events are those of the kubelet, which gives its name for its uid, and those of the controllers", () => {
+  const of = (uid, name, kind = 'Node') => ({ involvedObject: { kind, name, uid } });
+  const node = eventsOf({ kind: 'Node', metadata: { name: 'gke-1', uid: 'u-1' } });
+  assert.equal(node.fieldSelector, 'involvedObject.kind=Node,involvedObject.name=gke-1');
+  assert.ok(node.has(of('gke-1', 'gke-1')), 'SystemOOM from the kubelet');
+  assert.ok(node.has(of('u-1', 'gke-1')), 'RegisteredNode from the node controller');
+  assert.ok(!node.has(of('u-0', 'gke-1')), 'the node that had this name before');
+  const pod = eventsOf({ kind: 'Pod', metadata: { name: 'web', uid: 'u-2' } });
+  assert.equal(pod.fieldSelector, 'involvedObject.uid=u-2');
+  assert.deepEqual([of('u-2', 'web', 'Pod'), of('web', 'web', 'Pod'), of(undefined, 'web', 'Pod')].map(pod.has), [true, false, true]);
+  assert.equal(eventsOf({ kind: 'Pod', metadata: { name: 'web' } }).fieldSelector, undefined);
 });
