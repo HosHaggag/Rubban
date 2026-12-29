@@ -3,6 +3,7 @@ package forwards
 import (
 	"context"
 	"fmt"
+	"net"
 	"reflect"
 	"slices"
 	"time"
@@ -12,8 +13,9 @@ import (
 
 // An embedded console is a proxy with a port of its own (embedproxy.go) in front of a port forward,
 // its tunnel. The proxy keeps its port, which is the console's origin in the browser, for as long as
-// the console is open. The kubectl behind it dies now and then (it exits with "lost connection to
-// pod" when the API server stalls) and is started again:
+// the console is open, and has it again after a restart of Rubban (consoleports.go). The kubectl
+// behind it dies now and then (it exits with "lost connection to pod" when the API server stalls) and
+// is started again:
 //   - at once when the page was used lately, else with its next request;
 //   - after a failed start with a pause of 1, 2, 4, 8, then 10 seconds. Every request shares the start
 //     in progress and waits for it, but not for long, so nothing can spin;
@@ -156,6 +158,11 @@ func (s *fwdState) openConsole(ctx context.Context, server string, spec ConsoleS
 func (s *fwdState) runOpening(o *consoleOpening) {
 	defer close(o.done)
 	forward, err := s.ready(context.Background(), o.spec.Spec, nil)
+	defer func() {
+		if o.console != nil {
+			s.rememberConsole(o.console)
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.opening = slices.DeleteFunc(s.opening, func(other *consoleOpening) bool { return other == o })
@@ -187,6 +194,7 @@ func (s *fwdState) runOpening(o *consoleOpening) {
 func (s *fwdState) newConsoleProxy(c *fwdConsole) (*embedProxy, error) {
 	b := s.b
 	opts := embedProxyOptions{
+		listen:        func() (net.Listener, error) { return s.listenForConsole(c) },
 		target:        func(ctx context.Context) (int, error) { return s.target(ctx, c) },
 		stalled:       func(port int) { s.stalled(c, port) },
 		parentOrigins: []string{fmt.Sprintf("http://127.0.0.1:%d", b.Port()), fmt.Sprintf("http://localhost:%d", b.Port())},

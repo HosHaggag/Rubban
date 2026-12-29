@@ -234,6 +234,8 @@ type embedProxyOptions struct {
 	// readOnly and paths bound what is passed on (ConsoleSpec).
 	readOnly bool
 	paths    []string
+	// listen opens the proxy's own port on 127.0.0.1 (default: any free one).
+	listen func() (net.Listener, error)
 	// stalled is told the local port of a tunnel that takes requests and answers none.
 	stalled func(port int)
 	// name is what the page that stands in for the console says it waits for.
@@ -291,7 +293,10 @@ func newEmbedProxy(opts embedProxyOptions) (*embedProxy, error) {
 	if opts.upstreamTLS {
 		p.transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // #nosec G402 -- the tunnel ends at 127.0.0.1; the console certificate names the cluster service
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if opts.listen == nil {
+		opts.listen = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+	}
+	ln, err := opts.listen()
 	if err != nil {
 		return nil, err
 	}

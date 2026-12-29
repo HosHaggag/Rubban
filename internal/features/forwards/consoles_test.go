@@ -2,9 +2,14 @@ package forwards
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -422,5 +427,99 @@ func TestAConsoleThatCannotStartSaysWhyAndLeavesNothingBehind(t *testing.T) {
 	}
 	if items := f.Get("/api/forwards").Value["items"].([]any); len(items) != 0 {
 		t.Fatalf("left behind: %v", items)
+	}
+}
+
+// consoleRestarted is Rubban started again on the data folder of f, with "dev" where url says.
+func consoleRestarted(t *testing.T, f *servertest.Fixture, url *atomic.Value) (*servertest.Fixture, *fwdFakeSpawner) {
+	t.Helper()
+	_ = f.B.Close()
+	g, spawner := fwdFixture(t, fwdContexts(url))
+	if data, err := os.ReadFile(filepath.Join(f.B.DataDir(), "consoles.json")); err == nil {
+		_ = os.MkdirAll(g.B.DataDir(), 0o700)
+		if err := os.WriteFile(filepath.Join(g.B.DataDir(), "consoles.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return g, spawner
+}
+
+// The browser keeps a console's login and settings under its address, so the console has the same
+// port again after a restart of Rubban, and no other console ever gets it.
+func TestAConsoleHasItsPortAgainAfterARestart(t *testing.T) {
+	var url atomic.Value
+	url.Store("https://a")
+	f, spawner := fwdFixture(t, fwdContexts(&url))
+	first := consoleOpened(t, f, spawner, 41000)
+	file := filepath.Join(f.B.DataDir(), "consoles.json")
+	raw, err := os.ReadFile(file)
+	if err != nil || strings.Contains(string(raw), "dev") || strings.Contains(string(raw), "orders") {
+		t.Fatalf("%v %s", err, raw)
+	}
+	if info, _ := os.Stat(file); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", info.Mode())
+	}
+
+	f, spawner = consoleRestarted(t, f, &url)
+	if again := consoleOpened(t, f, spawner, 41001); again.EmbedPort != first.EmbedPort || again.URL != first.URL {
+		t.Fatalf("after the restart %s, before %s", again.URL, first.URL)
+	}
+
+	// The same names on another cluster are another console.
+	url.Store("https://b")
+	f, spawner = consoleRestarted(t, f, &url)
+	other := consoleOpened(t, f, spawner, 41002)
+	if other.EmbedPort == first.EmbedPort {
+		t.Fatal("a console of another cluster got the first one's address")
+	}
+
+	// Another program took the port meanwhile: the console gets a new one and stays there.
+	url.Store("https://a")
+	f, spawner = consoleRestarted(t, f, &url)
+	taken, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", first.EmbedPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	moved := consoleOpened(t, f, spawner, 41003)
+	if moved.EmbedPort == first.EmbedPort || moved.EmbedPort == other.EmbedPort {
+		t.Fatalf("moved to %d", moved.EmbedPort)
+	}
+	f, spawner = consoleRestarted(t, f, &url)
+	if again := consoleOpened(t, f, spawner, 41004); again.EmbedPort != moved.EmbedPort {
+		t.Fatalf("after the move and a restart %d, want %d", again.EmbedPort, moved.EmbedPort)
+	}
+}
+
+func TestTheConsolesFileKeepsTheNewestAndSurvivesNonsense(t *testing.T) {
+	var url atomic.Value
+	url.Store("https://a")
+	f, spawner := fwdFixture(t, fwdContexts(&url))
+	s := stateOf(f.B)
+	_ = os.MkdirAll(f.B.DataDir(), 0o700)
+	if err := os.WriteFile(s.consolesPath(), []byte(`{"half`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened := consoleOpened(t, f, spawner, 41000)
+	saved := s.savedConsoles()
+	if len(saved) != 1 {
+		t.Fatalf("after a broken file %v", saved)
+	}
+	for i := range consolesKept + 5 {
+		saved[fmt.Sprintf("%032d", i)] = savedConsole{Port: 20000 + i, Used: time.Now().Add(-time.Duration(i+1) * time.Hour)}
+	}
+	data, _ := json.Marshal(saved)
+	if err := os.WriteFile(s.consolesPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	c := s.consoles[0]
+	s.mu.Unlock()
+	s.rememberConsole(c)
+	saved = s.savedConsoles()
+	_, newest := saved[fmt.Sprintf("%032d", 0)]
+	_, oldest := saved[fmt.Sprintf("%032d", consolesKept+4)]
+	if len(saved) != consolesKept || !newest || oldest || saved[consoleDigest(c.server, c.spec.Spec)].Port != opened.EmbedPort {
+		t.Fatalf("%d entries, newest %v, oldest %v", len(saved), newest, oldest)
 	}
 }
