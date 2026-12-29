@@ -28,7 +28,7 @@ import (
 // a few seconds without running kubectl while nothing changed.
 type identityBook struct {
 	mu      sync.Mutex
-	stamp   string                     // the files as of the last reading
+	stamp   string                     // the files as of the last reading that kubectl could load
 	pending string                     // a newer stamp seen once, read when it holds for another poll
 	prints  map[string]contextIdentity // nil until the first reading
 	movedMu sync.Mutex                 // guards moved and servers, so ServerAt never waits for a reading
@@ -146,8 +146,8 @@ func changedContexts(old, now map[string]contextIdentity) (moved, refreshed []st
 //
 // Without force a change is read only once the files have held still for one poll, so a file caught
 // between an editor's truncate and write is not read. A kubeconfig kubectl cannot load (half written,
-// or locked by its writer on Windows) is not a reading: nothing is forgotten, and the next change to
-// the files is read again.
+// or locked by its writer on Windows) is not a reading: nothing is forgotten, and every second poll
+// reads the files again until kubectl loads them, whether they change once more or not.
 func (b *Backend) checkIdentities(ctx context.Context, force bool) []string {
 	moved, _ := b.readIdentities(ctx, force)
 	return moved
@@ -183,7 +183,7 @@ func (b *Backend) readIdentities(ctx context.Context, force bool) ([]string, kob
 		doc, err = parseObject(res, "kubectl")
 	}
 	if err != nil {
-		book.stamp = stamp
+		// The stamp stays that of the last good reading, so the poll reads these files again.
 		if book.prints == nil {
 			book.prints = map[string]contextIdentity{}
 		}

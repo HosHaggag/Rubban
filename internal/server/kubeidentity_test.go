@@ -415,3 +415,57 @@ func TestContextsListRunsKubectlOnce(t *testing.T) {
 		}
 	}
 }
+
+// kubectl may fail to open a changed kubeconfig at the one moment it is read (still held by its writer on
+// Windows, or not yet given back to the user), and the file is already as it will stay: no later change
+// brings another reading. The poll tries again until kubectl loads it, or lists would stay on the old
+// cluster while kubectl's writes go to the new one.
+func TestAChangedKubeconfigThatCouldNotBeReadIsReadAgain(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(file, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", file)
+	var server atomic.Value
+	server.Store("https://a")
+	var reads atomic.Int32
+	b := New(Options{DataDir: t.TempDir(), KubectlPath: "test-kubectl", HelmPath: "test-helm", IdentityPoll: time.Hour, Runner: func(context.Context, string, []string, RunOptions) (Result, error) {
+		reads.Add(1)
+		if server.Load() == "" {
+			return Result{Code: 1, Stderr: `error: error loading config file "config": open config: permission denied`}, nil
+		}
+		return Result{Stdout: fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c"}}],"clusters":[{"name":"c","cluster":{"server":%q}}]}`, server.Load())}, nil
+	}})
+	defer b.Close()
+	ctx := context.Background()
+	b.checkIdentities(ctx, true)
+	old, moved := b.ServerAt("dev")
+	server.Store("")
+	if err := os.WriteFile(file, []byte("b, later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		b.checkIdentities(ctx, false)
+	}
+	if now, _ := b.ServerAt("dev"); now != old {
+		t.Fatalf("a reading that failed changed the server to %q", now)
+	}
+	if n := reads.Load(); n < 3 || n > 6 {
+		t.Fatalf("%d readings in 10 polls of a kubeconfig that cannot be read", n-1)
+	}
+	server.Store("https://b")
+	b.checkIdentities(ctx, false)
+	b.checkIdentities(ctx, false)
+	select {
+	case <-moved:
+	default:
+		t.Fatal("the kubeconfig can be read again, and the context still stands for the old cluster")
+	}
+	n := reads.Load()
+	for range 5 {
+		b.checkIdentities(ctx, false)
+	}
+	if reads.Load() != n {
+		t.Fatal("a kubeconfig that was read is read again without a change")
+	}
+}
