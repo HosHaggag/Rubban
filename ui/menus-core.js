@@ -4,11 +4,20 @@ import { shellArg } from './shell.js';
 
 // menus.js puts them on the page.
 
-// Where a menu opened at the pointer goes: its corner 2 px from the pointer, to the right and below, or
-// to the left where the window ends. Without room below it opens above the pointer, a row's height away,
-// as the end of a menu is where Delete is. It never lies over the pointer: in a window too low for
-// both, it takes the larger side and scrolls inside (height).
+// Where a menu goes: { left, top }, and height when it has to scroll inside. No item of it is ever under
+// the pointer, and none that deletes beside it. size is { width, height, danger: [from, to] }, danger the
+// part of the menu, from its top, that holds what deletes or interrupts.
 const GAP = 2; const EDGE = 8; const ROW = 28;
+// The top of a menu that stands to the side of the pointer, as low as the window lets it start below y,
+// and higher when that puts what deletes level with y. undefined: it does not fit so.
+function topBeside(y, { height, danger }, viewport, wanted) {
+  const top = Math.min(wanted, viewport.height - EDGE - height);
+  const level = at => danger && danger[0] < height && y > at + danger[0] - ROW && y < at + danger[1] + ROW;
+  return [top, danger && y - ROW - danger[1]].find(at => at >= EDGE && !level(at));
+}
+// A menu opened at the pointer: its corner 2 px from it, to the right and below, or to the left where the
+// window ends. Without room below it opens above, a row's height away, as the end of a menu is where
+// Delete is; without room there either it scrolls inside, on the larger side.
 export function placeMenu(point, size, viewport) {
   const right = point.x + GAP; const left = point.x - GAP - size.width;
   const x = right + size.width <= viewport.width - EDGE ? right : left >= EDGE ? left : Math.max(EDGE, viewport.width - EDGE - size.width);
@@ -16,6 +25,24 @@ export function placeMenu(point, size, viewport) {
   if (size.height <= below) return { left: x, top: point.y + GAP };
   if (size.height <= above) return { left: x, top: point.y - ROW - size.height };
   return below >= above ? { left: x, top: point.y + GAP, height: below } : { left: x, top: EDGE, height: above };
+}
+// A menu opened by a button (rect): below it, their right edges in line, else above it (a row away when
+// it ends with what deletes), else to its side.
+// covers: opened with the keyboard for a whole row, which it may lie over, as no click can follow.
+const APART = 4;
+export function placeAt(rect, size, viewport, covers = false) {
+  const x = Math.max(EDGE, Math.min(viewport.width - size.width - EDGE, rect.right - size.width));
+  const middle = (rect.top + rect.bottom) / 2;
+  const end = size.danger ? Math.min(rect.top - APART, middle - ROW) : rect.top - APART; // of a menu above
+  const below = viewport.height - EDGE - (rect.bottom + APART); const above = end - EDGE;
+  if (size.height <= below) return { left: x, top: rect.bottom + APART };
+  if (size.height <= above) return { left: x, top: end - size.height };
+  const left = rect.left - APART - size.width; const right = rect.right + APART;
+  const beside = left >= EDGE ? left : right + size.width <= viewport.width - EDGE ? right : undefined;
+  const top = beside === undefined ? undefined : topBeside(middle, size, viewport, rect.top);
+  if (top !== undefined) return { left: beside, top };
+  if (covers) return { left: x, top: EDGE };
+  return below >= above ? { left: x, top: rect.bottom + APART, height: below } : { left: x, top: EDGE, height: above };
 }
 
 // ---- Lists -----------------------------------------------------------------------------------------

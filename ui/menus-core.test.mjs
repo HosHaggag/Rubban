@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as core from './menus-core.js';
-const { placeMenu } = core;
+const { placeMenu, placeAt } = core;
 
 const WINDOW = { width: 1000, height: 700 };
 const SIZE = { width: 200, height: 300 };
@@ -20,16 +20,41 @@ test('without room below it opens above the pointer, a row away from its last it
   assert.deepEqual(placeMenu({ x: 300, y: 600 }, SIZE, WINDOW), { left: 302, top: 272 });
 });
 
+// A Pod's menu in the smallest usual window: too high for either side of a row in the middle.
+const POD = { width: 240, height: 563, danger: [500, 556] };
+const SMALL = { width: 1280, height: 752 };
+
 test('in a window too low for the menu it scrolls inside the larger side', () => {
-  assert.deepEqual(placeMenu({ x: 300, y: 100 }, SIZE, { width: 1000, height: 320 }), { left: 302, top: 102, height: 210 });
-  assert.deepEqual(placeMenu({ x: 300, y: 250 }, SIZE, { width: 1000, height: 320 }), { left: 302, top: 8, height: 214 });
+  assert.deepEqual(placeMenu({ x: 150, y: 100 }, SIZE, { width: 320, height: 320 }), { left: 112, top: 102, height: 210 });
+  assert.deepEqual(placeMenu({ x: 150, y: 250 }, SIZE, { width: 320, height: 320 }), { left: 112, top: 8, height: 214 });
 });
 
-test('wherever the pointer is, the menu is inside the window and never under the pointer', () => {
-  for (const viewport of [WINDOW, { width: 640, height: 480 }, { width: 320, height: 240 }]) for (let x = 0; x <= viewport.width; x += 20) for (let y = 0; y <= viewport.height; y += 20) {
-    const place = placeMenu({ x, y }, SIZE, viewport); const height = place.height ?? SIZE.height;
-    assert.ok(place.left >= 0 && place.top >= 0 && place.left + SIZE.width <= viewport.width && place.top + height <= viewport.height, `${x},${y} in ${viewport.width}x${viewport.height}: ${JSON.stringify(place)}`);
-    assert.ok(!covers(place, SIZE, { x, y }), `under the pointer at ${x},${y} in ${viewport.width}x${viewport.height}`);
+test('a button\'s menu opens below it, else above it, their right edges in line', () => {
+  const dots = y => ({ left: 1240, right: 1262, top: y - 10, bottom: y + 10 });
+  assert.deepEqual(placeAt(dots(100), POD, SMALL), { left: 1022, top: 114 });
+  assert.deepEqual(placeAt(dots(700), POD, SMALL), { left: 1022, top: 109 });
+  assert.deepEqual(placeAt(dots(700), SIZE, SMALL), { left: 1062, top: 386 }, 'closer when nothing in it deletes');
+  assert.deepEqual(placeAt(dots(408), POD, SMALL), { left: 996, top: 181 }, 'without room for either it stands beside the button');
+  assert.deepEqual(placeAt({ left: 0, right: 1270, top: 390, bottom: 420 }, POD, SMALL, true), { left: 1030, top: 8 }, 'a row, opened with the keyboard');
+});
+
+const inside = (place, height, size, viewport, at) => assert.ok(place.left >= 0 && place.top >= 0 && place.left + size.width <= viewport.width && place.top + height <= viewport.height, `${at} in ${viewport.width}x${viewport.height}: ${JSON.stringify(place)}`);
+const clear = (place, height, size, y, at) => {
+  if (!size.danger || size.danger[0] >= height) return;
+  const [from, to] = [place.top + size.danger[0], Math.min(place.top + size.danger[1], place.top + height)];
+  assert.ok(y <= from - 20 || y >= to + 20, `what deletes is level with ${at}: ${JSON.stringify(place)}`);
+};
+test('wherever a menu is opened, it is inside the window, never under the pointer, and what deletes is not beside it', () => {
+  for (const viewport of [WINDOW, SMALL, { width: 640, height: 480 }, { width: 320, height: 240 }]) for (const whole of [SIZE, POD, { width: 240, height: 700, danger: [300, 356] }]) for (let x = 0; x <= viewport.width; x += 20) for (let y = 0; y <= viewport.height; y += 20) {
+    const size = { ...whole, height: Math.min(whole.height, viewport.height - 16) }; // as the style sheet limits it
+    const place = placeMenu({ x, y }, size, viewport); const height = place.height ?? size.height;
+    inside(place, height, size, viewport, `${x},${y}`); clear(place, height, size, y, `${x},${y}`);
+    assert.ok(!covers(place, size, { x, y }), `under the pointer at ${x},${y} in ${viewport.width}x${viewport.height}`);
+    const rect = { left: x - 11, right: x + 11, top: y - 10, bottom: y + 10 };
+    if (rect.left < 0 || rect.top < 0 || rect.right > viewport.width || rect.bottom > viewport.height) continue;
+    const beside = placeAt(rect, size, viewport); const high = beside.height ?? size.height;
+    inside(beside, high, size, viewport, `a button at ${x},${y}`); clear(beside, high, size, y, `a button at ${x},${y}`);
+    assert.ok(!covers(beside, size, { x, y }), `over its button at ${x},${y} in ${viewport.width}x${viewport.height}`);
   }
 });
 

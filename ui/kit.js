@@ -4,7 +4,7 @@ import { windowRange, covers, planColumns, rowTarget } from './virtual.js';
 import { explainError } from './errors.js';
 import { loadingText } from './feed-staging.js';
 import { readStore, writeStore } from './store.js';
-import { placeMenu, columnMenu, listMenu } from './menus-core.js';
+import { placeMenu, placeAt, columnMenu, listMenu } from './menus-core.js';
 import { returnTo, keepFocus } from './focus.js';
 export const $ = (selector, root = document) => root.querySelector(selector);
 const TOKEN = document.querySelector('meta[name="rubban-token"]')?.content || '';
@@ -103,8 +103,8 @@ export const liveStamp = item => item.metadata?.resourceVersion || '';
 // the menu) and the way back for the keyboard.
 let openMenu = null;
 export function closeMenus() { openMenu?.node.remove(); openMenu = null; }
-// at = { x, y } opens the menu at the pointer instead of beside the anchor. A menu with nothing to
-// choose is not shown.
+// at = { x, y } opens the menu at the pointer instead of beside the anchor, null for the keyboard's own
+// (see placeAt). A menu with nothing to choose is not shown.
 export function popupMenu(anchor, items, at) {
   closeMenus();
   const list = tidy(items);
@@ -127,7 +127,7 @@ function tidy(items) {
 }
 // Shows any node as a fixed popup next to an anchor (on the body, so panel overflow never clips it, or on
 // the open dialog the anchor is in, behind which the body cannot be clicked). Closes on a click elsewhere,
-// Escape, window blur, and when a box around the anchor scrolls. With `at`, see placeMenu.
+// Escape, window blur, and when a box around the anchor scrolls. Where it goes: placeMenu and placeAt.
 export function popup(anchor, menu, at) {
   closeMenus();
   menu.classList.add('popup-menu');
@@ -136,16 +136,12 @@ export function popup(anchor, menu, at) {
   const boxes = new Map(); for (let box = anchor.parentElement; box; box = box.parentElement) boxes.set(box, placeOf(box));
   const back = returnTo(anchor);
   (anchor.closest('dialog[open]') || document.body).append(menu); openMenu = { node: menu, boxes, back };
-  const rect = anchor.getBoundingClientRect(); const size = menu.getBoundingClientRect();
-  if (at) {
-    const place = placeMenu(at, size, { width: window.innerWidth, height: window.innerHeight });
-    menu.style.left = `${place.left}px`; menu.style.top = `${place.top}px`;
-    if (place.height) menu.style.maxHeight = `${place.height}px`;
-  } else {
-    const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, rect.right - size.width));
-    const below = rect.bottom + 4 + size.height < window.innerHeight;
-    menu.style.left = `${left}px`; menu.style.top = `${below ? rect.bottom + 4 : Math.max(8, rect.top - size.height - 4)}px`;
-  }
+  const { width, height, top } = menu.getBoundingClientRect(); const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const danger = [...menu.querySelectorAll('.menu-item.danger')].map(item => item.getBoundingClientRect());
+  const size = { width, height, danger: danger.length ? [danger[0].top - top, danger.at(-1).bottom - top] : null };
+  const place = at ? placeMenu(at, size, viewport) : placeAt(anchor.getBoundingClientRect(), size, viewport, at === null);
+  menu.style.left = `${place.left}px`; menu.style.top = `${place.top}px`;
+  if (place.height) menu.style.maxHeight = `${place.height}px`;
   menu.querySelector('button:not([disabled]), input')?.focus({ preventScroll: true });
   return menu;
 }
@@ -199,7 +195,7 @@ export function contextMenu(root, selector, items) {
         const list = tidy(entry.items(node, event));
         if (!list.length) continue;
         event.preventDefault();
-        popupMenu(node, list, byPointer(event) ? { x: event.clientX, y: event.clientY } : undefined);
+        popupMenu(node, list, byPointer(event) ? { x: event.clientX, y: event.clientY } : null);
         return;
       }
     }

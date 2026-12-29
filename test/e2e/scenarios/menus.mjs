@@ -370,4 +370,31 @@ async function across(page, { apiUrls }) {
   return { failures, done };
 }
 
-export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', run: objects }, { name: 'menus', clusters: 2, run }, { name: 'menus', clusters: 2, run: across }];
+// The smallest usual window: most rows have no room for their menu below or above. A second click
+// on ⋮ chooses nothing of it.
+async function low(page) {
+  const failures = []; const done = [];
+  const { ui, rules } = menus(page);
+  for (const view of ['Pods', 'Nodes', 'Persistent Volume Claims']) {
+    await ui.openView(view); await page.waitFor('#main tbody td.name');
+    const rows = await page.eval(`[...document.querySelectorAll('#main tbody tr[data-key]')].map(row => {
+      const middle = node => { const box = node.getBoundingClientRect(); return { x: Math.round(box.left + Math.min(box.width / 2, 60)), y: Math.round(box.top + box.height / 2) }; };
+      return { name: row.querySelector('td.name').textContent, dots: middle(row.querySelector('.row-menu')), at: middle(row.querySelector('td.name')) };
+    }).filter(row => row.dots.y > 0 && row.dots.y < innerHeight - 40 && document.elementFromPoint(row.dots.x, row.dots.y)?.closest('.row-menu'))`);
+    const wrong = [];
+    for (const row of rows) for (const [how, at, options] of [['⋮', row.dots, {}]]) {
+      await page.mouse(at.x, at.y, options);
+      try {
+        await rules(at);
+        const under = await page.eval(`document.elementFromPoint(${at.x}, ${at.y})?.closest('.popup-menu')?.innerText || ''`);
+        if (under) throw new Error('the menu lies over the place that was clicked');
+      } catch (error) { wrong.push(`${row.name} at ${at.y} with ${how}: ${error.message.split(':')[0]}`); }
+      await page.press('Escape');
+    }
+    if (!rows.length) wrong.push('no row with ⋮ is on screen');
+    if (wrong.length) failures.push(`[menus] ${view} in a low window: ${wrong.length} of ${rows.length} menus: ${wrong.slice(0, 4).join(' | ')}`); else done.push(`${view} in a low window (${rows.length} rows)`);
+  }
+  return { failures, done };
+}
+
+export const scenarios = [{ name: 'menus', run: helper }, { name: 'menus', run: place }, { name: 'menus', run: objects }, { name: 'menus', launch: { width: 1280, height: 752 }, run: low }, { name: 'menus', clusters: 2, run }, { name: 'menus', clusters: 2, run: across }];
