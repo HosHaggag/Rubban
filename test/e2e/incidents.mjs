@@ -8,6 +8,15 @@ import { sleep } from './cdp.mjs';
 const LIST_VIEW = { pods: 'Pods', deployments: 'Deployments', jobs: 'Jobs', cronjobs: 'Cron Jobs', services: 'Services', ingresses: 'Ingresses',
   persistentvolumeclaims: 'Persistent Volume Claims', horizontalpodautoscalers: 'Horizontal Pod Autoscalers', secrets: 'Secrets', nodes: 'Nodes' };
 
+// Marks an element and clicks it. A live update can draw the row again between the two, which takes the
+// mark away: then it is marked again.
+async function clickMarked(page, mark, selector) {
+  for (let i = 0; ; i++) {
+    if (!await mark()) return false;
+    try { await page.click(selector); return true; } catch (error) { if (i === 4) throw error; }
+  }
+}
+
 export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
   const incidents = JSON.parse(execFileSync(fakeBin, ['-print-incidents'], { encoding: 'utf8' }));
   const failures = []; const checked = []; const uncovered = []; let logStepChecked = false;
@@ -25,17 +34,16 @@ export async function smokeIncidents(page, { theme, fakeBin, shot } = {}) {
       if (!row) { fail('no row on Problems'); continue; }
       if (!row.includes(inc.problem)) fail(`the Problems row does not say "${inc.problem}": ${row.replace(/\s+/g, ' ').slice(0, 120)}`);
       if (!inc.diagnose) continue;
-      await page.eval(`[...${rowOf(inc.name, inc.problem)}.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open').setAttribute('data-e2e', 'open')`);
-      await page.click('[data-e2e=open]');
+      const mark = () => page.eval(`(() => { const b = [...(${rowOf(inc.name, inc.problem)}?.querySelectorAll('button') || [])].find(b => b.innerText.trim() === 'Open'); b?.setAttribute('data-e2e', 'open'); return Boolean(b); })()`);
+      if (!await clickMarked(page, mark, '[data-e2e=open]')) { fail('its Problems row has no Open button'); continue; }
       await page.eval(`document.querySelector('[data-e2e=open]')?.removeAttribute('data-e2e')`);
     } else {
       // No Problems row expected: open it from its list.
       await page.press('Control+k'); await page.waitFor('#command-search');
       await page.type('#command-search', LIST_VIEW[inc.resource] || inc.resource); await sleep(300); await page.press('Enter'); await sleep(1500);
       await page.type('#main input.table-search', inc.name, { clear: true }); await sleep(700);
-      const found = await page.eval(`(() => { const tr = [...document.querySelectorAll('#main tbody tr')].find(r => r.innerText.split(/\\s+/).includes(${JSON.stringify(inc.name)})); if (!tr) return false; tr.setAttribute('data-e2e', 'row'); return true; })()`);
-      if (!found) { fail(`not in the ${LIST_VIEW[inc.resource]} list`); await page.click('.rail-button[data-section="problems"]'); await sleep(1500); continue; }
-      await page.click('[data-e2e=row]');
+      const mark = () => page.eval(`(() => { const tr = [...document.querySelectorAll('#main tbody tr')].find(r => r.innerText.split(/\\s+/).includes(${JSON.stringify(inc.name)})); if (!tr) return false; tr.setAttribute('data-e2e', 'row'); return true; })()`);
+      if (!await clickMarked(page, mark, '[data-e2e=row]')) { fail(`not in the ${LIST_VIEW[inc.resource]} list`); await page.click('.rail-button[data-section="problems"]'); await sleep(1500); continue; }
     }
     let card = null;
     for (let i = 0; i < 40 && !card; i++) {
