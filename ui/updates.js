@@ -1,6 +1,7 @@
 // Update button, status bar hint and the Settings › Updates panel. The main process does the work;
 // the page only shows state and sends commands over window.rubbanDesktop.updates.
-import { $, state, el, button, badge, info, toast, task, api, panel } from './kit.js';
+import { $, state, el, button, badge, info, toast, task, panel } from './kit.js';
+import { savePreferences } from './prefs.js';
 import { renderMarkdown } from './markdown.js';
 
 const bridge = () => globalThis.rubbanDesktop?.updates;
@@ -62,7 +63,7 @@ export function updatesPanel() {
   const body = el('div');
   const draw = value => {
     if (!value) { body.replaceChildren(info('Update information is not available.')); return; }
-    const auto = el('input', { type: 'checkbox', checked: state.preferences.updates?.auto !== false, 'aria-label': 'Check for updates automatically', onchange: task(async event => { state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, updates: { ...(state.preferences.updates || {}), auto: event.target.checked } } }); toast('Preferences saved.'); }) });
+    const auto = el('input', { type: 'checkbox', checked: state.preferences.updates?.auto !== false, 'aria-label': 'Check for updates automatically', onchange: task(async event => { await savePreferences([{ path: ['updates', 'auto'], value: event.target.checked }]); toast('Preferences saved.'); }) });
     const rows = [
       el('p', {}, `Current version ${value.current}`, value.lastCheck ? ` · last checked ${new Date(value.lastCheck).toLocaleString()}` : ' · not checked yet'),
       value.disabled ? info('Updates are turned off for this run (source checkout or RUBBAN_DISABLE_UPDATES=1).') : null,

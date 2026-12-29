@@ -68,8 +68,9 @@ export function installFakeBrowser() {
   let respond = () => ({});
   globalThis.Node = FakeNode;
   globalThis.document = {
-    body, activeElement: body,
+    body, activeElement: body, documentElement: new FakeElement('html'),
     createElement: tag => new FakeElement(tag),
+    createElementNS: (namespace, tag) => new FakeElement(tag),
     createTextNode: text => Object.assign(new FakeElement('#text'), { textContent: String(text) }),
     querySelector: selector => elementFor(selector),
     querySelectorAll: () => [],

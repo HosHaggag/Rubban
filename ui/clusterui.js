@@ -1,5 +1,6 @@
 // Cluster switcher, hotbar, Clusters page and kubeconfig import.
 import { $, state, hooks, el, button, badge, info, toast, task, api, get, post, page, panel, popup, closeMenus } from './kit.js';
+import { loadPreferences, savePreferences } from './prefs.js';
 import { clusterInfo, importedLabel, CLUSTER_COLORS, CLUSTER_ENVS } from './clusters.js';
 import { clusterIcon, CLUSTER_ICON_IDS } from './cluster-icons.js';
 import { isExpired, authOf, tooltip } from './credentials.js';
@@ -10,7 +11,6 @@ export const infoFor = name => clusterInfo(name, clusters());
 export const labelFor = name => (name ? infoFor(name).label : '');
 export const envFor = name => (name ? infoFor(name).env : '');
 const favorites = () => (Array.isArray(state.preferences.favoriteContexts) ? state.preferences.favoriteContexts.filter(name => typeof name === 'string') : []);
-const savePreferences = async patch => { state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, ...patch } }); return state.preferences; };
 const iconBox = (name, className = 'cluster-badge') => {
   const meta = infoFor(name); const expired = isExpired(name);
   const box = el('span', { class: `${className}${expired ? ' auth-expired' : ''}`, style: `color:${meta.color}`, title: expired ? tooltip(meta.label, authOf(name)) : meta.label });
@@ -18,18 +18,18 @@ const iconBox = (name, className = 'cluster-badge') => {
 };
 const envBadge = env => (env ? badge(env, env === 'production' ? 'bad' : env === 'staging' ? 'warn' : 'info') : null);
 
+// An emptied field goes back to its default; an empty environment is a choice of its own ("Not set").
 export async function saveCluster(name, patch) {
-  const next = { ...clusters() };
-  const merged = { ...(next[name] || {}), ...patch };
-  for (const key of Object.keys(merged)) if (merged[key] === '' && key !== 'env') delete merged[key];
-  next[name] = merged;
-  await savePreferences({ clusters: next });
+  await savePreferences(Object.entries(patch).map(([key, value]) => ({ path: ['clusters', name, key], value: value === '' && key !== 'env' ? null : value })));
   renderCluster();
 }
+const savePins = change => savePreferences(() => [{ path: ['favoriteContexts'], value: change(favorites()) }]);
+// Pins or unpins, whichever this window offered, and answers whether the cluster is pinned now.
 export async function toggleFavoriteName(name) {
-  const list = favorites();
-  await savePreferences({ favoriteContexts: list.includes(name) ? list.filter(item => item !== name) : [...list, name] });
+  const pin = !favorites().includes(name);
+  await savePins(list => [...list.filter(item => item !== name), ...(pin ? [name] : [])]);
   renderCluster();
+  return pin;
 }
 
 // Sidebar button, status bar, hotbar. Called whenever the selection, contexts or preferences change.
@@ -62,9 +62,7 @@ export function renderCluster() {
         event.preventDefault();
         const from = event.dataTransfer.getData('text/plain');
         if (!from || from === item) return;
-        const order = favorites().filter(entry => entry !== from);
-        order.splice(order.indexOf(item), 0, from);
-        await savePreferences({ favoriteContexts: order });
+        await savePins(list => { const order = list.filter(entry => entry !== from); order.splice(order.indexOf(item), 0, from); return order; });
         renderCluster();
       }));
       return node;
@@ -166,7 +164,7 @@ function runsMark(imported, context) {
 // Remove import rebuilds the page; focus then goes to its Reload button instead of falling to the page body.
 let refocusAfterRemove = false;
 const removeButton = entry => button('Remove import', task(async () => {
-  await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); state.preferences = await get('/api/preferences');
+  await api(`/api/kubeconfigs/${entry.id}`, { method: 'DELETE' }); await loadPreferences();
   if ((entry.contexts || []).includes(state.context)) await hooks.selectContext('');
   await hooks.reloadContexts(); toast('Import removed.'); refocusAfterRemove = true; hooks.openView('clusters');
 }), 'compact danger');

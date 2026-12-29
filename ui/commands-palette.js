@@ -1,7 +1,8 @@
 // Ctrl+K commands in the palette: a preview row of what the typed command will do, above the view and
 // resource results, and the palette's keys (arrows move, Enter runs, Tab completes, ↑ recalls). The
 // grammar and ranking are in commands.js; the work itself is done by the existing operations in ops.js.
-import { $, state, hooks, el, toast, get, post, api, targetOf, confirmAction, readStore, writeStore } from './kit.js';
+import { $, state, hooks, el, toast, get, post, targetOf, confirmAction, readStore, writeStore } from './kit.js';
+import { savePreferences } from './prefs.js';
 import { infoFor, labelFor } from './clusterui.js';
 import { clusterIcon } from './cluster-icons.js';
 import { applyTheme } from './theme.js';
@@ -355,7 +356,7 @@ export function createCommandBar(host) {
       label: theme === 'system' ? 'Follow the system theme' : `Use the ${theme} theme`, choice, completion: `theme ${theme}`,
       run: async () => {
         applyTheme(theme);
-        state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, theme } });
+        await savePreferences([{ path: ['theme'], value: theme }]);
         toast(theme === 'system' ? 'Theme follows the system.' : `Theme: ${theme}.`);
       },
     });

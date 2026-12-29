@@ -37,7 +37,8 @@ import {
 } from './kit.js';
 import { createUsage, topBy } from './usage.js';
 import { applyTheme, THEMES } from './theme.js';
-import { renderCluster, openSwitcher, clustersPage, importPanels, infoFor, labelFor, envFor } from './clusterui.js';
+import { renderCluster, openSwitcher, clustersPage, importPanels, infoFor, labelFor, envFor, toggleFavoriteName } from './clusterui.js';
+import { loadPreferences, savePreferences } from './prefs.js';
 import { clusterIcon } from './cluster-icons.js';
 import { startTour } from './tour.js';
 import { setupUpdates, updatesPanel } from './updates.js';
@@ -1792,19 +1793,20 @@ function discoveryPage() {
 }
 
 async function settingsPage() {
-  state.preferences = await get('/api/preferences');
+  await loadPreferences();
   renderFavorites();
   const root = page('Settings', 'Preferences are stored locally on this computer. Service endpoints are used only when you request data.');
   root.classList.add('settings-page');
-  const save = async (patch, { quiet = false } = {}) => { state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, ...patch } }); renderFavorites(); if (!quiet) toast('Preferences saved.'); return 'Preferences saved locally.'; };
+  const save = async (changes, { quiet = false } = {}) => { await savePreferences(changes); renderFavorites(); if (!quiet) toast('Preferences saved.'); return 'Preferences saved locally.'; };
   const themeLabels = { system: 'System', light: 'Light', dark: 'Dark' };
   // The theme applies the moment it is chosen (and is saved), like a system setting.
   const themeSwitch = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Theme' });
-  const drawTheme = () => themeSwitch.replaceChildren(...THEMES.map(value => el('button', { type: 'button', role: 'radio', class: (state.preferences.theme || 'system') === value ? 'active' : '', 'aria-checked': String((state.preferences.theme || 'system') === value), onclick: task(async () => { applyTheme(value); state.preferences.theme = value; drawTheme(); await save({ theme: value }, { quiet: true }); }) }, themeLabels[value])));
+  const drawTheme = () => themeSwitch.replaceChildren(...THEMES.map(value => el('button', { type: 'button', role: 'radio', class: (state.preferences.theme || 'system') === value ? 'active' : '', 'aria-checked': String((state.preferences.theme || 'system') === value), onclick: task(async () => { applyTheme(value); state.preferences.theme = value; drawTheme(); await save([{ path: ['theme'], value }], { quiet: true }); }) }, themeLabels[value])));
   drawTheme();
   root.append(Object.assign(panel('Appearance', [el('div', { class: 'setting-row' }, el('div', {}, el('strong', { text: 'Theme' }), el('p', { class: 'muted', text: 'System follows your Windows or macOS appearance setting.' })), themeSwitch)]), { id: 'settings-appearance' }));
   if (state.context) {
-    const current = state.preferences.prometheusByContext?.[state.context] || { mode: 'auto' };
+    const context = state.context;
+    const current = state.preferences.prometheusByContext?.[context] || { mode: 'auto' };
     const form = makeForm([
       { name: 'mode', label: 'Prometheus for this cluster', options: [{ value: 'auto', label: 'Auto-detect (Prometheus, Thanos, VictoriaMetrics)' }, { value: 'service', label: 'A specific in-cluster service' }, { value: 'off', label: 'Off' }], value: current.mode || 'auto' },
       { name: 'namespace', label: 'Service namespace', value: current.namespace || 'monitoring', placeholder: 'monitoring' },
@@ -1813,16 +1815,14 @@ async function settingsPage() {
       { name: 'prefix', label: 'Path prefix', value: current.prefix || '', placeholder: '/ or /prometheus' },
       { name: 'scheme', label: 'Scheme', options: ['http', 'https'], value: current.scheme || 'http' },
     ], 'Save metrics settings', async values => {
-      const byContext = { ...(state.preferences.prometheusByContext || {}) };
-      if (values.mode === 'auto') delete byContext[state.context];
-      else byContext[state.context] = values.mode === 'off' ? { mode: 'off' } : { mode: 'service', namespace: values.namespace, service: values.service, port: Number(values.port), prefix: values.prefix.replace(/\/+$/, ''), scheme: values.scheme };
-      resetPrometheusProvider(state.context);
-      return save({ prometheusByContext: byContext });
+      const value = values.mode === 'auto' ? null : values.mode === 'off' ? { mode: 'off' } : { mode: 'service', namespace: values.namespace, service: values.service, port: Number(values.port), prefix: values.prefix.replace(/\/+$/, ''), scheme: values.scheme };
+      resetPrometheusProvider(context);
+      return save([{ path: ['prometheusByContext', context], value }]);
     });
-    root.append(Object.assign(panel(`Metrics · ${state.context}`, [info('Rubban reaches Prometheus through the Kubernetes API server’s service proxy using your kubeconfig credentials; nothing is exposed locally. Auto-detect checks well-known service names and verifies them with a test query.'), form]), { id: 'settings-metrics' }));
+    root.append(Object.assign(panel(`Metrics · ${context}`, [info('Rubban reaches Prometheus through the Kubernetes API server’s service proxy using your kubeconfig credentials; nothing is exposed locally. Auto-detect checks well-known service names and verifies them with a test query.'), form]), { id: 'settings-metrics' }));
   }
-  root.append(Object.assign(panel('Terminal', makeForm([{ name: 'nodeShellImage', label: 'Node shell image', value: state.preferences.nodeShellImage || '', placeholder: 'busybox:1.36', help: 'Image for the privileged debug pod that node shells run in (kubectl debug node). It needs a shell; the host filesystem is mounted at /host.' }], 'Save terminal settings', values => save({ nodeShellImage: values.nodeShellImage.trim() }))), { id: 'settings-terminal' }));
-  root.append(Object.assign(panel('Connected services', makeForm([{ name: 'prometheusUrl', label: 'External Prometheus URL', type: 'url', value: state.preferences.prometheusUrl || '', placeholder: 'http://127.0.0.1:9090', help: 'Optional. Used only by the External Prometheus query on the Metrics page.' }, { name: 'aiCommand', label: 'AI CLI', options: [{ value: '', label: 'Not configured' }, { value: 'codex', label: 'Codex' }, { value: 'claude', label: 'Claude' }, { value: 'gemini', label: 'Gemini' }, { value: 'opencode', label: 'OpenCode' }], value: state.preferences.aiCommand || '', help: 'Use an installed, authenticated CLI under your own account.' }], 'Save preferences', values => save(values))), { id: 'settings-services' }));
+  root.append(Object.assign(panel('Terminal', makeForm([{ name: 'nodeShellImage', label: 'Node shell image', value: state.preferences.nodeShellImage || '', placeholder: 'busybox:1.36', help: 'Image for the privileged debug pod that node shells run in (kubectl debug node). It needs a shell; the host filesystem is mounted at /host.' }], 'Save terminal settings', values => save([{ path: ['nodeShellImage'], value: values.nodeShellImage.trim() }]))), { id: 'settings-terminal' }));
+  root.append(Object.assign(panel('Connected services', makeForm([{ name: 'prometheusUrl', label: 'External Prometheus URL', type: 'url', value: state.preferences.prometheusUrl || '', placeholder: 'http://127.0.0.1:9090', help: 'Optional. Used only by the External Prometheus query on the Metrics page.' }, { name: 'aiCommand', label: 'AI CLI', options: [{ value: '', label: 'Not configured' }, { value: 'codex', label: 'Codex' }, { value: 'claude', label: 'Claude' }, { value: 'gemini', label: 'Gemini' }, { value: 'opencode', label: 'OpenCode' }], value: state.preferences.aiCommand || '', help: 'Use an installed, authenticated CLI under your own account.' }], 'Save preferences', values => save(Object.entries(values).map(([name, value]) => ({ path: [name], value }))))), { id: 'settings-services' }));
   if (state.context) root.append(Object.assign(accessPanel(), { id: 'settings-access' }));
   root.append(el('div', { class: 'section-label' }, el('h2', { text: 'Local environment' })));
   const environment = el('div'); for (const [name, value] of Object.entries(state.health?.tools || {})) environment.append(el('div', { class: 'key-value' }, el('span', { text: name }), el('span', {}, badge(toolAvailable(value) ? 'Available' : 'Not found', toolAvailable(value) ? 'good' : 'warn'), el('span', { class: 'mono', style: 'margin-left:10px', text: typeof value === 'object' ? value?.path || value?.version || '' : typeof value === 'string' ? value : '' }))));
@@ -1874,11 +1874,7 @@ function aiPage() {
 function commandPalette() { $('#command-dialog').showModal(); $('#command-search').value = ''; commandResults(''); $('#command-search').focus(); }
 function renderFavorites() { renderCluster(); }
 async function toggleFavorite() {
-  if (!state.context) return;
-  const favorites = Array.isArray(state.preferences.favoriteContexts) ? state.preferences.favoriteContexts.filter(name => typeof name === 'string') : [];
-  const pinned = favorites.includes(state.context);
-  state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, favoriteContexts: pinned ? favorites.filter(name => name !== state.context) : [...favorites, state.context] } });
-  renderFavorites(); toast(pinned ? 'Context removed from hotbar.' : 'Context pinned to hotbar.');
+  if (state.context) toast(await toggleFavoriteName(state.context) ? 'Context pinned to hotbar.' : 'Context removed from hotbar.');
 }
 // Resources by name in every cluster that has a tab open. The server ranks; this groups the answers by
 // cluster and kind, one request per cluster, started 250 ms after the last keystroke.
@@ -1990,7 +1986,7 @@ const minorVersion = () => String(state.health?.version || '').split('.').slice(
 function takeTour(reason = 'manual') {
   const cluster = Boolean(state.context);
   startTour({ steps: tourSteps(), ctx: { cluster }, reason, skippedNote: cluster ? '' : 'Two steps, Details on click and Row actions, need an open cluster: pick one, then take the tour again.',
-    savePreference: async () => { try { state.preferences = await api('/api/preferences', { method: 'PUT', body: { ...state.preferences, tourCompletedVersion: minorVersion() || 'seen' } }); } catch { /* Preferences are optional here. */ } } });
+    savePreference: async () => { try { await savePreferences([{ path: ['tourCompletedVersion'], value: minorVersion() || 'seen' }]); } catch { /* Preferences are optional here. */ } } });
 }
 // Last session's tabs come back like a browser's; tabs on clusters that are gone are dropped.
 function restoreTabs() {
@@ -2010,11 +2006,11 @@ async function init() {
     if (node.tagName === 'SPAN') node.replaceWith(svgIcon); else if (node.childElementCount || node.textContent.trim()) node.prepend(svgIcon); else node.replaceChildren(svgIcon);
   });
   navigation(); renderTabs(); $('#main').replaceChildren(loading());
-  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), get('/api/preferences')]);
+  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), loadPreferences()]);
   if (results[0].status === 'fulfilled') { state.health = results[0].value; $('#app-version').textContent = `Rubban ${state.health.version || 'Desktop'}`; }
   if (results[1].status === 'fulfilled') { state.contexts = results[1].value.contexts || []; credentials.load(state.contexts); }
   else state.contextsError = results[1].reason.message;
-  if (results[2].status === 'fulfilled') { state.preferences = results[2].value; applyTheme(state.preferences.theme || 'system'); }
+  if (results[2].status === 'fulfilled') applyTheme(state.preferences.theme || 'system');
   renderFavorites();
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
   restoreTabs();
