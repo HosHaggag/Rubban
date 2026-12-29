@@ -5,6 +5,7 @@ import { state, hooks, el, button, badge, info, page, actions, table, section, r
 import { formatCPU, formatBytes, formatPercent } from './format.js';
 import { buildModel, simulateDrain, fragmentation, explainPlacement, rejectionLines, squarify, tileValues, namespaceColors, taintText, nodeCardKey, nodeCardShape } from './capacity-core.js';
 import { drainDialog, selectionFor } from './ops.js';
+import { placeNodes, changeCheck } from './redraw.js';
 
 const PALETTE_SIZE = 10;
 const BASIS_STORE = 'rubban.capacity.basis';
@@ -36,6 +37,7 @@ function bar({ allocatable, requested, incoming = 0, used, label, kind }) {
 // ---- Tooltip ----------------------------------------------------------------------------------
 function createTip(signal) {
   const tip = el('div', { class: 'cap-tip hidden', role: 'tooltip' });
+  let over = null; // the tile it is about
   document.body.append(tip);
   signal.addEventListener('abort', () => tip.remove(), { once: true });
   return {
@@ -46,8 +48,11 @@ function createTip(signal) {
       const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, rect.left + rect.width / 2 - size.width / 2));
       const top = rect.top - size.height - 6 > 8 ? rect.top - size.height - 6 : Math.min(window.innerHeight - size.height - 8, rect.bottom + 6);
       tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+      over = anchor;
     },
-    hide() { tip.classList.add('hidden'); },
+    hide() { tip.classList.add('hidden'); over = null; },
+    // After a redraw: a tile that was replaced takes its tooltip with it.
+    settle() { if (over && !over.isConnected) this.hide(); },
   };
 }
 
@@ -89,6 +94,9 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
   let colors = new Map();
   const colorOf = ns => `var(--cap-ns-${colors.get(ns) ?? 0})`;
   let model = null; let result = null;
+  // The page is drawn about once a second while pods change. Each part is built again only when it
+  // shows something else, or a filter being typed, the focus and an opened section would go with it.
+  const changed = changeCheck();
 
   // ---- Summary cards and the fragmentation hint -------------------------------------------------
   function summary() {
@@ -97,14 +105,16 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     for (const node of model.nodes) { const sample = usage.node(node.name); if (sample) { usedCPU += sample.cpu; usedMemory += sample.memory; measured++; } }
     const usedText = (value, fmt, total) => (measured ? `${fmt(value)} used (${formatPercent(value, total) || '0%'})${measured < model.nodes.length ? ` on ${measured} of ${model.nodes.length} nodes` : ''}` : usage.available === false ? 'usage unavailable (metrics-server)' : 'waiting for usage…');
     const frag = fragmentation(model);
-    const card = (label, value, detail, accent) => el('div', { class: 'card', style: `--card-accent:var(--${accent})` }, el('div', { class: 'card-label', text: label }), el('div', { class: 'card-value', text: value }), el('div', { class: 'card-detail', text: detail }));
+    const card = ([label, value, detail, accent]) => el('div', { class: 'card', style: `--card-accent:var(--${accent})` }, el('div', { class: 'card-label', text: label }), el('div', { class: 'card-value', text: value }), el('div', { class: 'card-detail', text: detail }));
     const largest = frag.largest;
-    cards.replaceChildren(
-      card('CPU requested', `${formatPercent(t.requested.cpu, t.allocatable.cpu) || '0%'}`, `${formatCPU(t.requested.cpu)} of ${formatCPU(t.allocatable.cpu)} allocatable · ${usedText(usedCPU, formatCPU, t.allocatable.cpu)}`, 'info'),
-      card('Memory requested', `${formatPercent(t.requested.memory, t.allocatable.memory) || '0%'}`, `${formatBytes(t.requested.memory)} of ${formatBytes(t.allocatable.memory)} allocatable · ${usedText(usedMemory, formatBytes, t.allocatable.memory)}`, 'teal'),
-      card('Pods', `${t.requested.pods} / ${t.allocatable.pods}`, `${plural(model.nodes.length, 'node')} · ${model.waiting.length ? `${model.waiting.length} waiting for a node` : 'none waiting for a node'}`, 'good'),
-      card('Largest free block', largest.nodes ? `${largest.cpu.value > 0 ? formatCPU(largest.cpu.value) : '0 cores'} · ${formatBytes(largest.memory.value)}` : '—', largest.nodes ? `${largest.cpu.node ? `CPU on ${largest.cpu.node}` : 'no CPU free'}, ${largest.memory.node ? `memory on ${largest.memory.node}` : 'no memory free'} · ${largest.untaintedOnly ? 'nodes without taints' : 'schedulable nodes'}` : 'No schedulable node', 'magenta'));
-    hint.replaceChildren(...(frag.hint ? [el('div', { class: 'callout warn' }, ...frag.hint.split('\n').map(line => el('p', { text: line })))] : []));
+    const shown = [
+      ['CPU requested', `${formatPercent(t.requested.cpu, t.allocatable.cpu) || '0%'}`, `${formatCPU(t.requested.cpu)} of ${formatCPU(t.allocatable.cpu)} allocatable · ${usedText(usedCPU, formatCPU, t.allocatable.cpu)}`, 'info'],
+      ['Memory requested', `${formatPercent(t.requested.memory, t.allocatable.memory) || '0%'}`, `${formatBytes(t.requested.memory)} of ${formatBytes(t.allocatable.memory)} allocatable · ${usedText(usedMemory, formatBytes, t.allocatable.memory)}`, 'teal'],
+      ['Pods', `${t.requested.pods} / ${t.allocatable.pods}`, `${plural(model.nodes.length, 'node')} · ${model.waiting.length ? `${model.waiting.length} waiting for a node` : 'none waiting for a node'}`, 'good'],
+      ['Largest free block', largest.nodes ? `${largest.cpu.value > 0 ? formatCPU(largest.cpu.value) : '0 cores'} · ${formatBytes(largest.memory.value)}` : '—', largest.nodes ? `${largest.cpu.node ? `CPU on ${largest.cpu.node}` : 'no CPU free'}, ${largest.memory.node ? `memory on ${largest.memory.node}` : 'no memory free'} · ${largest.untaintedOnly ? 'nodes without taints' : 'schedulable nodes'}` : 'No schedulable node', 'magenta'],
+    ];
+    if (changed('cards', shown)) cards.replaceChildren(...shown.map(card));
+    if (changed('hint', frag.hint)) hint.replaceChildren(...(frag.hint ? [el('div', { class: 'callout warn' }, ...frag.hint.split('\n').map(line => el('p', { text: line })))] : []));
   }
 
   // ---- Node cards -------------------------------------------------------------------------------
@@ -200,6 +210,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     for (const node of model.nodes) for (const pod of node.pods) counts.set(pod.namespace, (counts.get(pod.namespace) || 0) + 1);
     for (const pod of model.waiting) counts.set(pod.namespace, (counts.get(pod.namespace) || 0) + 1);
     const names = [...counts.keys()].sort();
+    if (!changed('legend', [view.highlight, names.map(ns => [ns, counts.get(ns), colorOf(ns)])])) return;
     legend.replaceChildren(...names.map(ns => {
       const on = view.highlight === ns;
       const node = el('button', { type: 'button', class: `cap-legend-item${on ? ' on' : ''}${view.highlight && !on ? ' dim' : ''}`, 'aria-pressed': String(on), title: on ? 'Show every namespace' : `Highlight ${ns}` }, el('i', { class: 'cap-swatch', style: `--ns:${colorOf(ns)}` }), ns, el('small', { text: String(counts.get(ns)) }));
@@ -210,10 +221,12 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
 
   // ---- Waiting lane -----------------------------------------------------------------------------
   function drawWaiting() {
+    const checks = model.waiting.map(facts => explainPlacement(facts, model));
+    if (!changed('waiting', [view.highlight, model.waiting.map((facts, i) => [facts.key, facts.requests, facts.reason, colorOf(facts.namespace), checks[i].fits, checks[i].rejections])])) return;
     if (!model.waiting.length) { waitingHost.replaceChildren(); return; }
-    const rows = model.waiting.map(facts => {
-      const check = explainPlacement(facts, model);
-      const node = el('button', { type: 'button', class: `cap-wait${view.highlight && facts.namespace !== view.highlight ? ' dim' : ''}`, onclick: () => hooks.showResource(facts.pod, 'pods') },
+    const rows = model.waiting.map((facts, i) => {
+      const check = checks[i];
+      const node = el('button', { type: 'button', class: `cap-wait${view.highlight && facts.namespace !== view.highlight ? ' dim' : ''}`, onclick: () => hooks.showResource((model.waiting.find(pod => pod.key === facts.key) || facts).pod, 'pods') },
         el('i', { class: 'cap-swatch', style: `--ns:${colorOf(facts.namespace)}` }),
         el('span', { class: 'cap-wait-name', title: `${facts.namespace}/${facts.name}` }, el('strong', { text: facts.name }), el('small', { class: 'muted', text: ` ${facts.namespace}` })),
         el('span', { class: 'cap-wait-req', text: `${formatCPU(facts.requests.cpu)} · ${formatBytes(facts.requests.memory)}` }),
@@ -228,8 +241,45 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
   function simulate() {
     result = pick.simulated && pick.nodes.size ? simulateDrain(model, [...pick.nodes].filter(name => model.byName.has(name)), { pdbs: data.pdbs, podItems: data.pods }) : null;
   }
+  const simHead = el('div', { class: 'panel-heading' }); const simBody = el('div', { class: 'panel-body' });
+  const simParts = new Map(); // part of the simulator -> its nodes
+  const part = (name, shows, build) => { if (changed(`sim ${name}`, shows)) simParts.set(name, build()); return simParts.get(name); };
   function drawSimulator() {
     const chosen = [...pick.nodes].filter(name => model.byName.has(name));
+    placeNodes(simHost, [simHead, simBody]);
+    if (changed('sim head', [chosen, model.nodes.map(n => n.name)])) simHead.replaceChildren(...simulatorHead(chosen));
+    if (!result) {
+      changed('sim pods', null); // the next simulation starts with a table of its own
+      placeNodes(simBody, part('intro', chosen.length > 0, () => [el('p', { class: 'muted cap-sim-intro', text: chosen.length ? 'Press Simulate to see whether the other nodes can take these pods. Nothing is changed in the cluster.' : 'Pick one or more nodes (the checkbox on a node card, or Add a node…) and simulate draining them: Rubban places each evicted pod on the remaining nodes the way the scheduler would, and tells you what would not fit and why. Nothing is changed in the cluster.' })]));
+      return;
+    }
+    const verdict = result.verdict;
+    const targets = result.destinations.filter(d => d.incoming.length);
+    const rows = [...result.unplaced.map(p => ({ ...p, outcome: 'stuck' })), ...result.placed.map(p => ({ ...p, outcome: 'moves' })), ...result.lost.map(p => ({ ...p, outcome: 'lost' })), ...result.ignored.map(p => ({ ...p, outcome: 'stays' }))];
+    // One table per set of drained nodes, with its filter and sorting; the rows follow the cluster.
+    const [podTable] = part('pods', result.drained, () => [simulatorTable()]);
+    podTable.update(rows);
+    placeNodes(simBody, [
+      ...part('verdict', verdict, () => [el('div', { class: `cap-verdict ${verdict.level}`, role: 'status' },
+        el('strong', { class: 'cap-verdict-head', text: verdict.headline }),
+        verdict.lines.length ? el('ul', {}, verdict.lines.map(line => el('li', { text: line }))) : null)]),
+      ...part('actions', [result.drained, verdict.level], () => [el('div', { class: 'form-actions start cap-sim-actions' }, result.drained.map(name => button(`Drain ${name}…`, () => { const item = nodeItem(name); if (item) drainDialog(selectionFor(item, 'nodes')); }, verdict.level === 'unsafe' ? 'danger compact' : 'compact')),
+        el('span', { class: 'muted', text: verdict.level === 'unsafe' ? 'Opens the real drain. The simulation says it would not go well.' : 'Opens the real drain (cordon, then evict).' }))]),
+      // Before and after on the nodes that would receive pods.
+      ...part('targets', targets.map(d => [d.name, d.incoming.length, d.allocatable, d.before, d.after]), () => (targets.length ? [el('h3', { class: 'mini-title', text: 'Destination nodes, before → after' }), el('div', { class: 'cap-after' }, targets.map(d => el('div', { class: 'cap-after-row' },
+        el('strong', { class: 'cap-after-name', text: d.name }), el('span', { class: 'muted', text: `+${plural(d.incoming.length, 'pod')}` }),
+        bar({ label: 'CPU', kind: 'cpu', allocatable: d.allocatable.cpu, requested: d.before.cpu, incoming: d.after.cpu - d.before.cpu }),
+        bar({ label: 'Memory', kind: 'memory', allocatable: d.allocatable.memory, requested: d.before.memory, incoming: d.after.memory - d.before.memory }),
+        bar({ label: 'Pods', kind: 'pods', allocatable: d.allocatable.pods, requested: d.before.pods, incoming: d.after.pods - d.before.pods }))))] : [])),
+      ...part('pods title', rows.length, () => [el('h3', { class: 'mini-title', text: `Where each pod would go (${rows.length})` })]), podTable,
+      ...part('budgets', result.pdbs.map(p => [p.level, p.text]), () => (result.pdbs.length ? [el('h3', { class: 'mini-title', text: 'Pod disruption budgets' }), el('ul', { class: 'cap-pdbs' }, result.pdbs.map(p => el('li', {}, badge(p.level === 'ok' ? 'OK' : p.level === 'waits' ? 'Slows the drain' : 'Blocks the drain', p.level === 'ok' ? 'good' : p.level === 'waits' ? 'warn' : 'bad'), ' ', p.text)))] : [])),
+      ...part('explain', '', () => [section('How the simulation works', el('div', { class: 'cap-explain' },
+        el('p', { text: 'Each pod on the drained nodes is put back on another node the way the Kubernetes scheduler filters nodes: CPU and memory requests (with init containers, sidecars and pod overhead) against what is left of allocatable, the allocatable pod count, the pod\'s node selector and required node affinity (In, NotIn, Exists, DoesNotExist, Gt, Lt, matchFields), and taints against its tolerations (NoSchedule and NoExecute). Cordoned and not-ready nodes take nothing. Higher-priority and bigger pods are placed first, each on the node with the most room left.' }),
+        el('p', { text: 'DaemonSet and static pods stay where they are; pods without a controller are deleted and never return; disruption budgets are checked against how many healthy pods they allow to go right now.' }),
+        el('p', { text: 'It is an approximation. Not modelled: inter-pod affinity and anti-affinity, topology spread constraints, volumes bound to a node or zone (local volumes, zonal disks), host ports, extended resources such as GPUs, preemption, and the order in which the real scheduler sees replacement pods. A tight result may still fail; an unsafe one will.' })), { open: false })]),
+    ]);
+  }
+  function simulatorHead(chosen) {
     const run = button(chosen.length ? `Simulate drain of ${chosen.length === 1 ? chosen[0] : plural(chosen.length, 'node')}` : 'Simulate drain', () => { pick.simulated = true; simulate(); draw(); simHost.scrollIntoView({ block: 'nearest' }); }, 'primary compact');
     run.disabled = !chosen.length;
     const clear = button('Clear', () => { pick.nodes.clear(); pick.simulated = false; result = null; draw(); }, 'quiet compact');
@@ -237,32 +287,12 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     const picker = el('select', { class: 'compact-select', 'aria-label': 'Add a node to the simulation' }, el('option', { value: '', text: 'Add a node…' }), model.nodes.filter(n => !pick.nodes.has(n.name)).map(n => el('option', { value: n.name, text: n.name })));
     picker.addEventListener('change', () => { if (picker.value) { pick.nodes.add(picker.value); pick.simulated = false; result = null; draw(); } });
     const chips = chosen.map(name => el('span', { class: 'chip cap-pick' }, name, el('button', { type: 'button', class: 'cap-pick-remove', 'aria-label': `Remove ${name} from the simulation`, onclick: () => { pick.nodes.delete(name); pick.simulated = false; result = null; draw(); } }, '×')));
-    const head = el('div', { class: 'panel-heading' }, el('span', { text: 'What if I drain…' }), el('span', { class: 'cap-sim-controls' }, chips, picker, run, clear));
-    const body = el('div', { class: 'panel-body' });
-    simHost.replaceChildren(head, body);
-    if (!result) {
-      body.append(el('p', { class: 'muted cap-sim-intro', text: chosen.length ? 'Press Simulate to see whether the other nodes can take these pods. Nothing is changed in the cluster.' : 'Pick one or more nodes (the checkbox on a node card, or Add a node…) and simulate draining them: Rubban places each evicted pod on the remaining nodes the way the scheduler would, and tells you what would not fit and why. Nothing is changed in the cluster.' }));
-      return;
-    }
-    const verdict = result.verdict;
-    body.append(el('div', { class: `cap-verdict ${verdict.level}`, role: 'status' },
-      el('strong', { class: 'cap-verdict-head', text: verdict.headline }),
-      verdict.lines.length ? el('ul', {}, verdict.lines.map(line => el('li', { text: line }))) : null));
-    body.append(el('div', { class: 'form-actions start cap-sim-actions' }, result.drained.map(name => button(`Drain ${name}…`, () => { const item = nodeItem(name); if (item) drainDialog(selectionFor(item, 'nodes')); }, verdict.level === 'unsafe' ? 'danger compact' : 'compact')),
-      el('span', { class: 'muted', text: verdict.level === 'unsafe' ? 'Opens the real drain. The simulation says it would not go well.' : 'Opens the real drain (cordon, then evict).' })));
-    // Before and after on the nodes that would receive pods.
-    const targets = result.destinations.filter(d => d.incoming.length);
-    if (targets.length) {
-      body.append(el('h3', { class: 'mini-title', text: 'Destination nodes, before → after' }), el('div', { class: 'cap-after' }, targets.map(d => el('div', { class: 'cap-after-row' },
-        el('strong', { class: 'cap-after-name', text: d.name }), el('span', { class: 'muted', text: `+${plural(d.incoming.length, 'pod')}` }),
-        bar({ label: 'CPU', kind: 'cpu', allocatable: d.allocatable.cpu, requested: d.before.cpu, incoming: d.after.cpu - d.before.cpu }),
-        bar({ label: 'Memory', kind: 'memory', allocatable: d.allocatable.memory, requested: d.before.memory, incoming: d.after.memory - d.before.memory }),
-        bar({ label: 'Pods', kind: 'pods', allocatable: d.allocatable.pods, requested: d.before.pods, incoming: d.after.pods - d.before.pods })))));
-    }
-    // Where every pod would go.
-    const rows = [...result.unplaced.map(p => ({ ...p, outcome: 'stuck' })), ...result.placed.map(p => ({ ...p, outcome: 'moves' })), ...result.lost.map(p => ({ ...p, outcome: 'lost' })), ...result.ignored.map(p => ({ ...p, outcome: 'stays' }))];
+    return [el('span', { text: 'What if I drain…' }), el('span', { class: 'cap-sim-controls' }, chips, picker, run, clear)];
+  }
+  // Where every pod would go.
+  function simulatorTable() {
     const outcomeText = row => (row.outcome === 'moves' ? `→ ${row.to}` : row.outcome === 'stuck' ? 'Would not fit' : row.outcome === 'lost' ? 'Deleted, not recreated' : 'Stays on the node');
-    const view2 = table(rows, [
+    return table([], [
       { id: 'pod', title: 'Pod', class: 'name', locked: true, render: row => el('span', { class: 'cap-pod-cell' }, el('i', { class: 'cap-swatch', style: `--ns:${colorOf(row.namespace)}` }), row.name), sort: row => row.name },
       { id: 'namespace', title: 'Namespace', render: row => row.namespace, sort: row => row.namespace },
       { id: 'cpu', title: 'CPU request', class: 'num', render: row => formatCPU(row.requests.cpu), sort: row => row.requests.cpu },
@@ -270,13 +300,7 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
       { id: 'from', title: 'From', render: row => row.node, sort: row => row.node },
       { id: 'outcome', title: 'Outcome', render: row => badge(outcomeText(row), row.outcome === 'moves' ? 'good' : row.outcome === 'stuck' || row.outcome === 'lost' ? 'bad' : ''), sort: row => ['stuck', 'lost', 'moves', 'stays'].indexOf(row.outcome) },
       { id: 'why', title: 'Why / notes', class: 'wrap', render: row => [row.outcome === 'stuck' ? row.message : row.why || '', row.emptyDir ? 'emptyDir data is lost' : '', row.claims?.length ? `uses PVC ${row.claims.join(', ')}: a volume tied to this node or zone may not move` : ''].filter(Boolean).join(' · ') || '—' },
-    ], row => hooks.showResource(row.pod, 'pods'), { key: row => row.key, stamp: row => `${row.outcome}|${row.to || ''}|${row.message || ''}`, placeholder: 'Filter pods…', searchText: row => `${row.name} ${row.namespace} ${row.to || ''} ${row.outcome}` });
-    body.append(el('h3', { class: 'mini-title', text: `Where each pod would go (${rows.length})` }), view2);
-    if (result.pdbs.length) body.append(el('h3', { class: 'mini-title', text: 'Pod disruption budgets' }), el('ul', { class: 'cap-pdbs' }, result.pdbs.map(p => el('li', {}, badge(p.level === 'ok' ? 'OK' : p.level === 'waits' ? 'Slows the drain' : 'Blocks the drain', p.level === 'ok' ? 'good' : p.level === 'waits' ? 'warn' : 'bad'), ' ', p.text))));
-    body.append(section('How the simulation works', el('div', { class: 'cap-explain' },
-      el('p', { text: 'Each pod on the drained nodes is put back on another node the way the Kubernetes scheduler filters nodes: CPU and memory requests (with init containers, sidecars and pod overhead) against what is left of allocatable, the allocatable pod count, the pod\'s node selector and required node affinity (In, NotIn, Exists, DoesNotExist, Gt, Lt, matchFields), and taints against its tolerations (NoSchedule and NoExecute). Cordoned and not-ready nodes take nothing. Higher-priority and bigger pods are placed first, each on the node with the most room left.' }),
-      el('p', { text: 'DaemonSet and static pods stay where they are; pods without a controller are deleted and never return; disruption budgets are checked against how many healthy pods they allow to go right now.' }),
-      el('p', { text: 'It is an approximation. Not modelled: inter-pod affinity and anti-affinity, topology spread constraints, volumes bound to a node or zone (local volumes, zonal disks), host ports, extended resources such as GPUs, preemption, and the order in which the real scheduler sees replacement pods. A tight result may still fail; an unsafe one will.' })), { open: false }));
+    ], row => hooks.showResource(row.pod, 'pods'), { key: row => row.key, stamp: row => `${row.outcome}|${row.to || ''}|${row.message || ''}|${row.pod.metadata?.resourceVersion}|${colorOf(row.namespace)}`, placeholder: 'Filter pods…', searchText: row => `${row.name} ${row.namespace} ${row.to || ''} ${row.outcome}` });
   }
 
   // ---- Drawing ----------------------------------------------------------------------------------
@@ -324,14 +348,14 @@ export function capacityPage({ liveList, liveBadge, consumeResync, refreshView }
     for (const name of [...pick.nodes]) if (!model.byName.has(name)) pick.nodes.delete(name);
     simulate();
     const focused = document.activeElement?.closest?.('.cap-tile')?.dataset.key;
-    tip.hide();
     summary();
     drawSimulator();
     drawLegend();
     drawCards();
     drawWaiting();
-    if (focused) grid.querySelector(`.cap-tile[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-    notes.replaceChildren(...[...errors.values()].map(message => info(message, 'error')));
+    tip.settle();
+    if (focused && document.activeElement?.dataset?.key !== focused) grid.querySelector(`.cap-tile[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (changed('notes', [...errors.values()])) notes.replaceChildren(...[...errors.values()].map(message => info(message, 'error')));
   }
   // A capacity picture does not need to follow every pod change: at most one redraw a second.
   const REDRAW_MS = 1000;

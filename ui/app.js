@@ -1561,18 +1561,23 @@ async function metricsPage() {
   root.append(el('div', { class: 'section-label' }, el('h2', { text: 'PromQL explorer' }), el('span', { text: 'Runs against the Prometheus shown above' })), panel('', [el('div', { class: 'form-actions start promql-bar' }, query, range, unit, button('Run', run, 'primary compact')), resultHost]));
   // Live samples from metrics.k8s.io, in human-readable units.
   const ctx = pageContext(usage);
-  const nodeRows = el('div');
-  root.append(el('div', { class: 'section-label' }, el('h2', { text: 'Live samples (metrics.k8s.io)' }), el('span', { text: 'Refreshed every 15 seconds' })), nodeRows);
+  const samplesNote = el('div');
+  // One table for as long as the page is open: its filter, sorting and scroll position stay with each refresh.
+  const samplesTable = table([], [
+    { id: 'name', title: 'Name', class: 'name', locked: true, render: r => r.name, sort: r => r.name }, { id: 'scope', title: 'Type', render: r => r.scope, sort: r => r.scope },
+    { id: 'namespace', title: 'Namespace', render: r => r.namespace || '—', sort: r => r.namespace },
+    { id: 'cpu', title: 'CPU', class: 'num', render: r => formatCPU(r.cpu), sort: r => r.cpu, sortDesc: true }, { id: 'memory', title: 'Memory', class: 'num', render: r => formatBytes(r.memory), sort: r => r.memory, sortDesc: true },
+    { id: 'containers', title: 'Containers', class: 'wrap', render: r => (r.containers ? [...r.containers].map(([n, c]) => `${n}: ${formatCPU(c.cpu)} · ${formatBytes(c.memory)}`).join('  |  ') : '—') },
+    { id: 'sampled', title: 'Sampled', render: r => age(r.timestamp) },
+  ], r => (r.scope === 'Node' ? showResource({ kind: 'Node', metadata: { name: r.name } }, 'nodes') : showResource({ kind: 'Pod', metadata: { name: r.name, namespace: r.namespace } }, 'pods')), { id: 'metrics:samples', key: r => r.metadata.uid, stamp: () => String(usage.version), sortBy: 'cpu', sortDesc: true, pending: true, placeholder: 'Filter samples…', searchText: r => `${r.name} ${r.namespace}` });
+  root.append(el('div', { class: 'section-label' }, el('h2', { text: 'Live samples (metrics.k8s.io)' }), el('span', { text: 'Refreshed every 15 seconds' })), samplesNote, samplesTable);
   const renderSamples = () => {
+    samplesNote.replaceChildren(...(usage.available === false ? [info(usage.message || 'metrics.k8s.io is unavailable. Install metrics-server to see live usage.')] : []));
+    samplesTable.classList.toggle('hidden', usage.available === false);
+    if (!usage.available) return; // null: the first answer is on its way
     const rows = [...usage.nodes].map(([name, sample]) => ({ name, scope: 'Node', namespace: '', ...sample, metadata: { uid: `node:${name}`, name } }))
       .concat([...usage.pods].map(([key, sample]) => { const [namespace, name] = key.split('/'); return { name, namespace, scope: 'Pod', ...sample, metadata: { uid: `pod:${key}`, name, namespace } }; }));
-    nodeRows.replaceChildren(usage.available === false ? info(usage.message || 'metrics.k8s.io is unavailable. Install metrics-server to see live usage.') : table(rows, [
-      { id: 'name', title: 'Name', class: 'name', locked: true, render: r => r.name, sort: r => r.name }, { id: 'scope', title: 'Type', render: r => r.scope, sort: r => r.scope },
-      { id: 'namespace', title: 'Namespace', render: r => r.namespace || '—', sort: r => r.namespace },
-      { id: 'cpu', title: 'CPU', class: 'num', render: r => formatCPU(r.cpu), sort: r => r.cpu, sortDesc: true }, { id: 'memory', title: 'Memory', class: 'num', render: r => formatBytes(r.memory), sort: r => r.memory, sortDesc: true },
-      { id: 'containers', title: 'Containers', class: 'wrap', render: r => (r.containers ? [...r.containers].map(([n, c]) => `${n}: ${formatCPU(c.cpu)} · ${formatBytes(c.memory)}`).join('  |  ') : '—') },
-      { id: 'sampled', title: 'Sampled', render: r => age(r.timestamp) },
-    ], r => (r.scope === 'Node' ? showResource({ kind: 'Node', metadata: { name: r.name } }, 'nodes') : showResource({ kind: 'Pod', metadata: { name: r.name, namespace: r.namespace } }, 'pods')), { id: 'metrics:samples', key: r => r.metadata.uid, stamp: () => String(usage.version), sortBy: 'cpu', sortDesc: true, placeholder: 'Filter samples…', searchText: r => `${r.name} ${r.namespace}` }));
+    samplesTable.update(rows);
   };
   renderSamples();
   usage.onChange(renderSamples, state.pageAbort.signal);

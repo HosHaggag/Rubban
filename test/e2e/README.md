@@ -42,8 +42,9 @@ dark theme:
   answers it, and every query goes through the API server's service proxy (`--no-prometheus` skips it);
 - Rightsizing's Apply… on a Deployment whose image and replicas moved since its last `kubectl apply`: the
   review shows, and Apply changes, its CPU and memory only;
-- live data arriving while somebody reads, selects and clicks: a Timeline row, the text selected in it
-  and a slow click on it survive the redraws;
+- live data arriving while somebody reads, selects, clicks and types: a Timeline row, the text selected
+  in it and a slow click on it survive the redraws, and so do a filter typed in Capacity's drain
+  simulator or over the live samples of Metrics, and an opened section;
 - a start with the Timeline in front, drawn before the cluster's CRDs are known: its Argo CD entries are
   there without Refresh;
 - the same cluster misbehaving (`/_fakeapi/faults`): for error statuses with the watches dropped into

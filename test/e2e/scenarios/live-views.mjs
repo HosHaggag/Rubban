@@ -1,5 +1,6 @@
 // Live data arrives while somebody reads, selects, clicks and types: what they are in the middle of
 // stays. The fake cluster changes five pods a second, so each of these views is drawn again meanwhile.
+// Timeline, Capacity and Metrics.
 import { sleep } from '../cdp.mjs';
 import { drive } from '../drive.mjs';
 
@@ -25,6 +26,27 @@ async function run(page) {
   check('Timeline: a slow click opens its row', opened && !at.open, 'the row did not open');
   await sleep(2500);
   check('Timeline: the opened row stays open, with the keyboard in it', await page.eval(`document.activeElement?.id === ${JSON.stringify(at.id)} && !!document.querySelector('.tl-detail')`), await page.eval(`document.activeElement?.outerHTML.slice(0, 120)`));
+
+  // ---- Capacity: a filter typed in the drain simulator, and its opened explanation ----
+  await ui.openView('Capacity');
+  await page.waitFor('.cap-node', { timeout: 30000 });
+  await page.eval(`document.querySelector('.cap-node input[type=checkbox]').click()`);
+  await ui.click('.cap-sim button', /^Simulate drain/);
+  const simulator = '.cap-sim input[placeholder="Filter pods…"]';
+  await page.type(simulator, 'app-1', { clear: true });
+  await page.eval(`[...document.querySelectorAll('.cap-sim details')].at(-1).open = true`);
+  await sleep(4000);
+  const sim = await page.eval(`(() => { const input = document.querySelector('${simulator}'); return { filter: input?.value, focused: !!input && document.activeElement === input, open: [...document.querySelectorAll('.cap-sim details')].at(-1)?.open }; })()`);
+  check('Capacity: the simulator keeps its filter, the focus and the opened explanation', sim.filter === 'app-1' && sim.focused && sim.open, JSON.stringify(sim));
+
+  // ---- Metrics: a filter typed over the live samples, with the next samples arriving ----
+  await ui.openView('Metrics & monitoring');
+  const samples = 'input[placeholder="Filter samples…"]';
+  await page.type(samples, 'app-11', { clear: true });
+  await page.eval(`import('/kit.js').then(({ hooks }) => hooks.usage.refresh())`);
+  await sleep(500);
+  const typed = await page.eval(`(() => { const input = document.querySelector('${samples}'); return { filter: input.value, focused: document.activeElement === input, count: input.closest('.table-panel').querySelector('.table-count').textContent }; })()`);
+  check('Metrics: the live samples keep their filter', typed.filter === 'app-11' && typed.focused && / of /.test(typed.count), JSON.stringify(typed));
   return { failures, done };
 }
 
