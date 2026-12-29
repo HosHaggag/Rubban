@@ -4,6 +4,7 @@ import { state, hooks, el, button, badge, info, loading, get, post, table, dl, l
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, selectorText, formatDuration, certificateSummary } from './format.js';
 import { meter } from './charts.js';
 import { containerState, nodeRoles, nodeCondition, hpaMetrics, quotaUsage, ingressRules, externalIPs, isDefaultClass, crdStorageVersion, cronNext, controllerOf, involved, kindColumns, pageContext, jsonPath, volumeCell, certCell } from './kinds.js';
+import { trueWhenHealthy } from './kinds-core.js';
 import { rowMenu, forwardDialog, logsFor, shell, rollback, setDefaultClass, kubeconfigDialog, openExternal } from './ops.js';
 import { muted, refLink, kindRef, metaSection, conditionsList, tolerationsTable, simpleTable, jsonBlock, affinitySummary, consumption, podsSection, metricsView } from './detail-common.js';
 import { podQueries, namespaceQueries, nodeQueries, pvcQueries, ingressQueries, podPattern } from './promql.js';
@@ -354,7 +355,7 @@ function nodeOverview(selected) {
     ])),
     section('Capacity', simpleTable(resources, [['Resource', key => key], ['Capacity', key => quantityText(key, capacity[key])], ['Allocatable', key => quantityText(key, allocatable[key])]])),
     node.spec?.taints?.length ? section(`Taints (${node.spec.taints.length})`, simpleTable(node.spec.taints, [['Key', t => t.key], ['Value', t => t.value || '—'], ['Effect', t => t.effect], ['Added', t => (t.timeAdded ? `${age(t.timeAdded)} ago` : '—')]])) : '',
-    section('Conditions', conditionsList(status.conditions), { open: false }),
+    section('Conditions', conditionsList(status.conditions, type => !trueWhenHealthy(type)), { open: false }),
     podsSection(selected, { namespace: '*', fieldSelector: `spec.nodeName=${node.metadata.name}` }, { summaryInto: usageHost, onSummary: (summary, pods) => {
       const measured = hooks.usage?.node(node.metadata.name);
       const active = pods.filter(p => !['Succeeded', 'Failed'].includes(p.status?.phase)).length;

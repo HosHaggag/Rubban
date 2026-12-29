@@ -6,7 +6,8 @@ import { installFakeBrowser } from './fake-dom.mjs';
 
 installFakeBrowser();
 const { state } = await import('./kit.js');
-const { prometheusProvider } = await import('./detail-common.js');
+const { prometheusProvider, conditionsList } = await import('./detail-common.js');
+const { trueWhenHealthy } = await import('./kinds-core.js');
 
 const found = { provider: { namespace: 'monitoring', service: 'prometheus-operated', port: 9090 } };
 // fetch as a browser does it: a request waits for its answer, and ends when its signal is aborted.
@@ -41,4 +42,22 @@ test('a request that got no answer is made again; a cluster without a Prometheus
   assert.equal((await none).error, 'No Prometheus was found in this cluster.');
   assert.equal((await prometheusProvider('none')).provider, null);
   assert.equal(asked.length, 1);
+});
+
+// The Conditions list of the details: which conditions are green and which are red.
+const tones = (conditions, ...rest) => {
+  const list = conditionsList(Object.entries(conditions).map(([type, status]) => ({ type, status })), ...rest);
+  return Object.fromEntries([...list.walk()].filter(node => /^badge /.test(node.className)).map(node => [[node.textContent, ...[...node.walk()].map(part => part.textContent)].join(''), node.className.split(' ')[1]]));
+};
+
+test("a node's conditions: what node-problem-detector reports is green while False, a pressure red while True", () => {
+  const node = conditions => tones(conditions, type => !trueWhenHealthy(type));
+  assert.deepEqual(node({ Ready: 'True', KernelReady: 'True', EtcdIsVoter: 'True', MemoryPressure: 'False', KernelDeadlock: 'False', FrequentContainerdRestart: 'False' }),
+    { Ready: 'good', KernelReady: 'good', EtcdIsVoter: 'good', MemoryPressure: 'good', KernelDeadlock: 'good', FrequentContainerdRestart: 'good' });
+  assert.deepEqual(node({ Ready: 'False', KernelReady: 'False', DiskPressure: 'True', KernelDeadlock: 'True', NetworkUnavailable: 'Unknown' }),
+    { Ready: 'bad', KernelReady: 'bad', DiskPressure: 'bad', KernelDeadlock: 'bad', NetworkUnavailable: 'warn' });
+});
+
+test('conditions of other kinds are green while True unless their name says otherwise', () => {
+  assert.deepEqual(tones({ Available: 'True', Progressing: 'False', ReplicaFailure: 'True', ScalingLimited: 'False' }), { Available: 'good', Progressing: 'bad', ReplicaFailure: 'bad', ScalingLimited: 'good' });
 });

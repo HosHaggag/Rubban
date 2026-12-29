@@ -41,11 +41,13 @@ export function metaSection(selected) {
   ]);
 }
 
-export function conditionsList(conditions = []) {
+// Some condition types are problems when True (MemoryPressure, ScalingLimited, …): known by name, or by
+// `isNegative` where the caller knows them better.
+const NEGATIVE = /Pressure|Unavailable|Failed|Stalled|ReplicaFailure|ScalingLimited|LowConfidence|NoPodsMatched|Degraded|Terminating/;
+export function conditionsList(conditions = [], isNegative = type => NEGATIVE.test(type)) {
   if (!conditions.length) return muted('No conditions reported.');
   return el('div', { class: 'condition-rows' }, conditions.map(condition => {
-    // Some condition types are problems when True (MemoryPressure, ScalingLimited, …).
-    const negative = /Pressure|Unavailable|Failed|Stalled|ReplicaFailure|ScalingLimited|LowConfidence|NoPodsMatched|Degraded|Terminating/.test(condition.type);
+    const negative = isNegative(condition.type);
     const good = condition.status === 'True' ? !negative : condition.status === 'False' && negative;
     return el('div', { class: 'condition-row' },
       badge(condition.type, good ? 'good' : condition.status === 'Unknown' ? 'warn' : 'bad'),
