@@ -17,8 +17,8 @@ import (
 	"github.com/HosHaggag/rubban/internal/server/servertest"
 )
 
-// addPod stores a running pod with one container; owner is the workload it belongs to, as "Kind/name".
-func addPod(api *livetest.Server, namespace, name string, l labels, owner string, ready bool, containers ...kobj.Obj) {
+// addPod stores a running pod and returns it; owner is the workload it belongs to, as "Kind/name".
+func addPod(api *livetest.Server, namespace, name string, l labels, owner string, ready bool, containers ...kobj.Obj) livetest.Object {
 	kind, ownerName, _ := strings.Cut(owner, "/")
 	labelled := livetest.Object{}
 	for k, v := range l {
@@ -32,7 +32,7 @@ func addPod(api *livetest.Server, namespace, name string, l labels, owner string
 	for _, c := range containers {
 		list = append(list, c)
 	}
-	api.Put("ADDED", livetest.Object{"kind": "Pod",
+	return api.Put("ADDED", livetest.Object{"kind": "Pod",
 		"metadata": livetest.Object{"name": name, "namespace": namespace, "labels": labelled, "ownerReferences": []any{livetest.Object{"kind": kind, "name": ownerName, "controller": true}}},
 		"spec":     livetest.Object{"containers": list},
 		"status":   livetest.Object{"phase": "Running", "conditions": []any{livetest.Object{"type": "Ready", "status": status}}}})
@@ -165,6 +165,39 @@ func TestAPrometheusUnderAPathOfItsOwn(t *testing.T) {
 		if got := servedUnder(kobj.Obj{"livenessProbe": kobj.Obj{"httpGet": kobj.Obj{"path": path}}}); got != want {
 			t.Errorf("a health check on %q: %q, want %q", path, got, want)
 		}
+	}
+}
+
+// The Grafana Operator puts no label of Grafana's own on what it makes, only managed-by.
+func TestAGrafanaOfTheOperatorBesideOneOfTheChart(t *testing.T) {
+	api := cluster(t)
+	chart := labels{"app.kubernetes.io/name": "grafana", "app.kubernetes.io/instance": "stack"}
+	addService(api, svc("monitoring", "stack-grafana", chart, chart, "http-web:80:3000"))
+	operator := labels{"app.kubernetes.io/managed-by": "grafana-operator"}
+	addService(api, svc("shop", "boards-service", operator, labels{"app": "boards"}, "grafana:3000"))
+	addService(api, svc("shop", "headless boards-alerting", operator, labels{"app": "boards"}, "grafana-alert:9094"))
+	both := labels{"app.kubernetes.io/managed-by": "grafana-operator", "app.kubernetes.io/name": "grafana"} // labels of the Grafana object are passed on
+	addService(api, svc("team", "labelled-service", both, labels{"app": "labelled"}, "grafana:3000"))
+	addPod(api, "shop", "boards-deployment-0", labels{"app": "boards"}, "ReplicaSet/boards-deployment-1", true, kobj.Obj{"name": "grafana", "ports": []any{kobj.Obj{"name": "grafana-http", "containerPort": 3000}},
+		"env": []any{fromSecret("GF_SECURITY_ADMIN_USER", "boards-admin-credentials", "GF_SECURITY_ADMIN_USER"), fromSecret("GF_SECURITY_ADMIN_PASSWORD", "boards-admin-credentials", "GF_SECURITY_ADMIN_PASSWORD")}})
+	f := servertest.NewLive(t, api, nil)
+	var got []string
+	for _, item := range f.Get("/api/addons/consoles?context=dev&addon=grafana&console=grafana").Value["items"].([]any) {
+		one := item.(map[string]any)
+		got = append(got, fmt.Sprintf("%v:%v %v", one["id"], one["port"], kobj.ObjOf(one["login"])["password"]))
+	}
+	want := []string{"monitoring/stack-grafana:80 Secret stack-grafana › admin-password", "shop/boards-service:3000 Secret boards-admin-credentials › GF_SECURITY_ADMIN_PASSWORD",
+		"team/labelled-service:3000 Secret labelled-service › admin-password"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("\n got %q\nwant %q", got, want)
+	}
+	if api.Count(func(r string) bool {
+		return strings.HasPrefix(r, "/api/v1/services?") && !strings.Contains(r, "labelSelector=")
+	}) != 0 {
+		t.Errorf("all Services were asked for: %v", api.Requests())
+	}
+	if found := kobj.ObjOf(kobj.ObjOf(f.Get("/api/addons?context=dev").Value["found"])["grafana"]); asJSON(found["namespaces"]) != `["monitoring","shop","team"]` || asJSON(found["consoles"]) != `{"grafana":3}` {
+		t.Errorf("%s", asJSON(found))
 	}
 }
 

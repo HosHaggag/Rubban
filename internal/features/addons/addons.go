@@ -11,6 +11,7 @@ package addons
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,6 +94,7 @@ func (r Resource) ID() string {
 type Console struct {
 	ID, Title string
 	Service   ServiceMatch
+	Also      []ServiceMatch      // other Services with the same page: a product's operator names them otherwise than its chart
 	Scheme    string              // "http", "https" or "" (see schemeOf)
 	Path      string              // where to start, "" means "/"
 	Opens     string              // opensInside or opensInBrowser
@@ -106,6 +108,25 @@ const (
 	opensInside    = "inside"  // in Rubban's window, behind the console proxy
 	opensInBrowser = "browser" // in the system browser, through a plain port forward
 )
+
+// services are the matches of the console, any one of which is enough.
+func (c *Console) services() []ServiceMatch { return append([]ServiceMatch{c.Service}, c.Also...) }
+
+// selectors are the label selectors the console's Services are asked for with: one for each set of
+// labels its matches name, and only "", which is all of them, when a match names none.
+func (c *Console) selectors() []string {
+	var out []string
+	for _, m := range c.services() {
+		selector := m.selector()
+		if selector == "" {
+			return []string{""}
+		}
+		if !slices.Contains(out, selector) {
+			out = append(out, selector)
+		}
+	}
+	return out
+}
 
 // path is where the console starts.
 func (c *Console) path() string {
@@ -194,8 +215,10 @@ func init() {
 			add(s.PortName)
 		}
 		for _, c := range a.Consoles {
-			add(c.Service.Name)
-			add(c.Service.PortName)
+			for _, s := range c.services() {
+				add(s.Name)
+				add(s.PortName)
+			}
 		}
 	}
 }

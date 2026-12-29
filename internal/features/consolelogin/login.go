@@ -20,11 +20,13 @@ type Login struct {
 	Form             forwards.LoginForm
 }
 
-// SecretLogin is a Secret a product keeps its login in. Name may hold {service}, the name of the
-// console's Service, and {instance}, its app.kubernetes.io/instance label.
+// SecretLogin is a Secret a product keeps its login in, by its name or by the volume of the pod it is
+// mounted as. Name may hold {service}, the name of the console's Service, and {instance}, its
+// app.kubernetes.io/instance label.
 type SecretLogin struct {
-	Name, UserKey, PassKey string
-	User                   string // the user name when the Secret holds only a password
+	Name, Volume     string
+	UserKey, PassKey string
+	User             string // the user name when the Secret holds only a password
 }
 
 // Target is the console whose login is looked for: its Service, and the pod and container behind it
@@ -99,7 +101,10 @@ func (l *Login) places(t Target) []place {
 			continue
 		}
 		name := strings.NewReplacer("{service}", service, "{instance}", instance).Replace(s.Name)
-		if seen[name] {
+		if s.Volume != "" {
+			name = secretOfVolume(t.Pod, s.Volume)
+		}
+		if name == "" || seen[name] {
 			continue
 		}
 		seen[name] = true
@@ -110,6 +115,16 @@ func (l *Login) places(t Target) []place {
 		out = append(out, place{user: user, password: &Source{Type: "secret", Secret: name, Key: s.PassKey}})
 	}
 	return out
+}
+
+// secretOfVolume is the Secret a volume of the pod holds, "" when there is none of that name.
+func secretOfVolume(pod kobj.Obj, name string) string {
+	for _, item := range kobj.ListOf(kobj.ObjOf(pod["spec"])["volumes"]) {
+		if volume := kobj.ObjOf(item); volume["name"] == name {
+			return kobj.StrOf(kobj.ObjOf(volume["secret"])["secretName"])
+		}
+	}
+	return ""
 }
 
 // Where says where the login is expected, reading nothing. It is nil when no place is known.

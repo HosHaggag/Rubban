@@ -179,6 +179,52 @@ func TestTheSeaweedPageShowsComponentsAddressesAndHealth(t *testing.T) {
 	}
 }
 
+// The operator (a Seaweed of seaweed.seaweedfs.com) labels everything as the chart does and names the
+// ports otherwise; the admin login is in the Secret the Seaweed names.
+func TestAnInstallationMadeByTheOperator(t *testing.T) {
+	api := cluster(t)
+	part := func(component string) labels {
+		return labels{"app.kubernetes.io/name": "seaweedfs", "app.kubernetes.io/instance": "store", "app.kubernetes.io/managed-by": "seaweedfs-operator", "app.kubernetes.io/component": component}
+	}
+	for _, name := range []string{"master", "volume", "filer", "admin"} {
+		add(api, "StatefulSet", "files", "store-"+name, part(name), kobj.Obj{"spec": kobj.Obj{"replicas": 1}, "status": kobj.Obj{"readyReplicas": 1}})
+	}
+	for name, ports := range map[string][]string{"master": {"master-http:9333", "master-grpc:19333"}, "filer": {"filer-http:8888", "filer-grpc:18888", "filer-s3:8333"}, "admin": {"admin-http:23646", "admin-grpc:33646"}} {
+		addService(api, svc("files", "store-"+name, part(name), part(name), ports...))
+		addService(api, svc("files", "headless store-"+name+"-peer", part(name), part(name), ports...))
+	}
+	addService(api, svc("files", "store-s3", part("s3"), part("s3"), "s3-https:8443"))
+	addService(api, svc("other", "search-master", labels{"app.kubernetes.io/component": "master"}, nil, "master-http:9333")) // another product's
+	addPod(api, "files", "store-master-0", part("master"), "StatefulSet/store-master", true, kobj.Obj{"name": "master", "ports": []any{kobj.Obj{"containerPort": 9333, "name": "master-http"}, kobj.Obj{"containerPort": 5555, "name": "master-metrics"}}})
+	api.ServePod("files", "store-master-0", 5555, masterPage(1, 0, 0))
+	pod := addPod(api, "files", "store-admin-0", part("admin"), "StatefulSet/store-admin", true, kobj.Obj{"name": "admin", "ports": []any{kobj.Obj{"containerPort": 23646, "name": "admin-http"}}})
+	pod["spec"].(livetest.Object)["volumes"] = []any{livetest.Object{"name": "admin-credentials", "secret": livetest.Object{"secretName": "chosen-login"}}}
+	addSecret(api, "files", "chosen-login", labels{"adminUser": "root", "adminPassword": "hunter2"})
+	f := servertest.NewLive(t, api, nil)
+
+	got := seaweed(t, f, "")
+	if len(got) != 1 || len(got[0]["components"].([]any)) != 4 || kobj.ObjOf(got[0]["health"])["leader"] != "store-master-0" {
+		t.Fatalf("%s", asJSON(got))
+	}
+	if addresses := asJSON(got[0]["endpoints"]); addresses != `[{"address":"http://store-filer.files:8333","what":"S3"},{"address":"https://store-s3.files:8443","what":"S3 with TLS"},{"address":"http://store-filer.files:8888","what":"Filer"},{"address":"store-master.files:9333","what":"Master"}]` {
+		t.Errorf("%s", addresses)
+	}
+	for console, want := range map[string]string{"master": "files/store-master:9333", "admin": "files/store-admin:23646"} {
+		items := f.Get("/api/addons/consoles?context=dev&addon=seaweedfs&console=" + console).Value["items"].([]any)
+		if len(items) != 1 {
+			t.Errorf("%s: %s", console, asJSON(items))
+			continue
+		}
+		if one := items[0].(map[string]any); fmt.Sprintf("%v:%v", one["id"], one["port"]) != want {
+			t.Errorf("%s: %s", console, asJSON(one))
+		}
+	}
+	login := f.Post("/api/addons/console/credentials", map[string]any{"context": "dev", "addon": "seaweedfs", "console": "admin", "namespace": "files", "service": "store-admin"})
+	if login.Status != 200 || login.Value["username"] != "root" || login.Value["password"] != "hunter2" || asJSON(login.Value["source"]) != `{"password":"Secret chosen-login › adminPassword","username":"Secret chosen-login › adminUser"}` {
+		t.Errorf("%d %s", login.Status, login.Raw)
+	}
+}
+
 func TestWhatThePodsDoNotSayIsNotAZero(t *testing.T) {
 	old := seaweedPodTimeout
 	seaweedPodTimeout = 100 * time.Millisecond

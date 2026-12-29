@@ -428,8 +428,13 @@ func (w workload) version() string {
 
 // endpoint is a Service as the console sees it, when it serves the console at all.
 func (c *Console) endpoint(service kobj.Obj) (e consolelogin.Endpoint, targetPort any, ok bool) {
-	port, ok := c.Service.matches(service)
-	if !ok || port == nil {
+	var port kobj.Obj
+	for _, m := range c.services() {
+		if port, ok = m.matches(service); ok {
+			break
+		}
+	}
+	if port == nil {
 		return e, nil, false
 	}
 	e = consolelogin.Endpoint{Service: service, PortName: kobj.StrOf(port["name"]), Scheme: c.Scheme}

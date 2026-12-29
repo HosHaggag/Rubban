@@ -49,14 +49,19 @@ type instance struct {
 
 // instances lists the consoles of one kind in a namespace, or in all of them ("*").
 func (c *Console) instances(ctx context.Context, b consoleReader, kubeContext, namespace string) ([]instance, error) {
-	list, err := b.ListObjects(ctx, kubeContext, "services", namespace, server.ListOptions{LabelSelector: c.Service.selector()})
-	if err != nil {
-		return nil, err
-	}
 	var services []kobj.Obj
-	for _, item := range kobj.ListOf(list["items"]) {
-		if s := kobj.ObjOf(item); s != nil {
-			services = append(services, s)
+	seen := map[string]bool{} // a Service can have the labels of two selectors
+	for _, selector := range c.selectors() {
+		list, err := b.ListObjects(ctx, kubeContext, "services", namespace, server.ListOptions{LabelSelector: selector})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range kobj.ListOf(list["items"]) {
+			s := kobj.ObjOf(item)
+			meta := kobj.ObjOf(s["metadata"])
+			if id := kobj.StrOf(meta["namespace"]) + "/" + kobj.StrOf(meta["name"]); s != nil && !seen[id] {
+				seen[id], services = true, append(services, s)
+			}
 		}
 	}
 	endpoints := c.endpoints(services)

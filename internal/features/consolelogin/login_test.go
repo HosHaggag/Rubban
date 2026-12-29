@@ -66,6 +66,33 @@ func TestALoginIsLookedForInTheEnvironmentThenInTheProductsSecrets(t *testing.T)
 	}
 }
 
+func TestALoginInASecretThatIsMountedAsAVolume(t *testing.T) {
+	login := &Login{Secrets: []SecretLogin{{Volume: "credentials", UserKey: "user", PassKey: "pass"}, {Name: "{service}", UserKey: "user", PassKey: "pass"}}}
+	pod := func(volumes ...any) kobj.Obj { return kobj.Obj{"spec": kobj.Obj{"volumes": volumes}} }
+	data := kobj.Obj{"name": "data", "emptyDir": kobj.Obj{}}
+	for name, c := range map[string]struct {
+		pod  kobj.Obj
+		want string
+	}{
+		"the Secret the volume names":   {pod(data, kobj.Obj{"name": "credentials", "secret": kobj.Obj{"secretName": "chosen"}}), "Secret chosen › pass"},
+		"a pod without the volume":      {pod(data), "Secret app › pass"},
+		"a volume that holds no Secret": {pod(kobj.Obj{"name": "credentials", "configMap": kobj.Obj{"name": "chosen"}}), "Secret app › pass"},
+		"no pod behind the Service":     {nil, "Secret app › pass"},
+	} {
+		at := target("shop", nil)
+		at.Pod = c.pod
+		if got := login.Where(at); got == nil || got.Password != c.want {
+			t.Errorf("%s: %+v, want %s", name, got, c.want)
+		}
+	}
+	at := target("shop", nil)
+	at.Pod = pod(kobj.Obj{"name": "credentials", "secret": kobj.Obj{"secretName": "chosen"}})
+	b := &fakeCluster{secrets: map[string]map[string]string{"chosen": {"user": "ann", "pass": "x"}, "app": {"user": "bob", "pass": "y"}}}
+	if got, err := login.Read(context.Background(), b, "dev", at); err != nil || got.Username != "ann" || got.Password != "x" {
+		t.Errorf("%+v %v", got, err)
+	}
+}
+
 // denied refuses every Secret the way kubectl reports it.
 type denied struct{ err error }
 

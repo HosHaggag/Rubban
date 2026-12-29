@@ -132,13 +132,16 @@ var Catalog = []Addon{
 			"seaweedbackups", "Backups", "seaweedrestores", "Restores", "adminscripts", "Admin Scripts", "seaweedcsidrivers", "CSI Drivers"),
 		Consoles: []Console{
 			{ID: "admin", Title: "Admin dashboard", Opens: opensInside,
-				// https://github.com/seaweedfs/seaweedfs/blob/master/k8s/charts/seaweedfs/templates/admin/admin-service.yaml
-				Service: ServiceMatch{Labels: map[string]string{"app.kubernetes.io/name": "seaweedfs", "app.kubernetes.io/component": "admin"}, PortName: "http"},
-				// The variables and the Secret: …/k8s/charts/seaweedfs/templates/admin/admin-statefulset.yaml and admin-secret.yaml.
+				// https://github.com/seaweedfs/seaweedfs/blob/master/k8s/charts/seaweedfs/templates/admin/admin-service.yaml, and as the operator
+				// makes it https://github.com/seaweedfs/seaweedfs-operator/blob/master/internal/controller/controller_admin_service.go (admin-http)
+				Service: ServiceMatch{Labels: map[string]string{"app.kubernetes.io/name": "seaweedfs", "app.kubernetes.io/component": "admin"}, PortName: "http|admin-http"},
+				// The variables and the Secret: …/k8s/charts/seaweedfs/templates/admin/admin-statefulset.yaml and admin-secret.yaml; the
+				// operator mounts the Secret its Seaweed names (…/controller_admin_statefulset.go).
 				// The form, its error box and the logout link: …/weed/admin/view/layout/layout.templ.
 				Login: &consolelogin.Login{
 					UserEnv: []string{"WEED_ADMIN_USER"}, PassEnv: []string{"WEED_ADMIN_PASSWORD"}, User: "admin",
 					Secrets: []consolelogin.SecretLogin{
+						{Volume: "admin-credentials", UserKey: "adminUser", PassKey: "adminPassword"},
 						{Name: "{service}-secret", UserKey: "adminUser", PassKey: "adminPassword"},
 						{Name: "{instance}-admin-secret", UserKey: "adminUser", PassKey: "adminPassword"},
 					},
@@ -146,6 +149,7 @@ var Catalog = []Addon{
 				}},
 			{ID: "master", Title: "Master status", Opens: opensInside, ReadOnly: true,
 				Service: ServiceMatch{PortName: "swfs-master"},
+				Also:    []ServiceMatch{{Labels: map[string]string{"app.kubernetes.io/name": "seaweedfs", "app.kubernetes.io/component": "master"}, PortName: "master-http"}}, // the operator's
 				// The routes that only read, from weed/server/master_server.go, weed/command/master.go and
 				// weed/server/common.go. The same port takes /vol/grow, /vol/vacuum, /col/delete and /submit
 				// without a sign-in, some of them by GET, so nothing else is passed on.
@@ -237,16 +241,20 @@ var Catalog = []Addon{
 		Detect: Detect{
 			Groups:    []string{"grafana.integreatly.org"},
 			Workloads: []WorkloadMatch{{Labels: map[string]string{"app.kubernetes.io/name": "grafana"}}},
-			Services:  []ServiceMatch{{Labels: map[string]string{"app.kubernetes.io/name": "grafana"}}},
+			Services: []ServiceMatch{{Labels: map[string]string{"app.kubernetes.io/name": "grafana"}},
+				{Labels: map[string]string{"app.kubernetes.io/managed-by": "grafana-operator"}, PortName: "grafana"}},
 		},
 		Resources: kinds("grafana.integreatly.org", "grafanas", "Grafanas", "grafanadashboards", "Dashboards", "grafanadatasources", "Data Sources", "grafanafolders", "Folders",
 			"grafanaalertrulegroups", "Alert Rule Groups", "grafanacontactpoints", "Contact Points", "grafananotificationpolicies", "Notification Policies", "grafanamutetimings", "Mute Timings"),
 		Consoles: []Console{{ID: "grafana", Title: "Grafana", Opens: opensInside,
 			// https://github.com/grafana-community/helm-charts/blob/main/charts/grafana/values.yaml (port name "service"; "http-web" in kube-prometheus-stack)
-			Service: ServiceMatch{Labels: map[string]string{"app.kubernetes.io/name": "grafana"}, PortName: "service|http-web|http|grafana"},
+			Service: ServiceMatch{Labels: map[string]string{"app.kubernetes.io/name": "grafana"}, PortName: "service|http-web|http"},
+			// The operator's, which has no label of its own but the operator's: https://github.com/grafana/grafana-operator/tree/master/controllers
+			// (resources/resources.go and labels.go, config/operator_constants.go)
+			Also: []ServiceMatch{{Labels: map[string]string{"app.kubernetes.io/managed-by": "grafana-operator"}, PortName: "grafana"}},
 			// The variables and the Secret: …/charts/grafana/templates/_pod.tpl. The form is react-hook-form with the
 			// fields user and password (public/app/core/components/Login/LoginForm.tsx), and the picture with the text
-			// "User avatar" is drawn for a signed-in user only (…/AppChrome/TopBar/ProfileButton.tsx, 10.4 to 12.3).
+			// "User avatar" is drawn for a signed-in user only (…/AppChrome/TopBar/ProfileButton.tsx, 10.4 to 13.4).
 			Login: &consolelogin.Login{
 				UserEnv: []string{"GF_SECURITY_ADMIN_USER"}, PassEnv: []string{"GF_SECURITY_ADMIN_PASSWORD"}, User: "admin",
 				Secrets: []consolelogin.SecretLogin{{Name: "{service}", UserKey: "admin-user", PassKey: "admin-password"}},

@@ -102,9 +102,11 @@ func TestTheCatalogIsConsistent(t *testing.T) {
 				t.Errorf("%s: %+v", where, c)
 			}
 			consoles[c.ID] = true
-			checkService(t, where, c.Service)
-			if c.Service.Port == 0 && c.Service.PortName == "" {
-				t.Errorf("%s: no port says where the console is", where)
+			for _, s := range c.services() {
+				checkService(t, where, s)
+				if s.Port == 0 && s.PortName == "" {
+					t.Errorf("%s: no port says where the console is", where)
+				}
 			}
 			if c.Note != "" && !strings.HasSuffix(c.Note, ".") {
 				t.Errorf("%s: the note is a sentence: %q", where, c.Note)
@@ -128,7 +130,7 @@ func TestTheCatalogIsConsistent(t *testing.T) {
 					t.Errorf("%s: a login from nowhere", where)
 				}
 				for _, s := range l.Secrets {
-					if s.Name == "" || s.PassKey == "" || (s.UserKey == "") == (s.User == "") {
+					if (s.Name == "") == (s.Volume == "") || s.PassKey == "" || (s.UserKey == "") == (s.User == "") {
 						t.Errorf("%s: login %+v", where, s)
 					}
 				}

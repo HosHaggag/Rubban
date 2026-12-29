@@ -258,8 +258,12 @@ func componentRow(kind, component string, object kobj.Obj) seaweedComponent {
 // seaweedEndpoints are the addresses programs in the cluster use: S3, the filer and the master.
 func seaweedEndpoints(services []kobj.Obj) []seaweedEndpoint {
 	out := []seaweedEndpoint{}
-	for _, want := range []struct{ what, port, scheme string }{
-		{"S3", "swfs-s3", "http://"}, {"S3 with TLS", "swfs-s3-tls", "https://"}, {"Filer", "swfs-filer", "http://"}, {"Master", "swfs-master", ""},
+	for _, want := range []struct {
+		what, scheme string
+		ports        []string // the chart's name of the port, then the operator's
+	}{
+		{"S3", "http://", []string{"swfs-s3", "s3-http", "filer-s3"}}, {"S3 with TLS", "https://", []string{"swfs-s3-tls", "s3-https"}},
+		{"Filer", "http://", []string{"swfs-filer", "filer-http"}}, {"Master", "", []string{"swfs-master", "master-http"}},
 	} {
 		best, address := -1, ""
 		for _, service := range services {
@@ -275,7 +279,7 @@ func seaweedEndpoints(services []kobj.Obj) []seaweedEndpoint {
 				score++
 			}
 			for _, item := range kobj.ListOf(kobj.ObjOf(service["spec"])["ports"]) {
-				if port := kobj.ObjOf(item); port["name"] == want.port && score > best {
+				if port := kobj.ObjOf(item); slices.Contains(want.ports, kobj.StrOf(port["name"])) && score > best {
 					number, _ := consolelogin.Int(port["port"])
 					best, address = score, fmt.Sprintf("%s%s.%s:%d", want.scheme, name, kobj.StrOf(meta["namespace"]), number)
 				}
