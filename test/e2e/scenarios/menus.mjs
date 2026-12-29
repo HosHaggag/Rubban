@@ -29,7 +29,8 @@ export function menus(page) {
     if (!menu.focus) throw new Error('the keyboard is not in the menu');
     if (at) {
       if (at.x >= menu.left && at.x <= menu.right && at.y >= menu.top && at.y <= menu.bottom) throw new Error(`the menu is under the pointer: ${said}`);
-      const away = menu.tops.map((top, index) => Math.max(0, top - at.y, at.y - menu.bottoms[index]));
+      // Items a low window hides (the menu scrolls) are not beside anything.
+      const away = menu.tops.map((top, index) => (menu.bottoms[index] <= menu.top || top >= menu.bottom ? Infinity : Math.max(0, top - at.y, at.y - Math.min(menu.bottoms[index], menu.bottom))));
       const near = away.indexOf(Math.min(...away));
       if (menu.danger[near] && away[near] < 24) throw new Error(`"${menu.labels[near]}" is ${Math.round(away[near])} px from the pointer: ${said}`);
     }
@@ -107,6 +108,8 @@ async function helper(page) {
   await check('the browser\'s own menu stays in a text field, with Shift and on selected text, and nowhere else', async () => {
     const field = await page.center('#main input.table-search'); same(await native(field), true, 'in a text field'); await page.press('Escape');
     const cell = await middle('#main tbody td.name', name); same(await native(cell, { modifiers: 8 }), true, 'with Shift'); if (await page.eval(LOOK)) throw new Error('Rubban\'s menu opened with Shift');
+    await page.eval(`document.querySelector('#main .page-heading').append(Object.assign(document.createElement('div'), { className: 'xterm', id: 'terminal', textContent: 'a terminal' }))`);
+    same(await native(await page.center('#terminal')), true, 'in a terminal'); await page.eval(`document.querySelector('#terminal').remove()`);
     const title = await page.center('#main h1'); same(await native(title), false, 'on the page title');
     const text = await page.eval(`(() => { const p = document.querySelector('#main .page-heading p'); getSelection().selectAllChildren(p); const box = p.getClientRects()[0]; return { x: box.left + 20, y: box.top + box.height / 2 }; })()`);
     same(await native(text), true, 'on selected text'); await page.eval('getSelection().removeAllRanges()');
@@ -136,6 +139,8 @@ async function place(page) {
   await ui.openView('Service Accounts'); await page.waitFor('#main tbody td.name');
   let name = await first();
   await check('a dialog opened from a row\'s ⋮', async () => { await row(name, '.row-menu'); await page.press('Enter'); await page.waitFor('.popup-menu'); await choose('Kubeconfig'); await page.waitFor('#action-dialog[open]'); await page.press('Escape'); }, `main: menu of ${name}`);
+  await check('a dialog whose row was replaced meanwhile', async () => { await row(name); await page.press('ContextMenu'); await page.waitFor('.popup-menu'); await choose('Kubeconfig'); await page.waitFor('#action-dialog[open]'); await page.eval(`(() => { const old = document.querySelector('#main tbody tr[data-key]'); window.__row = old; old.replaceWith(old.cloneNode(true)); })()`); await page.press('Escape'); }, `main: row ${name}`);
+  await page.eval(`document.querySelector('#main tbody tr[data-key]').replaceWith(window.__row)`);
   await check('details opened from a row\'s menu', async () => { await row(name); await page.press('ContextMenu'); await page.waitFor('.popup-menu'); await choose('Edit'); await ui.drawerShows(name); await page.press('Escape'); }, `main: row ${name}`);
   await ui.openView('Pods'); await page.waitFor('#main tbody td.name'); name = await first();
   await check('an item that opens nothing on the page', async () => { await row(name); await page.press('ContextMenu'); await page.waitFor('.popup-menu'); await choose('Logs'); await page.waitFor('#dock-tabs .dock-tab'); }, `main: row ${name}`);
@@ -198,6 +203,11 @@ async function objects(page, { apiUrl }) {
   await check('a Timeline entry', { view: 'Timeline', sel: '#main .tl-entry .tl-title', text: /./, has: ['Open object', 'Copy title', 'Show only this object'] });
   await check('a Secret has neither Copy YAML nor Compare…', { view: 'Secrets', text: /./, has: ['Copy as kubectl', 'Edit', 'Delete'], hasNot: ['Copy YAML', 'Compare…'] });
   await check('a Deployment: Roll back… opens its revisions', { view: 'Deployments', text: 'checkout', head: 'Deployment checkout', has: [...COMMON, 'Scale', 'Restart', 'Map', 'Roll back…'], then: async () => { await choose('Roll back…'); await is(`[...document.querySelectorAll('#drawer details.detail-section')].find(node => node.querySelector('summary').textContent.startsWith('Revisions'))?.open`, true, 'Revisions'); await page.press('Escape'); } });
+  await check('an annotation', { view: 'Deployments', text: 'checkout', then: async () => {
+    await choose('Open details'); await ui.drawerShows('checkout'); await page.eval(`document.querySelectorAll('#drawer details').forEach(node => { node.open = true; })`);
+    expect(await rightClick('#drawer .annotation-value', /./), ['Copy value']); await choose('Copy value'); await copied(new RegExp(`^${await page.text('#drawer .annotation-value')}`), 'Copy value'); await page.press('Escape');
+  } });
+  await check('Restart, and its card', { text: 'limitrange-refused', then: async () => { await choose('Restart'); expect(await rightClick('.rollout-card .rollout-title', 'limitrange-refused'), ['Logs', 'Details', 'Copy name', 'Stop watching'], ['limitrange-refused']); await choose('Stop watching'); await is(`document.querySelectorAll('.rollout-card').length`, 0, 'the number of cards'); } });
   await check('its Map', { text: 'checkout', then: async () => { await choose('Map'); await is(`document.querySelector('#drawer .detail-tabs .active')?.textContent`, 'Map', 'the tab in its details'); await page.waitFor('#drawer .topo-node'); } });
   await check('a node of the map', { sel: '#drawer .topo-node .topo-name', text: /./, has: ['Open details', 'Copy name', 'Delete'], then: () => page.press('Escape') });
   await page.press('Escape');
@@ -248,6 +258,13 @@ async function objects(page, { apiUrl }) {
   await check('a session in the dock', { view: 'Pods', text: /./, then: async () => { await choose('Logs'); await page.waitFor('#dock-tabs .dock-tab'); expect(await rightClick('#dock-tabs .dock-tab-title', /./), ['Copy title', 'Copy as kubectl', 'Close', 'Close others', 'Close all']); await choose('Close all'); await is(`document.querySelectorAll('#dock-tabs .dock-tab').length`, 0, 'the number of sessions'); } });
   await check('a tab: Close others', { sel: '#tabbar .tab-title', text: 'Overview', has: ['Refresh', 'New tab on this cluster', 'Switch cluster…', 'Copy cluster name', 'Close', 'Close tabs to the right', "Close this cluster's tabs"], hasNot: ['Sign in again'], then: async () => { await choose('Close others'); await heading('Cluster overview'); await is(`document.querySelectorAll('#tabbar .tab').length`, 1, 'the number of tabs'); shown = ''; } });
 
+  await check('a port forward', { view: 'Pods', text: 'billing-mq-server-0', then: async () => {
+    await choose('Port forward'); await page.waitFor('#action-dialog[open] select[name="open"]'); await page.eval(`document.querySelector('#action-dialog select[name="open"]').value = ''`);
+    await page.click('#action-dialog button[type="submit"]'); await ui.until(() => page.text('#action-dialog .form-status'), text => text && text !== 'Working…', { timeout: 15000 }); await page.press('Escape');
+    await open('Port Forwarding'); const menu = await rightClick('#main tbody tr[data-key] td.name', 'billing-mq-server-0');
+    expect(menu, ['Open in browser', 'Open the Pod', 'Restart', 'Copy address', 'Copy local port', 'Stop']); await choose('Open the Pod'); await ui.drawerShows('billing-mq-server-0'); await page.press('Escape');
+    await rightClick('#main tbody tr[data-key] td.name', 'billing-mq-server-0'); await choose('Stop'); await is(`[...document.querySelectorAll('#main tbody tr[data-key] td.name')].filter(cell => cell.textContent === 'billing-mq-server-0').length`, 0, 'the number of its forwards');
+  } });
   // A destructive item does what its button does.
   await open('Pods'); await page.waitFor('#main input.table-search'); await page.type('#main input.table-search', 'app-1-');
   await check('Evict', { text: /^app-1-/, then: async menu => {

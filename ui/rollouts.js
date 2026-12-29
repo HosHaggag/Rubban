@@ -129,7 +129,7 @@ function createCard(target, track, key) {
     parts.bar,
     el('div', { class: 'rollout-body' }, parts.counts, parts.detail, parts.hint, el('div', { class: 'rollout-actions' }, parts.undo, parts.logs, target.resource === 'deployments' ? parts.pause : null, parts.details)));
   card.parts = parts;
-  card.node._menu = () => hooks.buttonMenu(card.node, { kind, name: target.name, elsewhere: target.context === state.context ? '' : meta.label }, [{ icon: '×', label: 'Stop watching', action: () => dismiss(card) }]);
+  card.node._menu = () => hooks.buttonMenu(card.node.querySelector('.rollout-actions'), { kind, name: target.name, elsewhere: target.context === state.context ? '' : meta.label }, [{ icon: '×', label: 'Stop watching', action: () => dismiss(card) }]);
   return card;
 }
 

@@ -805,6 +805,11 @@ export function modal(title, description, content) {
   const close = button('×', () => dialog.close(), 'icon-button'); close.setAttribute('aria-label', 'Close dialog');
   $('#action-content').replaceChildren(el('div', { class: 'page-heading' }, el('div', {}, el('h2', { id: 'action-dialog-title', text: title }), el('p', { text: description })), close), content);
   dialog.setAttribute('aria-labelledby', 'action-dialog-title');
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    // The browser gives the keyboard back to the node it came from; live data may have replaced that.
+    const back = returnTo(document.activeElement);
+    dialog.addEventListener('close', () => { if (document.activeElement === document.body || dialog.contains(document.activeElement)) back(); }, { once: true });
+    dialog.showModal();
+  }
   dialog.querySelector('input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[type="submit"]')?.focus();
 }

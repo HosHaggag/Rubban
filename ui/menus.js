@@ -56,6 +56,9 @@ const revisions = object => front(object.context, async () => {
 });
 
 // ---- Kubernetes objects --------------------------------------------------------------------------------
+// The container of a pod that ran before and ended, and the logs of that run.
+const lastRun = pod => [...(pod.status?.containerStatuses || []), ...(pod.status?.initContainerStatuses || [])].find(status => status.lastState?.terminated)?.name;
+const previousLogs = selected => logsFor(selected, { previous: true, container: lastRun(selected.item) });
 const WORKLOADS = ['deployments', 'statefulsets', 'daemonsets'];
 // What a list row has beside its kind's own actions.
 function moreActions(object) {
@@ -63,7 +66,7 @@ function moreActions(object) {
   const owner = controllerOf(item);
   const template = forwardablePorts({ spec: item.spec?.template?.spec || {} });
   return [
-    resource === 'pods' && { icon: '≋', label: 'Previous logs', action: () => logsFor(object, { previous: true }) },
+    resource === 'pods' && { icon: '≋', label: 'Previous logs', disabled: !lastRun(item), title: lastRun(item) ? '' : 'No container of this pod ran before', action: () => previousLogs(object) },
     resource === 'pods' && item.spec?.nodeName && { icon: '↗', label: 'Open node', action: () => openRef({ kind: 'Node', name: item.spec.nodeName }, context) },
     resource === 'pods' && owner && { icon: '↗', label: 'Open owner', action: () => openRef({ ...owner, namespace }, context) },
     WORKLOADS.includes(resource) && { icon: '↶', label: 'Roll back…', title: 'Opens the revisions in its details', action: () => revisions(object) },
@@ -82,7 +85,7 @@ function actionsByName(object) {
   const workload = WORKLOADS.includes(resource);
   return [
     ['pods', ...WORKLOADS, 'replicasets', 'replicationcontrollers', 'jobs'].includes(resource) && { icon: '≋', label: 'Logs', action: reading(logsFor) },
-    resource === 'pods' && { icon: '≋', label: 'Previous logs', action: reading(selected => logsFor(selected, { previous: true })) },
+    resource === 'pods' && { icon: '≋', label: 'Previous logs', action: reading(previousLogs) },
     ['deployments', 'statefulsets'].includes(resource) && { icon: '⇕', label: 'Scale', action: reading(selected => inFront(context, () => scaleDialog(selected))) },
     workload && { icon: '↻', label: 'Restart', action: task(() => restart(object)) },
     { icon: '✎', label: 'Edit', edit: true, action: () => front(context, () => edit(object.item, resource, context)) },
