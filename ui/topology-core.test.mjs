@@ -275,7 +275,8 @@ test('a map that can be read whole, and one without a canvas, stay one band', ()
 test('a map is not dealt anew into other bands for a small change', () => {
   const before = layoutGraph(buildGraph(separate(39)), {}, CANVAS);
   const best = count => layoutGraph(buildGraph(separate(count)), {}, CANVAS).bands;
-  let more = 39; while (best(more) === before.bands) more++;
+  let more = 39; while (more < 200 && best(more) === before.bands) more++;
+  assert.ok(more < 200, 'some number of workloads fits best in more bands');
   assert.equal(layoutGraph(buildGraph(separate(more)), {}, { ...CANVAS, bands: before.bands }).bands, before.bands, `${more} workloads, one more than fitted best`);
   assert.ok(layoutGraph(buildGraph(separate(390)), {}, { ...CANVAS, bands: before.bands }).bands > before.bands, 'but for ten times as many it is');
   assert.equal(layoutGraph(buildGraph(separate(2)), {}, { ...CANVAS, bands: before.bands }).bands, 1);
