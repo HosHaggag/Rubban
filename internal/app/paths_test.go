@@ -314,3 +314,12 @@ func TestMigrateDataFindsUnpackedZipCopies(t *testing.T) {
 		t.Fatalf("no home: %v", got)
 	}
 }
+
+func TestTheSmokeTestDoesNotHandOverToAnOpenRubban(t *testing.T) {
+	if InstanceID(false) != "dev.rubban.desktop" {
+		t.Fatalf("an update would no longer find the open window: %q", InstanceID(false))
+	}
+	if InstanceID(true) == InstanceID(false) {
+		t.Fatal("the smoke test shares its instance with the user's window")
+	}
+}

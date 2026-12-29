@@ -106,7 +106,7 @@ func (s *shell) run() int {
 		Icon:        s.cfg.Icon,
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID:               "dev.rubban.desktop",
+			UniqueID:               InstanceID(s.smoke),
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) { s.focus() },
 		},
 		PanicHandler: s.panicked,

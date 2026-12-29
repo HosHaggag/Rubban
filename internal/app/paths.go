@@ -326,3 +326,13 @@ func copyTree(from, to string) error {
 	}
 	return nil
 }
+
+// InstanceID is what a second start finds the open Rubban by. The smoke test has one of its own: it
+// tests the build it was started from, and must neither hand over to a Rubban the user has open nor
+// bring that window to the front.
+func InstanceID(smoke bool) string {
+	if smoke {
+		return "dev.rubban.desktop.smoke"
+	}
+	return "dev.rubban.desktop"
+}
