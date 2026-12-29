@@ -23,6 +23,7 @@ type scan struct {
 	Scope     string              `json:"scope"` // the namespace looked in, when all of them may not be listed
 	Partial   bool                `json:"partial"`
 	Notes     []string            `json:"notes"`
+	Unread    bool                `json:"unread"` // a reading failed without being refused: another look may find more
 	ScannedAt string              `json:"scannedAt"`
 
 	everywhere bool // nothing was refused, so the answer holds whatever namespace is asked with

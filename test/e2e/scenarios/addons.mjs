@@ -48,6 +48,24 @@ async function run(page, { url, apiUrl, stack }) {
     if (await text('#navigation [aria-current="page"]') !== 'Manage') fail(`selected: ${await text('#navigation [aria-current="page"]')}`);
   });
 
+  await step('a first look that could not read everything does not take RabbitMQ away', async () => {
+    // What the server answers while the cluster's Services and workloads cannot be read: only what is known by its kinds.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `try { window.__blind = !sessionStorage.sees; } catch { /* about:blank */ } const ask = window.fetch; window.fetch = async (...args) => { const answer = await ask(...args); if (!window.__blind || !String(args[0]?.url || args[0]).includes('/api/addons?')) return answer; const scan = await answer.json(); delete scan.found.rabbitmq; return new Response(JSON.stringify({ ...scan, partial: true, unread: true, notes: ['Services could not be read'] }), { status: 200, headers: { 'Content-Type': 'application/json' } }); };` });
+    const both = choice => ['argocd', 'rabbitmq'].every(id => choice?.added?.includes(id));
+    try {
+      await start(null);
+      await expect('the choice after half a look', chosen, choice => choice?.added?.join() === 'argocd');
+      await page.eval('window.__blind = false'); await openView('Events');
+      await expect('the choice once the cluster answers', chosen, both);
+      await expect('the sidebar', group, labels => labels.includes('RabbitMQ'));
+      await start(null);
+      await expect('the choice after half a look', chosen, choice => choice?.added?.join() === 'argocd');
+      await page.eval(`sessionStorage.sees = 1`); await sleep(1000); await page.send('Page.reload');
+      await expect('the choice after another start', chosen, both, 20000);
+    } finally { await page.eval('sessionStorage.clear()'); await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+    await start(null); await expect('the choice', chosen, both);
+  });
+
   await step('after a start the sidebar is right at once and does not change any more', async () => {
     const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__sidebar = []; document.addEventListener('DOMContentLoaded', () => { const nav = document.querySelector('#navigation'); new MutationObserver(() => { const now = [...nav.querySelectorAll('.nav-label')].map(node => node.textContent).join(', '); if (now !== window.__sidebar.at(-1)) window.__sidebar.push(now); }).observe(nav, { childList: true, subtree: true }); });` });
     await page.send('Page.reload');

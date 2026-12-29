@@ -147,7 +147,7 @@ func (s *scan) findByPods(ctx context.Context, b server.Cluster, kubeContext str
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	f := &finding{Workloads: []workload{}, Consoles: map[string]int{}}
-	failed := ""
+	failed, unread := "", false
 	for _, m := range a.Detect.Pods {
 		var candidates []consolelogin.Endpoint
 		for _, service := range services {
@@ -163,6 +163,7 @@ func (s *scan) findByPods(ctx context.Context, b server.Cluster, kubeContext str
 				if ctx.Err() != nil {
 					err = errSlow
 				}
+				unread = unread || !refused(err)
 				if failed == "" {
 					failed = fmt.Sprintf("The pods behind Service %s in %s could not be read, so %s may be missing: %s", name, namespace, a.Name, s.reason(err, int(readTimeout.Seconds())))
 				}
@@ -178,6 +179,7 @@ func (s *scan) findByPods(ctx context.Context, b server.Cluster, kubeContext str
 		if failed != "" {
 			s.note("%s", failed)
 			s.retry = true
+			s.Unread = s.Unread || unread
 		}
 		return nil
 	}
@@ -226,6 +228,7 @@ func (s *scan) report(readings []*reading, namespace string) error {
 		}
 		if r.err != nil {
 			s.retry = true
+			s.Unread = s.Unread || !refused(r.err)
 			if failed == nil || failed == errSlow {
 				failed = r.err
 			}

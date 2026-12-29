@@ -16,6 +16,7 @@ import { seaweedPage } from './addon-seaweedfs.js';
 import * as core from './addons-core.js';
 
 const SERVED = 'rubban.addons.served'; // cluster → the kinds of its add-ons, for the sidebar before the cluster has answered
+const OPEN = 'rubban.addons.open'; // clusters no look has seen all of yet, see core.addedBefore
 const { ADDONS_TITLE } = core;
 
 let shell = null; // what app.js lends: { cacheOf, drawSidebar, openGroup, icon, liveList, rowMenu }
@@ -25,6 +26,7 @@ const catalog = () => state.addonCatalog;
 const addonOf = id => catalog().find(addon => addon.id === id);
 const choice = (context = state.context) => core.choiceOf(state.preferences, context);
 // { scan, error, reading } of a cluster.
+// (namespace: the one it was asked with)
 const lookOf = context => shell.cacheOf(context).addons || {};
 
 // The kinds the cluster serves; until it has answered, the ones it served the last time.
@@ -94,16 +96,31 @@ export const lookAgainAt = context => again.add(context);
 // A sign-in that may not list all namespaces is looked for in the one the user is in.
 const scanNamespace = context => (state.context === context && state.namespace !== '*' ? state.namespace : state.contexts.find(item => item.name === context)?.namespace);
 
-export async function readAddons(context, { signal = state.contextAbort?.signal, refresh = false, retry } = {}) {
+// Whether Argo CD and RabbitMQ still go into the sidebar by themselves.
+const isOpen = context => !choice(context).known || readStore(OPEN, []).includes(context);
+const KEEP_LOOKING_MS = 5 * 60_000; // a cluster that never answers in full is not asked for ever
+// A page is drawn: a sign-in that is limited to namespaces may see in this one what it could not before.
+export function lookHere(context, retry) {
+  const { scan, namespace, reading } = lookOf(context);
+  if (scan?.partial && !reading && isOpen(context) && scanNamespace(context) !== namespace) readAddons(context, { retry });
+}
+
+export async function readAddons(context, { signal = state.contextAbort?.signal, refresh = false, retry, until = Date.now() + KEEP_LOOKING_MS } = {}) {
   const cache = shell.cacheOf(context); const turn = cache.addonsTurn = {}; // a later look takes over
   const fresh = again.delete(context) || refresh;
   cache.addons = { ...cache.addons, reading: true };
   for (const draw of [...followers]) draw();
   try {
-    const scan = await get('/api/addons', { context, namespace: scanNamespace(context), refresh: fresh ? 1 : undefined }, { signal });
+    const namespace = scanNamespace(context);
+    const scan = await get('/api/addons', { context, namespace, refresh: fresh ? 1 : undefined }, { signal });
     if (cache.addonsTurn !== turn) return;
-    if (core.addedBefore(choice(context), scan).length) await keepBefore(context, scan);
-    cache.addons = { scan, reading: false };
+    if (isOpen(context)) {
+      if (core.addedBefore(choice(context), scan, true).length) await keepBefore(context, scan);
+      const open = readStore(OPEN, []); const left = core.openAfter(open, context, choice(context), scan);
+      if (left.length !== open.length) writeStore(OPEN, left.length ? left : null);
+      if (scan.unread && Date.now() < until) retry?.failed('addons', () => readAddons(context, { signal, retry, until }));
+    }
+    cache.addons = { scan, namespace, reading: false };
   } catch (error) {
     if (cache.addonsTurn !== turn) return;
     cache.addons = { ...cache.addons, reading: false, error: signal?.aborted ? undefined : error };
@@ -115,7 +132,7 @@ export async function readAddons(context, { signal = state.contextAbort?.signal,
 // that runs them. The preferences are read again first, as the choice may be another window's by now.
 async function keepBefore(context, scan) {
   try {
-    await savePreferences(() => { const now = choice(context); return core.addChanges(now, context, core.addedBefore(now, scan)); });
+    await savePreferences(() => { const now = choice(context); return core.addChanges(now, context, core.addedBefore(now, scan, true)); });
     rememberKinds(context);
     if (context === state.context) whenPointerLeaves(() => shell.openGroup('addons'));
   } catch { /* They are offered like any other add-on, then. */ }

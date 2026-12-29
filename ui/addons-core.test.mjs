@@ -50,6 +50,16 @@ test('Argo CD and RabbitMQ stay in the sidebar of a cluster that runs them and h
   assert.deepEqual(addons.addedBefore(addons.choiceOf({}, 'prod'), null), []);
 });
 
+test('a first look that could not read everything leaves the question of the two open', () => {
+  const partial = { ...found('argocd'), partial: true }; const nobody = addons.choiceOf({}, 'prod');
+  assert.deepEqual(addons.openAfter(['dev'], 'prod', choice({ added: ['argocd'] }), partial), ['dev', 'prod']);
+  assert.deepEqual(addons.openAfter([], 'prod', nobody, { ...found(), partial: true }), ['prod'], 'also when it found neither');
+  assert.deepEqual(addons.addedBefore(choice({ added: ['argocd'] }), found('argocd', 'rabbitmq'), true), ['rabbitmq'], 'a later look adds what the first one missed');
+  assert.deepEqual(addons.openAfter(['dev', 'prod'], 'prod', choice({ added: ['argocd', 'rabbitmq'] }), found('argocd', 'rabbitmq')), ['dev'], 'a complete look settles it');
+  assert.deepEqual(addons.openAfter(['prod'], 'prod', choice({ added: ['argocd'] }), found('argocd', 'rabbitmq')), ['prod'], 'not when what it found could not be saved');
+  for (const said of [{ removed: ['rabbitmq'] }, { seen: ['rabbitmq'] }]) assert.deepEqual(addons.addedBefore(choice(said), found('rabbitmq'), true), [], 'what the user said counts');
+});
+
 test('what is remembered of the discovery is only what the catalog is about', () => {
   assert.deepEqual(SERVED.map(kind => `${kind.name}.${kind.group}`), ['applications.argoproj.io', 'queues.rabbitmq.com', 'k8srequiredlabels.constraints.gatekeeper.sh', 'k8sallowedrepos.constraints.gatekeeper.sh']);
 });

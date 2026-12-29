@@ -35,8 +35,16 @@ export const removeChanges = (choice, context, id) => [
 ];
 export const seenChanges = (choice, context, ids) => [change(context, 'seen', withIds(choice.seen, ids))];
 
-// The add-ons to put in the sidebar of a cluster without a choice yet: the two that always were there.
-export const addedBefore = (choice, scan) => (choice.known ? [] : BEFORE.filter(id => scan?.found?.[id]));
+// The add-ons to put in the sidebar of a cluster that is new to add-ons: the two that always were there.
+// A cluster stays new (`open`) until a look at it was complete, so that one that could not read the
+// Services on the first day does not take RabbitMQ away for good; what the user said about either counts.
+const saidAbout = choice => new Set(LISTS.flatMap(list => choice[list]));
+export const addedBefore = (choice, scan, open = !choice.known) => (open ? BEFORE.filter(id => scan?.found?.[id] && !saidAbout(choice).has(id)) : []);
+// The clusters that are still new, after a scan of one of them and what was added by it.
+export function openAfter(clusters, context, choice, scan) {
+  const others = clusters.filter(name => name !== context);
+  return scan.partial || addedBefore(choice, scan, true).length ? [...others, context] : others;
+}
 
 // ---- Kinds ---------------------------------------------------------------------------------------
 const listable = resource => !resource.verbs || resource.verbs.includes('list');
@@ -125,7 +133,7 @@ export function inSentence(title, catalog) {
 // ---- Found in the cluster --------------------------------------------------------------------------
 // Found, and the user has not said anything about it yet: what the badge and the hint count.
 export function news(catalog, choice, scan) {
-  const about = new Set(LISTS.flatMap(list => choice[list]));
+  const about = saidAbout(choice);
   return catalog.filter(addon => scan?.found?.[addon.id] && !about.has(addon.id));
 }
 export const newsText = count => `${count} add-on${count === 1 ? '' : 's'} found in this cluster and not in the sidebar`;

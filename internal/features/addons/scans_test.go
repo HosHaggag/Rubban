@@ -267,7 +267,7 @@ func TestWhatMayNotBeListedIsOneNoteAndTheRestCounts(t *testing.T) {
 	api.Forbid("statefulsets", true)
 	r := f.Get("/api/addons?context=dev")
 	notes, _ := r.Value["notes"].([]any)
-	if r.Status != 200 || r.Value["partial"] != true || r.Value["scope"] != "" || len(notes) != 1 || !reflect.DeepEqual(foundIDs(r), []string{"rabbitmq", "loki", "cert-manager"}) {
+	if r.Status != 200 || r.Value["partial"] != true || r.Value["unread"] != false || r.Value["scope"] != "" || len(notes) != 1 || !reflect.DeepEqual(foundIDs(r), []string{"rabbitmq", "loki", "cert-manager"}) {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
 	if notes[0] != "Rubban may not list StatefulSets with this sign-in, so it looked at the kinds the cluster serves. A product without kinds of its own is not listed: add it from Everything else." {
@@ -378,7 +378,7 @@ func TestWhatDoesNotAnswerInTimeIsNamed(t *testing.T) {
 	readTimeout = 50 * time.Millisecond
 	defer func() { readTimeout = old }()
 	got, err := scanOf(context.Background(), &hanging{servicesOnly: true}, "dev", "", false)
-	if err != nil || !got.Partial || got.Found["argo-rollouts"] == nil || len(got.Notes) != 1 || got.Notes[0] != "Services did not answer in 0 s, so add-ons known by their Services may be missing." {
+	if err != nil || !got.Partial || !got.Unread || got.Found["argo-rollouts"] == nil || len(got.Notes) != 1 || got.Notes[0] != "Services did not answer in 0 s, so add-ons known by their Services may be missing." {
 		t.Fatalf("%+v %v", got, err)
 	}
 	got, err = scanOf(context.Background(), &hanging{}, "dev", "", false)

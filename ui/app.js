@@ -986,6 +986,7 @@ async function render() {
   // An embedded console goes off the screen as it is; a console's page puts its console back at once.
   leaveConsoles();
   clusterRetry.now();
+  if (state.context) addons.lookHere(state.context, clusterRetry);
   state.pageAbort?.abort(); state.pageAbort = new AbortController(); state.pageLive = false;
   const id = ++state.renderId;
   const tab = activeTab();
