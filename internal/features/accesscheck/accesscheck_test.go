@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HosHaggag/rubban/internal/live/livetest"
 	"github.com/HosHaggag/rubban/internal/server"
 	"github.com/HosHaggag/rubban/internal/server/servertest"
 
@@ -21,14 +22,18 @@ func TestAccessChecksHaveUniqueIDsAndNeedARealVerb(t *testing.T) {
 			t.Errorf("duplicate id %q", c.ID)
 		}
 		seen[c.ID] = true
-		if c.Feature == "" || c.Resource == "" || !slices.Contains([]string{"get", "list", "watch", "create", "patch", "delete"}, c.Verb) || !slices.Contains([]string{"namespace", "cluster"}, c.Scope) {
+		if c.Feature == "" || c.Resource == "" || !slices.Contains([]string{"get", "list", "watch", "create", "update", "patch", "delete"}, c.Verb) || !slices.Contains([]string{"namespace", "cluster"}, c.Scope) {
 			t.Errorf("incomplete check %+v", c)
 		}
 		if c.Argo && c.Namespace != "argocd" {
 			t.Errorf("%s: Argo CD checks look in the argocd namespace", c.ID)
 		}
+		if c.AddonHome && c.Addon == "" {
+			t.Errorf("%s: the home of which add-on?", c.ID)
+		}
 	}
-	for _, id := range []string{"logs", "exec", "attach", "port-forward", "secrets", "edit", "scale", "delete", "node-shell", "helm", "crds", "prometheus", "kubelet-summary"} {
+	for _, id := range []string{"logs", "exec", "attach", "port-forward", "secrets", "edit", "scale", "delete", "node-shell", "helm", "crds", "prometheus", "kubelet-summary",
+		"addons-find-workloads", "addons-find-services", "seaweedfs-health", "addon-action-cert-manager", "addon-action-external-secrets", "addon-action-flux", "addon-action-keda"} {
 		if !seen[id] {
 			t.Errorf("README §6 lists %q but no check covers it", id)
 		}
@@ -38,9 +43,11 @@ func TestAccessChecksHaveUniqueIDsAndNeedARealVerb(t *testing.T) {
 func TestAccessCheckResolvesNamespaces(t *testing.T) {
 	byID := map[string]accessCheck{}
 	for _, c := range accessChecks {
-		byID[c.ID] = c.resolved("apps", "observability")
+		byID[c.ID] = c.resolved("apps", "observability", map[string][]string{"seaweedfs": {"files", "files-test"}, "cert-manager": {"cert-manager"}})
 	}
-	want := map[string]string{"logs": "apps", "browse-list-nodes": "", "node-shell": "kube-system", "prometheus": "observability", "argo-get": "argocd", "helm": "apps", "crds": ""}
+	// SeaweedFS' health is read where it runs; a Certificate is renewed where the user's own are.
+	want := map[string]string{"logs": "apps", "browse-list-nodes": "", "node-shell": "kube-system", "prometheus": "observability", "argo-get": "argocd", "helm": "apps", "crds": "",
+		"addons-find-services": "", "seaweedfs-health": "files", "addon-action-cert-manager": "apps"}
 	for id, ns := range want {
 		if byID[id].Namespace != ns {
 			t.Errorf("%s: namespace %q, want %q", id, byID[id].Namespace, ns)
@@ -182,8 +189,14 @@ func TestAccessCheckIsCachedUntilRefresh(t *testing.T) {
 	body := map[string]any{"context": "dev", "namespace": "apps"}
 	f.Post("/api/access/check", body)
 	first := len(h.canICalls())
-	if first != len(accessChecks)-3 { // Argo CD checks are skipped
-		t.Fatalf("%d checks asked, table has %d", first, len(accessChecks))
+	always := 0
+	for _, c := range accessChecks {
+		if !c.Argo && c.Addon == "" { // the others are skipped: this cluster has none of the products
+			always++
+		}
+	}
+	if first != always {
+		t.Fatalf("%d checks asked, table has %d", first, always)
 	}
 	f.Post("/api/access/check", body)
 	if len(h.canICalls()) != first {
@@ -245,6 +258,53 @@ func TestAccessCheckThroughSelfSubjectAccessReviews(t *testing.T) {
 		if r["resource"] == "nodes" && r["namespace"] != nil {
 			t.Fatalf("cluster scoped checks carry no namespace: %v", r)
 		}
+	}
+}
+
+// An add-on's rows are asked about only in a cluster that runs it.
+func TestAccessCheckAsksAboutTheAddonsTheClusterRuns(t *testing.T) {
+	api := livetest.New()
+	api.SetPageSize(500)
+	livetest.SeedCluster(api, time.Now())
+	livetest.SeedAddons(api, time.Now())
+	api.Forbid("pods/proxy", true)
+	f := servertest.NewLive(t, api, nil)
+	checks := checkByID(t, f.Post("/api/access/check", map[string]any{"context": "dev", "namespace": "certs"}))
+	health := checks["seaweedfs-health"]
+	if health["allowed"] != false || health["namespace"] != "seaweedfs" || health["resource"] != "pods" || health["subresource"] != "proxy" || health["feature"] != "SeaweedFS health" {
+		t.Errorf("%v", health)
+	}
+	renew := checks["addon-action-cert-manager"]
+	if renew["allowed"] != true || renew["verb"] != "update" || renew["resource"] != "certificates" || renew["subresource"] != "status" || renew["group"] != "cert-manager.io" || renew["namespace"] != "certs" || renew["feature"] != "cert-manager: Renew now" {
+		t.Errorf("%v", renew)
+	}
+	for _, id := range []string{"addon-action-flux", "addon-action-keda", "addon-action-external-secrets", "argo-get"} {
+		if checks[id] != nil {
+			t.Errorf("%s: this cluster does not run it", id)
+		}
+	}
+	if checks["addons-find-workloads"]["namespace"] != nil || checks["addons-find-services"]["allowed"] != true || checks["port-forward"]["feature"] != "Port forwarding and consoles" || checks["secrets"]["feature"] != "Reveal a Secret, console sign-in" {
+		t.Errorf("%v", checks)
+	}
+}
+
+func TestTheActionsOfAnAddonAreOneRow(t *testing.T) {
+	want := map[string]string{
+		"addon-action-flux":             "Flux: Reconcile now, Suspend, Resume patch kustomizations.kustomize.toolkit.fluxcd.io",
+		"addon-action-keda":             "KEDA: Pause, Resume patch scaledobjects.keda.sh",
+		"addon-action-external-secrets": "External Secrets: Sync now patch externalsecrets.external-secrets.io",
+		"addon-action-cert-manager":     "cert-manager: Renew now update certificates.cert-manager.io",
+	}
+	for _, c := range accessChecks {
+		if strings.HasPrefix(c.ID, "addon-action-") {
+			if got := c.Feature + " " + c.Verb + " " + c.Resource + "." + c.Group; got != want[c.ID] {
+				t.Errorf("%s: %s", c.ID, got)
+			}
+			delete(want, c.ID)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing %v", want)
 	}
 }
 

@@ -105,6 +105,8 @@ the interface a feature package asks for is the row, not the whole Backend.
 | helm (`routes_helm.go`) | `helm` | – | `Helm` |
 | prometheus, done: `internal/features/prometheus` (provider.go, rightsizing.go, metrics.go, state.go) | `RawGet`, `ListObjects`, `ReadPreferences`, `LiveReady` | – | `Cluster` + `Preferences` + `LiveAPI`; the old `xstate` cache is `stateOf(b)` in the package, keyed by the Backend |
 | rabbitmq, done: `internal/features/rabbitmq` (rabbitmq.go) | `ListObjects`, `ReadSecretData` | – | `Cluster` + `Secrets`; the console opens through `forwards.OpenEmbedded`, a plain function of the forwards package |
+| addons: `internal/features/addons` (catalog.go, detect.go, scans.go, consoles.go, actions.go, seaweedfs.go) | `ServedResources`, `ServedNamespaced`, `ForgetServed`, `ListObjects`, `GetObject`, `RawGet`, `RawText`, `ReadSecretData`, `Kube`, `LiveReady`, `TrackRun` | – (the scans are `stateOf(b)` in the package) | `Served` + `Cluster` + `TextReader` + `Secrets` + `Kubectl` + `LiveAPI` + `Lifecycle`; consoles open through `forwards.OpenEmbedded`, and accesscheck asks `addons.Found` which rows apply |
+| consolelogin: `internal/features/consolelogin` | `ListObjects`, `ReadSecretData` | – | `Cluster` + `Secrets`; no routes: rabbitmq and addons find a console's Service, pod and login with it |
 | search, done: `internal/features/search` (search.go, commands.go) | `ListObjects`, `HasArgoCD` | – (the index is `indexFor(b)` in the package) | `Cluster` + `ArgoCDPresence` |
 | timeline (`timeline.go`) | `helm`, `rawGet`, `requireTool` | – | `Helm` + `Cluster` + `Tools` |
 | compare (`compare.go`) | `getObject`, `tagCredentials` | – | `Cluster` + `Credentials` |

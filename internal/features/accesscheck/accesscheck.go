@@ -13,6 +13,7 @@ import (
 	"github.com/HosHaggag/rubban/internal/server"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
+	"github.com/HosHaggag/rubban/internal/features/addons"
 	"github.com/HosHaggag/rubban/internal/kobj"
 	"github.com/HosHaggag/rubban/internal/validate"
 )
@@ -34,6 +35,8 @@ type accessCheck struct {
 	Namespace   string // overrides the requested namespace for namespace-scoped checks
 	Prometheus  bool   // the namespace is the configured Prometheus namespace
 	Argo        bool   // only checked when the cluster has Argo CD
+	Addon       string // only checked when the scan of the cluster found this add-on
+	AddonHome   bool   // the namespace is the first one that add-on was found in
 }
 
 var accessChecks = []accessCheck{
@@ -51,8 +54,8 @@ var accessChecks = []accessCheck{
 	{ID: "logs", Feature: "Logs", Verb: "get", Resource: "pods", Subresource: "log", Scope: "namespace"},
 	{ID: "exec", Feature: "Terminal (exec)", Verb: "create", Resource: "pods", Subresource: "exec", Scope: "namespace"},
 	{ID: "attach", Feature: "Terminal (attach)", Verb: "create", Resource: "pods", Subresource: "attach", Scope: "namespace"},
-	{ID: "port-forward", Feature: "Port forwarding and RabbitMQ console", Verb: "create", Resource: "pods", Subresource: "portforward", Scope: "namespace"},
-	{ID: "secrets", Feature: "Reveal a Secret", Verb: "get", Resource: "secrets", Scope: "namespace"},
+	{ID: "port-forward", Feature: "Port forwarding and consoles", Verb: "create", Resource: "pods", Subresource: "portforward", Scope: "namespace"},
+	{ID: "secrets", Feature: "Reveal a Secret, console sign-in", Verb: "get", Resource: "secrets", Scope: "namespace"},
 	{ID: "metrics-pods", Feature: "Live CPU and memory", Verb: "list", Resource: "pods", Group: "metrics.k8s.io", Scope: "namespace"},
 	{ID: "metrics-nodes", Feature: "Live CPU and memory", Verb: "list", Resource: "nodes", Group: "metrics.k8s.io", Scope: "cluster"},
 	{ID: "kubelet-summary", Feature: "Usage for nodes metrics-server misses", Verb: "get", Resource: "nodes", Subresource: "proxy", Scope: "cluster"},
@@ -66,6 +69,17 @@ var accessChecks = []accessCheck{
 	{ID: "argo-patch", Feature: "Argo CD", Verb: "patch", Resource: "applications", Group: "argoproj.io", Scope: "namespace", Namespace: "argocd", Argo: true},
 	{ID: "argo-delete", Feature: "Argo CD", Verb: "delete", Resource: "applications", Group: "argoproj.io", Scope: "namespace", Namespace: "argocd", Argo: true},
 	{ID: "crds", Feature: "Custom resource definitions", Verb: "list", Resource: "customresourcedefinitions", Group: "apiextensions.k8s.io", Scope: "cluster"},
+	{ID: "addons-find-workloads", Feature: "Finding add-ons", Verb: "list", Resource: "deployments", Group: "apps", Scope: "cluster"},
+	{ID: "addons-find-services", Feature: "Finding add-ons", Verb: "list", Resource: "services", Scope: "cluster"},
+	{ID: "seaweedfs-health", Feature: "SeaweedFS health", Verb: "get", Resource: "pods", Subresource: "proxy", Scope: "namespace", Addon: "seaweedfs", AddonHome: true},
+}
+
+// The actions of an add-on work on objects in the user's own namespaces, so they are checked in the
+// one asked about, as Edit is.
+func init() {
+	for _, p := range addons.ActionPermissions() {
+		accessChecks = append(accessChecks, accessCheck{ID: "addon-action-" + p.Addon, Feature: p.Feature, Verb: p.Verb, Resource: p.Resource, Subresource: p.Subresource, Group: p.Group, Scope: "namespace", Addon: p.Addon})
+	}
 }
 
 const (
@@ -107,12 +121,14 @@ type accessCache struct {
 }
 
 // deps is what the check needs from the Backend: kubectl for the fallback, the preferences for
-// the Prometheus namespace, Argo CD presence, and the live layer for the reviews.
+// the Prometheus namespace, Argo CD presence, the scan for the add-ons, and the live layer for the
+// reviews.
 type deps interface {
 	server.Kubectl
 	server.Preferences
 	server.ArgoCDPresence
 	server.LiveAPI
+	addons.Scanner
 }
 
 var memos sync.Map // deps (the *server.Backend) -> *accessCache
@@ -127,13 +143,15 @@ func memoFor(b deps) *accessCache {
 	return v.(*accessCache)
 }
 
-// resolved is a check with its namespace decided.
-func (c accessCheck) resolved(requested, prometheusNS string) accessCheck {
+// resolved is a check with its namespace decided. found are the add-ons with their namespaces.
+func (c accessCheck) resolved(requested, prometheusNS string, found map[string][]string) accessCheck {
 	switch {
 	case c.Scope == "cluster":
 		c.Namespace = ""
 	case c.Prometheus:
 		c.Namespace = prometheusNS
+	case c.AddonHome && len(found[c.Addon]) > 0:
+		c.Namespace = found[c.Addon][0]
 	case c.Namespace == "":
 		c.Namespace = requested
 	}
@@ -243,7 +261,19 @@ func prometheusNamespace(b deps, kubeContext string) string {
 	return "monitoring"
 }
 
+// foundAddons asks the scan, which a cluster that was opened has usually had. One that takes longer than
+// the reviews may is left to finish on its own, and the add-ons' rows are left out this time.
+func foundAddons(b deps, ctx context.Context, kubeContext, namespace string) map[string][]string {
+	ctx, cancel := context.WithTimeout(ctx, accessTimeout)
+	defer cancel()
+	if namespace == "*" {
+		namespace = ""
+	}
+	return addons.Found(ctx, b, kubeContext, namespace)
+}
+
 func accessCheckAll(b deps, ctx context.Context, kubeContext, namespace string) (accessAnswer, error) {
+	found := foundAddons(b, ctx, kubeContext, namespace)
 	ctx, cancel := context.WithTimeout(ctx, accessTimeout)
 	defer cancel()
 	requested := namespace
@@ -254,10 +284,10 @@ func accessCheckAll(b deps, ctx context.Context, kubeContext, namespace string) 
 	argo := b.HasArgoCD(ctx, kubeContext)
 	var checks []accessCheck
 	for _, c := range accessChecks {
-		if c.Argo && !argo {
+		if _, runs := found[c.Addon]; (c.Argo && !argo) || (c.Addon != "" && !runs) {
 			continue
 		}
-		checks = append(checks, c.resolved(requested, promNS))
+		checks = append(checks, c.resolved(requested, promNS, found))
 	}
 	results := make([]accessResult, len(checks))
 	errs := make([]error, len(checks))

@@ -407,8 +407,11 @@ Rubban acts with *your* Kubernetes identity, so cluster RBAC decides what works.
 | Usage history and Metrics tabs | `services/proxy`: `get` on the Prometheus service |
 | Logs / exec / attach | `pods/log`: `get`; `pods/exec` and `pods/attach`: `create` (logs of a whole workload also `list` pods by its label selector) |
 | Node shell | create pods in `kube-system` (privileged debug pod) |
-| Port forwarding and RabbitMQ console | `pods/portforward`: `create` (forwards you create are restarted and restored by Rubban with the same permission) |
-| Reveal a Secret, RabbitMQ initial login | `secrets`: `get` in that namespace |
+| Port forwarding and consoles | `pods/portforward`: `create` (forwards you create are restarted and restored by Rubban with the same permission); the list of consoles reads services and pods |
+| Reveal a Secret, console sign-in | `secrets`: `get` in that namespace |
+| Finding add-ons | `list` on services, and on deployments, statefulsets and daemonsets (names and labels only), in all namespaces; read once when you open a cluster and kept for five minutes. When you may not list them everywhere, Rubban looks in the namespace you are in and at the kinds the cluster serves, says so, and you add the rest by hand |
+| Add-on actions | `patch` on the kind: External Secrets (**Sync now**), Flux (**Reconcile now**, **Suspend**, **Resume**), KEDA (**Pause**, **Resume**); `update` on `certificates/status` for cert-manager's **Renew now** |
+| SeaweedFS health | `pods/proxy`: `get` in its namespace (the metrics pages of its masters and of at most 20 volume servers); without it the page shows its components and addresses only |
 | Argo CD › Manage | `applications.argoproj.io`: `get`, `list`, `watch`, `patch`, `delete` in the Argo CD namespace |
 | Edit, scale, restart, delete | `patch`, `update` or `delete` on the resource |
 | Expand a volume claim | `patch` on `persistentvolumeclaims` (through the same review as an edit), `get` on its StorageClass |
@@ -524,9 +527,10 @@ cmd/fakeapi/       A fake Kubernetes API server for load tests, the browser test
 cmd/benchproxy/    Measures kubectl proxy against a direct connection to one cluster (reads only)
 internal/app/      Desktop shell: window, menus, dialogs, theme and the updates bridge (Wails, built with -tags desktop)
 internal/server/   Backend core: HTTP and WebSocket API, kubectl runner, cluster reads, actions and apply, credentials, preferences, live socket
-internal/features/ One package per feature, registered with the core: access check, Argo CD, compare, Prometheus queries and the AI
-                   assistant (extras), port forwards and consoles, Helm, logs, metrics and rightsizing (prometheus), RabbitMQ,
-                   search, snapshot, terminals, timeline, volume usage
+internal/features/ One package per feature, registered with the core: access check, add-ons (the catalog and the scan), Argo CD,
+                   compare, Prometheus queries and the AI assistant (extras), port forwards and consoles, console logins
+                   (consolelogin), Helm, logs, metrics and rightsizing (prometheus), RabbitMQ, search, snapshot, terminals,
+                   timeline, volume usage
 internal/live/     kubectl proxy pool, API discovery and shared live watches (livetest: the fake API server behind cmd/fakeapi)
 internal/apierr/, validate/, kobj/, textutil/, procutil/, yamlutil/, tlsinfo/, logging/, version/
                    Leaf helpers with no server dependency: API errors, input validation, object access and Secret redaction,

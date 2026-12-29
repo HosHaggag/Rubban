@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,34 @@ type actor interface {
 	server.Cluster
 	server.Served
 	server.Kubectl
+}
+
+// Permission is what the actions of one add-on need: a verb on a kind, or on its status.
+type Permission struct{ Addon, Feature, Verb, Resource, Subresource, Group string }
+
+// ActionPermissions says, for each add-on that has actions, what its first action needs. The others
+// need the same on the kinds they are for.
+func ActionPermissions() []Permission {
+	var out []Permission
+	for _, a := range Catalog {
+		if len(a.Actions) == 0 {
+			continue
+		}
+		var labels []string
+		for _, x := range a.Actions {
+			if !slices.Contains(labels, x.Label) {
+				labels = append(labels, x.Label)
+			}
+		}
+		first := a.Actions[0]
+		p := Permission{Addon: a.ID, Feature: a.Name + ": " + strings.Join(labels, ", "), Verb: "patch"}
+		p.Resource, p.Group, _ = strings.Cut(first.Resource, ".")
+		if first.Kind == actionCondition {
+			p.Verb, p.Subresource = "update", "status"
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // run does one action to one object. The object is the request's; what is written is the catalog's.
