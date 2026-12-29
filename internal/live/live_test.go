@@ -1576,7 +1576,7 @@ func TestForgetMovesWatchesToTheClusterTheContextNowNames(t *testing.T) {
 
 	target.Store(b.BaseURL())
 	l.Forget("fake")
-	second, _ := rec.next(t, pos, isKind("reset"))
+	second, _ := rec.next(t, pos, func(e event) bool { return e.kind == "reset" && len(e.items) > 0 })
 	if len(second.items) != 1 || objOf(second.items[0]["data"])["cluster"] != "b" {
 		t.Fatalf("after Forget the subscriber must hold cluster b's objects, got %v", second.items)
 	}

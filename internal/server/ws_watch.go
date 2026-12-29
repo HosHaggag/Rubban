@@ -191,6 +191,10 @@ func (l watchListener) Synced(resourceVersion string, count int) {
 	l.s.send(kobj.Obj{"type": "synced", "resourceVersion": resourceVersion, "count": count})
 }
 
+// Moved says that the context came to mean another cluster: the page lets go of the objects it holds
+// before the new cluster's list follows, as reset, items… and synced.
+func (l watchListener) Moved() { l.s.send(kobj.Obj{"type": "moved"}) }
+
 func (l watchListener) Changes(upserts []live.Object, deletes []string) {
 	parts := chunked(upserts)
 	if len(parts) == 0 {
@@ -229,7 +233,7 @@ func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) 
 	return msg
 }
 
-// serveWatch streams a resource: {type:'status'|'reset'|'items'|'synced'|'changes'|'error'|'unavailable'}.
+// serveWatch streams a resource: {type:'status'|'reset'|'items'|'synced'|'changes'|'moved'|'error'|'unavailable'}.
 func (b *Backend) serveWatch(w http.ResponseWriter, r *http.Request) {
 	conn, err := b.AcceptWS(w, r)
 	if err != nil {

@@ -26,10 +26,16 @@ export function partialList(staging, synced) {
   return { items: [...staging.map.values()], loaded, total: staging.remaining ? loaded + staging.remaining : null };
 }
 
+// What a complete list becomes when the context behind it came to mean another cluster (a moved message):
+// nothing, every object gone, and marked, so that a view says it is loading instead of "none found".
+export function letGo(items) { return { changed: new Set(), deleted: new Set(items.keys()), map: new Map(), moved: true }; }
+export const NOTHING_YET = { loaded: 0, total: null };
+
 // "500 of about 10,000…" for a table's count while the rest arrives (the page's badge says Loading;
 // the longer "Loading 500 of about 10,000…" pushed Columns onto a second toolbar line at 1280, and
 // the table jumped back up when the list was complete). Without an estimate, "Loading 500…".
 export function loadingText({ loaded, total }) {
   const number = value => value.toLocaleString('en-US');
+  if (!loaded) return 'Loading…';
   return total && total > loaded ? `${number(loaded)} of about ${number(total)}…` : `Loading ${number(loaded)}…`;
 }

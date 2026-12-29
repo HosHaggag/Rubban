@@ -219,3 +219,85 @@ func TestAWatchThatEndsAtOnceBacksOff(t *testing.T) {
 		t.Fatalf("%d watches for two attempts", n)
 	}
 }
+
+// movedRecorder is told when the context behind its watch came to mean another cluster.
+type movedRecorder struct{ pageRecorder }
+
+func (r *movedRecorder) Moved() { r.add(event{kind: "moved"}) }
+
+// From forget until the new cluster's list is complete, which can take long or never happen, nobody
+// may hold or be given the old cluster's objects as the list of this context: kubectl's writes already
+// go to the new cluster, where an object of the same name may exist.
+func TestForgetTakesTheOldClustersObjectsAwayAtOnce(t *testing.T) {
+	a, b := livetest.New(), livetest.New()
+	defer a.Close()
+	defer b.Close()
+	a.Put("ADDED", configMap("app", "cluster", "a"))
+	for _, name := range []string{"app", "app2", "app3"} {
+		b.Put("ADDED", configMap(name, "cluster", "b"))
+	}
+	b.SetPageSize(1)
+	release := b.HoldPages(true)
+	h := newHarness(t, nil)
+	var target atomic.Value
+	target.Store(a.BaseURL())
+	h.live.pool.starter = StarterFunc(func(context.Context, string) (Proxy, error) { return newFakeProxy(target.Load().(string)), nil })
+	plain, unsub := h.watch("configmaps", "default", WatchOptions{})
+	defer unsub()
+	open := &movedRecorder{}
+	unsubOpen, err := h.live.Watch(context.Background(), "fake", "configmaps", "default", open, WatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubOpen()
+	_, plainPos := plain.next(t, 0, isState("live"))
+	_, pos := open.next(t, 0, isState("live"))
+	waitFor(t, "watch open on a", func() bool { return a.Watchers() == 1 })
+
+	target.Store(b.BaseURL())
+	h.live.Forget("fake")
+	st, _ := open.next(t, pos, isKind("status"))
+	if st.status.State != "connecting" || !strings.Contains(st.status.Message, "kubeconfig") {
+		t.Fatalf("status after the move %+v", st.status)
+	}
+	_, pos = open.next(t, pos, isKind("moved"))
+	if reset, _ := plain.next(t, plainPos, isKind("reset")); len(reset.items) != 0 {
+		t.Fatalf("a listener that cannot be told keeps %v", names(reset.items))
+	}
+	page, pos := open.next(t, pos, isKind("page")) // the new list is on its way, one page of three
+	if got := objOf(page.items[0]["data"])["cluster"]; got != "b" {
+		t.Fatalf("a page of cluster %v", got)
+	}
+	late, unsubLate := h.watch("configmaps", "default", WatchOptions{})
+	defer unsubLate()
+	if _, ok := late.find(func(e event) bool { return e.kind == "reset" || e.status.State == "live" }); ok {
+		t.Fatalf("a view opened before the new list was complete got %+v", late.snapshot())
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	if synced, _ := open.next(t, pos, isKind("synced")); len(synced.items) != 3 {
+		t.Fatalf("%d objects of the new cluster", len(synced.items))
+	}
+	reset, _ := late.next(t, 0, isKind("reset"))
+	if len(reset.items) != 3 {
+		t.Fatalf("the late view got %v", names(reset.items))
+	}
+}
+
+// A page of a list that began before forget is the old cluster's.
+func TestPagesOfAListFromBeforeForgetAreNotShown(t *testing.T) {
+	h := newHarness(t, nil)
+	w := configMapsWatch(h)
+	rec := &pageRecorder{}
+	w.running = true // no loop: the test plays it
+	if _, ok := w.subscribe(rec); !ok {
+		t.Fatal("not subscribed")
+	}
+	w.listGen = 1
+	w.streamPage(1, 0, []Object{{"metadata": Object{"name": "one"}}}, 1, true)
+	w.forget()
+	w.streamPage(1, 0, []Object{{"metadata": Object{"name": "two"}}}, 0, false)
+	if n := rec.count("page"); n != 1 {
+		t.Fatalf("%d pages shown, one of them after the context moved", n)
+	}
+}

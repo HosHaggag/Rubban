@@ -162,6 +162,14 @@ type PageListener interface {
 	Synced(resourceVersion string, count int)
 }
 
+// MovedListener is a Listener that is told when the context behind its watch came to mean another
+// cluster (Live.Forget): what it holds is that cluster's no more, and the new list has not arrived. A
+// Listener without it gets an empty Reset instead.
+type MovedListener interface {
+	Listener
+	Moved()
+}
+
 // listenerEntry is one subscriber; streamed is the list generation it received Begin for.
 type listenerEntry struct {
 	l        Listener
@@ -199,9 +207,8 @@ type ResourceWatch struct {
 	abort           context.CancelFunc
 	resyncRequested bool
 	// epoch counts Forget calls: a list that began before one may hold the old cluster's objects and
-	// is thrown away; forceReset makes the next list replace every subscriber's items, not diff them.
-	epoch      uint64
-	forceReset bool
+	// is thrown away.
+	epoch uint64
 	// goneStreak counts 410s since the watch last delivered an event: the first one lists again at
 	// once, a second in a row backs off like any other failure.
 	goneStreak     int
@@ -304,8 +311,9 @@ func (w *ResourceWatch) resync() {
 	}
 }
 
-// forget is Live.Forget for one watch: the objects it holds may come from the cluster the context
-// named before, so it lists again through a fresh proxy and sends a full reset.
+// forget is Live.Forget for one watch: the objects it holds come from the cluster the context named
+// before. They go at once, here and at the subscribers, and the watch starts over with a first list
+// through a fresh proxy: kubectl's writes already reach the new cluster.
 func (w *ResourceWatch) forget() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -313,11 +321,21 @@ func (w *ResourceWatch) forget() {
 		return
 	}
 	w.epoch++
-	w.forceReset = true
+	w.synced = false
+	w.items = newOmap[Object]()
 	w.resyncRequested = true
 	w.resourceVersion = ""
 	w.pendingUpserts.clear()
 	w.pendingDeletes.clear()
+	w.attempt, w.goneStreak = 0, 0
+	w.setStatus("connecting", "The kubeconfig behind this context changed. Reading the list again…", 0)
+	w.emit(func(l Listener) {
+		if ml, ok := l.(MovedListener); ok {
+			ml.Moved()
+		} else {
+			l.Reset(nil, "")
+		}
+	})
 	if w.abort != nil {
 		w.abort()
 	}
@@ -558,7 +576,7 @@ func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 			if token != "" {
 				remaining = max(intOf(meta["remainingItemCount"]), 0)
 			}
-			w.streamPage(gen, pageItems, int64(remaining), pageIndex == 0)
+			w.streamPage(gen, epoch, pageItems, int64(remaining), pageIndex == 0)
 		}
 		if token == "" || w.isStopped() {
 			break
@@ -578,15 +596,7 @@ func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 	}
 	w.resourceVersion = resourceVersion
 	w.resyncRequested = false
-	if w.forceReset && w.synced {
-		w.forceReset = false
-		w.items = items
-		w.pendingUpserts.clear()
-		w.pendingDeletes.clear()
-		snapshot := items.values()
-		w.emit(func(l Listener) { l.Reset(snapshot, resourceVersion) })
-	} else if !w.synced {
-		w.forceReset = false
+	if !w.synced {
 		w.items = items
 		w.synced = true
 		snapshot := items.values()
@@ -630,11 +640,11 @@ func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 }
 
 // streamPage hands one page of the first list to the PageListeners: the first page starts their
-// stream (Begin); a listener that joined after it waits for Reset.
-func (w *ResourceWatch) streamPage(gen uint64, items []Object, remaining int64, begin bool) {
+// stream (Begin); a listener that joined after it waits for Reset. A page read before forget is dropped.
+func (w *ResourceWatch) streamPage(gen, epoch uint64, items []Object, remaining int64, begin bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.stopped || w.synced {
+	if w.stopped || w.synced || w.epoch != epoch {
 		return
 	}
 	for entry := range w.listeners {

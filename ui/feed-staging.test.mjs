@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStaging, stage, partialList, loadingText } from './feed-staging.js';
+import { createStaging, stage, partialList, loadingText, letGo, NOTHING_YET } from './feed-staging.js';
 
 const key = item => item.metadata.uid;
 const pod = n => ({ metadata: { uid: `u${n}`, name: `pod-${n}`, namespace: 'shop' } });
@@ -31,4 +31,12 @@ test('the staged first list: pages accumulate, the estimate comes from remaining
   stage(staging, { type: 'reset' }, key);
   assert.equal(staging.map.size, 0);
   assert.equal(stage(staging, { type: 'status', state: 'live' }, key), false);
+});
+
+test('a context that came to mean another cluster: every object goes, and the view says it is loading', () => {
+  const change = letGo(new Map([['u1', pod(1)], ['u2', pod(2)]]));
+  assert.deepEqual([...change.deleted], ['u1', 'u2']);
+  assert.equal(change.map.size, 0);
+  assert.equal(change.moved, true, 'an empty list of the new cluster is not marked');
+  assert.equal(loadingText(NOTHING_YET), 'Loading…');
 });

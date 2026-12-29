@@ -469,3 +469,26 @@ func TestAChangedKubeconfigThatCouldNotBeReadIsReadAgain(t *testing.T) {
 		t.Fatal("a kubeconfig that was read is read again without a change")
 	}
 }
+
+// An open page lets go of the old cluster's objects as soon as its context means another one, before
+// the new cluster has answered.
+func TestAnOpenPageIsToldThatItsContextMoved(t *testing.T) {
+	s := newSwapCluster(t, 0)
+	s.h.get("/api/contexts")
+	sock := s.h.watch(map[string]string{"context": "swap", "resource": "configmaps", "namespace": "default"})
+	_, pos := sock.next(0, lvType("synced"))
+	_, pos = sock.next(pos, lvState("live"))
+	s.which.Store("b")
+	s.b.SetFail("configmaps", 500, 1) // the new cluster does not answer the first time
+	s.h.b.checkIdentities(context.Background(), true)
+	_, moved := sock.next(pos, lvType("moved"))
+	for _, m := range sock.all()[pos : moved-1] {
+		if m["type"] != "status" {
+			t.Fatalf("%v came before the page was told", m)
+		}
+	}
+	items, _ := sock.next(moved, lvType("items"))
+	if got := kobj.StrOf(kobj.ObjOf(kobj.ObjOf(kobj.ListOf(items["items"])[0])["data"])["cluster"]); got != "b" {
+		t.Fatalf("the next objects are cluster %s's", got)
+	}
+}

@@ -71,7 +71,7 @@ import { permissionText, scopeText, groupByFeature, asText, summary } from './ac
 import { createForwardsPoller, forwardsMovedText, serverChangedText, serverChangedTitle, statusText, statusLevel } from './forwards.js';
 import { healthTone, healthFacets } from './health.js';
 import { volumeFill } from './volumes-core.js';
-import { createStaging, stage, partialList } from './feed-staging.js';
+import { createStaging, stage, partialList, letGo, NOTHING_YET } from './feed-staging.js';
 import { createRetry } from './retry.js';
 import { feedFor, newsOf } from './follow.js';
 import { diagnosisCard } from './diagnosis-view.js';
@@ -762,6 +762,13 @@ function openFeed(key, { context, namespace, resource, fieldSelector, keep }) {
         for (const item of message.upserts || []) { const id = liveKey(item); feed.items.set(id, item); changed.add(id); deleted.delete(id); }
         for (const id of message.deletes || []) { feed.items.delete(id); deleted.add(id); changed.delete(id); }
         schedule();
+      } else if (message.type === 'moved') {
+        // The context means another cluster now, and actions already go there: what the one before had
+        // leaves the screen at once, and the new list arrives like a first one.
+        clearTimeout(partialTimer); partialTimer = null; clearTimeout(flushTimer); flushTimer = null;
+        const change = letGo(feed.items); const shown = feed.synced;
+        staged.map = null; feed.items = change.map; feed.synced = false; changed = new Set(); deleted = new Set();
+        each(listener => { if (shown) listener.onData([], change); else listener.onPartial?.([], NOTHING_YET); });
       } else if (message.type === 'error') { setStatus({ state: 'error', message: message.error }); fail(Object.assign(new Error(message.error), { status: message.status, code: message.code, plugin: message.plugin })); if (message.code === 'credentials') hooks.authProblem(context, message); }
       else if (message.type === 'unavailable') { socket = null; ws.close(); snapshot(message.message); }
     };
@@ -826,6 +833,7 @@ function followSelected(selected) {
     onError: () => { selected.live = false; },
     onData: (items, change) => {
       if (state.selected !== selected) { abort.abort(); return; }
+      if (change.moved) { selected.liveUpdate(null, true, 'This context now points at another cluster in your kubeconfig. What is shown here is from the one it pointed at before, but the actions reach the new one.'); return; }
       const news = newsOf(selected.item, liveKey(selected.item), change, first); first = false;
       if (news) selected.liveUpdate(news === 'deleted' ? null : news, news === 'deleted');
     } });
@@ -882,7 +890,7 @@ async function watchCluster(name, signal) {
   // The cluster answers again: a page that still says it does not is drawn again too.
   const answered = () => { if (!lost) return; lost = false; $('#connection-status').title = ''; if ($('#main .error-state')) render(); };
   const namespaces = () => liveList({ resource: 'namespaces', context: name, namespace: '*', signal,
-    onStatus: value => { if (namespacesForbidden) return; if (state.context === name) { const up = value.state === 'live'; for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.toggle('connected', up); dot.classList.toggle('error', value.state === 'error'); dot.classList.toggle('pending', !up && value.state !== 'error'); } } if (state.context === name) $('#connection-status').textContent = value.state === 'live' ? 'Cluster connected · live' : value.state === 'reconnecting' ? 'Reconnecting to cluster…' : value.state === 'error' ? 'Connection needs attention' : value.state === 'snapshot' ? 'Cluster connected' : $('#connection-status').textContent; },
+    onStatus: value => { if (namespacesForbidden) return; if (state.context === name) { const up = value.state === 'live'; for (const dot of [$('#connection-dot'), $('#workspace-dot')]) { dot.classList.toggle('connected', up); dot.classList.toggle('error', value.state === 'error'); dot.classList.toggle('pending', !up && value.state !== 'error'); } } if (state.context === name) $('#connection-status').textContent = value.state === 'live' ? 'Cluster connected · live' : value.state === 'reconnecting' ? 'Reconnecting to cluster…' : value.state === 'connecting' && namespacesLoaded ? 'Connecting to cluster…' : value.state === 'error' ? 'Connection needs attention' : value.state === 'snapshot' ? 'Cluster connected' : $('#connection-status').textContent; },
     onData: items => {
       if (state.context !== name) return;
       const names = items.map(item => item.metadata.name).sort();
@@ -1277,7 +1285,7 @@ async function resourcePage(tab) {
   signal.addEventListener('abort', () => clearTimeout(throttle), { once: true });
   const resync = consumeResync();
   liveList({ resource, signal, resync, onStatus: value => status.track('list', value),
-    onData: (next, change) => { received = true; items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); renderStrip(); },
+    onData: (next, change) => { received = !change.moved; items = resource === 'events' ? next : next.sort(byNamespaceName); view.update(items, change); if (change.moved) view.updatePartial([], NOTHING_YET); renderStrip(); },
     // The rows drawn while the rest of a big list arrives; counts, the totals strip and select-all wait.
     onPartial: (next, progress) => view.updatePartial(resource === 'events' ? next : next.sort(byNamespaceName), progress),
     onError: error => { if (root.contains(view)) view.replaceWith(error.status === 404 || /doesn't have a resource type|does not serve/.test(error.message) ? unavailableResource(resource) : displayError(error)); } });
@@ -1791,9 +1799,9 @@ function resourceDetails(selected) {
   };
   // Called when this object changes or disappears in the cluster (followSelected).
   let rerender = null; let announce = null;
-  selected.liveUpdate = (item, deleted) => {
+  selected.liveUpdate = (item, deleted, why = 'This resource was deleted from the cluster.') => {
     if (state.selected !== selected) return;
-    if (deleted) { selected.deleted = true; notice.replaceChildren(el('div', { class: 'callout warn live-notice', text: 'This resource was deleted from the cluster.' })); return; }
+    if (deleted) { selected.deleted = true; notice.replaceChildren(el('div', { class: 'callout warn live-notice', text: why })); return; }
     if (!item || liveStamp(item) === liveStamp(selected.item)) return;
     newest = { ...selected.item, ...item };
     clearTimeout(rerender);

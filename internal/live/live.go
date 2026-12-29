@@ -441,8 +441,8 @@ func (l *Live) Invalidate(kubeContext string) {
 // changed (an import removed or replaced, the user's own file edited): a context name is not an
 // identity. The proxy still talks to the old server with the old credentials, discovery describes
 // the old cluster, and every open watch holds the old cluster's objects. The proxy stops first, so
-// nothing reaches the old server again; then each watch lists through a fresh proxy and replaces its
-// subscribers' items with a full reset, never a diff against the old cluster's objects.
+// nothing reaches the old server again; then each watch takes the old objects away from its subscribers
+// and lists through a fresh proxy, as if for the first time.
 func (l *Live) Forget(kubeContext string) {
 	if l == nil {
 		return
