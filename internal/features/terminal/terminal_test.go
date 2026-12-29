@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -602,6 +605,47 @@ func TestTerminalScopedKubeconfigForLocalShell(t *testing.T) {
 	}
 	tc.conn.Close(websocket.StatusNormalClosure, "bye")
 	waitUntil(t, "kubeconfig removal", func() bool { _, err := os.Stat(file); return os.IsNotExist(err) })
+}
+
+// A cluster's shell runs on a copy of the kubeconfig made when it was opened, so it stays on the old
+// cluster when the name moves, like an exec into a pod. A shell without a cluster has nothing to follow.
+func TestTerminalClusterShellIsToldWhenItsContextMoves(t *testing.T) {
+	t.Setenv("RUBBAN_DISABLE_PTY", "")
+	tb := newTermBackend(t)
+	var address atomic.Value
+	address.Store("https://a")
+	tb.mu.Lock()
+	tb.handler = func([]string) server.Result {
+		return server.Result{Stdout: fmt.Sprintf(`{"contexts":[{"name":"dev","context":{"cluster":"c","user":"u"}}],"clusters":[{"name":"c","cluster":{"server":%q}}],"users":[{"name":"u","user":{"token":"t"}}]}`, address.Load())}
+	}
+	tb.mu.Unlock()
+	readContexts := func() {
+		req, _ := http.NewRequest("GET", tb.conn.URL+"/api/contexts", nil)
+		req.Header.Set("X-Rubban-Token", tb.conn.Token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+	readContexts()
+	shell := dialTerm(t, tb.conn, url.Values{"context": {"dev"}, "namespace": {"apps"}})
+	pod := dialTerm(t, tb.conn, url.Values{"context": {"dev"}, "namespace": {"apps"}, "pod": {"web"}})
+	plain := dialTerm(t, tb.conn, nil)
+	for _, tc := range []*termClient{shell, pod, plain} {
+		tc.awaitType("status")
+	}
+	time.Sleep(50 * time.Millisecond) // the sessions have noted which server they were opened on
+	address.Store("https://b")
+	readContexts()
+	for _, tc := range []*termClient{pod, shell} {
+		if m := tc.awaitType("moved"); m["moved"] != true || m["context"] != "dev" {
+			t.Fatalf("%v", m)
+		}
+	}
+	if m := plain.find("moved"); m != nil {
+		t.Fatalf("a shell without a cluster was told %v", m)
+	}
 }
 
 func TestTerminalScopedKubeconfigFailureFailsClosed(t *testing.T) {
