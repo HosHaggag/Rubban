@@ -166,6 +166,13 @@ test('buildSnapshot puts the diagnosis, pods, events, related objects and logs t
   assert.equal(model.problems[0].severity, 'critical');
 });
 
+test('a log that was too long to keep whole says that its older lines are missing', () => {
+  const logs = truncated => [{ pod: 'checkout-worker-7d9c-bbbbb', container: 'worker', previous: true, text: 'one\ntwo\npanic: lost\n', truncated }];
+  const title = truncated => snapshotMarkdown(buildSnapshot(workloadRaw({ logs: logs(truncated) }))).split('\n').find(line => line.includes('› worker** ·'));
+  assert.match(title(true), /· last 3 lines \(only the newest 512 KiB are kept\)$/);
+  assert.match(title(false), /· last 3 lines$/);
+});
+
 test('the Markdown report reads top-down and keeps long logs collapsible', () => {
   const model = buildSnapshot(workloadRaw());
   const md = snapshotMarkdown(model);

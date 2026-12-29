@@ -581,7 +581,7 @@ function logBlock(entry, { full = true, head = 12, collapseOver = 25 } = {}) {
   if (entry.error) return `${title}\n\n_Could not read: ${entry.error}_`;
   if (entry.unavailable) return `${title}\n\n_No logs: ${entry.unavailable}_`;
   if (!entry.lines.length) return `${title}\n\n_No output._`;
-  const count = `last ${plural(entry.lines.length, 'line')}${entry.total > entry.lines.length ? ` of ${entry.total}` : ''}`;
+  const count = `last ${plural(entry.lines.length, 'line')}${entry.total > entry.lines.length ? ` of ${entry.total}` : ''}${entry.truncated ? ' (only the newest 512 KiB are kept)' : ''}`;
   if (!full || entry.lines.length <= collapseOver) return `${title} · ${count}\n\n${fenced(entry.lines.join('\n'), 'text')}`;
   return `${title} · ${count}\n\n${fenced(entry.lines.slice(-head).join('\n'), 'text')}\n\n<details><summary>All ${plural(entry.lines.length, 'line')}</summary>\n\n${fenced(entry.lines.join('\n'), 'text')}\n\n</details>`;
 }

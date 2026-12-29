@@ -3,7 +3,6 @@ package snapshot
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,9 +16,14 @@ import (
 // Bounded log reads for the incident snapshot (/api/logs/tail): the last N lines of one container,
 // or of its previous run, as one JSON answer instead of a WebSocket stream. kubectl runs with
 // --follow=false, a byte cap and a timeout, so a chatty container cannot hold the request open.
+//
+// The newest logTailBytes are kept, and cut here: kubectl's --limit-bytes would keep the oldest of the
+// tail, because the API server takes the last lines first and then stops after so many bytes. A line of a
+// container log is at most 16 KiB on the node, so the 500 lines a report asks for stay below logReadBytes.
 
 const (
 	logTailBytes   = 512 * 1024
+	logReadBytes   = 16 * 1024 * 1024
 	logTailTimeout = 20 * time.Second
 )
 
@@ -55,11 +59,21 @@ func logTailArgs(query map[string]string) ([]string, error) {
 	params["follow"] = "false"
 	delete(params, "since")
 	delete(params, "timestamps")
-	args, err := logs.Args(params)
-	if err != nil {
-		return nil, err
+	return logs.Args(params)
+}
+
+// newestLines drops lines from the top until the rest is at most limit bytes, and reports whether it
+// dropped any. Of a last line that is longer than limit on its own, the beginning is kept.
+func newestLines(text string, limit int) (string, bool) {
+	if len(text) <= limit {
+		return text, false
 	}
-	return append(args, "--limit-bytes="+strconv.Itoa(logTailBytes)), nil
+	at := len(text) - limit
+	if i := strings.IndexByte(text[at-1:], '\n'); i >= 0 && at+i < len(text) {
+		return text[at+i:], true
+	}
+	last := text[strings.LastIndexByte(text[:len(text)-1], '\n')+1:]
+	return strings.ToValidUTF8(last[:min(limit, len(last))], ""), true
 }
 
 func routeLogTail(kubectl server.Kubectl, q *server.Request) (any, error) {
@@ -68,7 +82,7 @@ func routeLogTail(kubectl server.Kubectl, q *server.Request) (any, error) {
 		return nil, err
 	}
 	previous := q.Query["previous"] == "true"
-	res, err := kubectl.Kube(q.Ctx, args, server.RunOptions{Timeout: logTailTimeout, MaxBytes: logTailBytes + 64*1024})
+	res, err := kubectl.Kube(q.Ctx, args, server.RunOptions{Timeout: logTailTimeout, MaxBytes: logReadBytes})
 	if err != nil {
 		// A container that has not started yet, or has no previous run, has no logs to read: that is an
 		// answer for the report, not a failure.
@@ -84,7 +98,8 @@ func routeLogTail(kubectl server.Kubectl, q *server.Request) (any, error) {
 	if line := strings.TrimSpace(res.Stdout); strings.HasPrefix(line, "unable to retrieve container logs for ") && !strings.Contains(line, "\n") {
 		return kobj.Obj{"text": "", "unavailable": "the container was removed before its logs could be read", "previous": previous}, nil
 	}
-	return kobj.Obj{"text": res.Stdout, "truncated": len(res.Stdout) >= logTailBytes, "previous": previous}, nil
+	text, truncated := newestLines(res.Stdout, logTailBytes)
+	return kobj.Obj{"text": text, "truncated": truncated, "previous": previous}, nil
 }
 
 // logsUnavailable reports kubectl's answer for a container without logs: no previous run yet, or a
