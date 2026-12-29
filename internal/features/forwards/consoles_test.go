@@ -245,8 +245,17 @@ func TestAConsoleNeverFollowsItsContextToAnotherCluster(t *testing.T) {
 		return res.StatusCode
 	}
 
+	route := fmt.Sprintf("/api/consoles/%d/credentials", first.EmbedPort)
+	if r := f.Post(route, nil); r.Status != 200 || r.Value["username"] != "u" || reads != 1 {
+		t.Fatalf("the login for its Details: %d %s", r.Status, r.Raw)
+	}
+	reads = 0
+
 	url.Store("https://b")
 	f.Get("/api/contexts")
+	if r := f.Post(route, nil); r.Status != 409 || reads != 0 || !strings.Contains(fmt.Sprint(r.Value["error"]), "now points at another cluster") {
+		t.Fatalf("the login of the other cluster for its Details: %d %s, %d reads", r.Status, r.Raw, reads)
+	}
 	// Still connected to the first cluster: it goes on, marked, but asks no Secret of the second.
 	if res, _ := embedTestGet(t, first.Origin+"/api/overview", nil); res.StatusCode != 200 {
 		t.Fatalf("still connected: %d", res.StatusCode)
@@ -342,6 +351,9 @@ func TestClosingAConsoleStopsItsTunnel(t *testing.T) {
 	}
 	if r := f.Do("DELETE", fmt.Sprintf("/api/consoles/%d", opened.EmbedPort), nil, nil); r.Status != 200 {
 		t.Fatalf("close %d", r.Status)
+	}
+	if r := f.Post(fmt.Sprintf("/api/consoles/%d/credentials", opened.EmbedPort), nil); r.Status != 404 {
+		t.Fatalf("the login of a closed console: %d", r.Status)
 	}
 	if !spawner.child(0).wasKilled() || len(f.Get("/api/forwards").Value["items"].([]any)) != 0 {
 		t.Fatal("the tunnel is still there")

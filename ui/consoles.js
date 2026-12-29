@@ -104,10 +104,11 @@ async function load(entry, { fresh = false } = {}) {
   const turn = entry.turn = {}; // a later load takes over
   Object.assign(entry, { phase: 'opening', tunnel: undefined, reason: '', login: null, loginError: '', frame: null, unloaded: false });
   entry.box.replaceChildren(loading(`Starting a port forward to ${entry.instance.namespace}/${entry.instance.service}…`));
+  // Details, drawn meanwhile, wait for it.
+  entry.opening = (async () => { await closing.get(entry.key); return entry.def.open(entry.instance, AbortSignal.timeout(60000)); })();
   changed(entry);
   try {
-    await closing.get(entry.key);
-    const opened = await entry.def.open(entry.instance, AbortSignal.timeout(60000));
+    const opened = await entry.opening;
     if (entry.closed) { release(opened.embedPort); return; }
     if (entry.turn !== turn) return;
     entry.opened = opened; entry.openedAt = Date.now();
@@ -187,11 +188,15 @@ export function noteTunnels(forwards, askedAt) {
   }
 }
 
-// The user name and password, for Details only, read when they are asked for.
+// The user name and password, for Details only, read when they are asked for. The server reads them for
+// the console that is open: by the name of its context they would be another cluster's once the name
+// points there. A console that could not be opened has only that name.
 async function readLogin(entry) {
   if (entry.login) return;
   const { turn } = entry; entry.loginError = '';
-  try { const login = await entry.def.credentials(entry.instance, AbortSignal.timeout(30000)); if (entry.turn === turn) entry.login = login; } catch (error) { entry.loginError = error.message; }
+  await entry.opening.catch(() => {});
+  const signal = AbortSignal.timeout(30000);
+  try { const login = await (entry.phase === 'failed' ? entry.def.credentials(entry.instance, signal) : api(`/api/consoles/${entry.port}/credentials`, { method: 'POST', body: {}, signal })); if (entry.turn === turn) entry.login = login; } catch (error) { entry.loginError = error.message; }
 }
 
 // ---- The page of a console --------------------------------------------------------------------------
@@ -292,11 +297,12 @@ function consoleBar(entry, items, { heading, pick, refresh }) {
     el('div', { class: 'console-bar' }, heading, picker, again, status, el('div', { class: 'console-actions' }, detailsButton, reload, openButton, close)),
     note ? el('p', { class: 'console-remark', text: note }) : null, details);
 
-  let revealed = false;
+  let revealed = false; let drawnFor = null; // the load the login in Details is of
   function drawDetails() {
     const open = Boolean(readStore(DETAILS, false));
     detailsButton.setAttribute('aria-expanded', String(open)); detailsButton.classList.toggle('active', open);
     details.classList.toggle('hidden', !open);
+    drawnFor = entry.turn;
     if (!open) return;
     details.replaceChildren(...[
       def.description ? el('p', { text: def.description }) : null,
@@ -325,6 +331,7 @@ function consoleBar(entry, items, { heading, pick, refresh }) {
   return {
     node,
     paint() {
+      if (drawnFor !== entry.turn) drawDetails();
       const line = statusLine({ phase: entry.phase, tunnel: entry.tunnel, product: def.title, service: instance.service, context: entry.context, user: entry.user, login: instance.login, reason: entry.reason });
       if (status.textContent !== line.text) status.textContent = line.text;
       status.className = `console-status ${line.level}`;

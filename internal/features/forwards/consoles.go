@@ -2,6 +2,7 @@ package forwards
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -206,16 +207,37 @@ func (s *fwdState) newConsoleProxy(c *fwdConsole) (*embedProxy, error) {
 		name:          c.spec.Name,
 		log:           func(message string) { b.Logger().Warn(message, nil) },
 	}
-	if read := c.spec.Credentials; read != nil {
-		// The login is read by the context's name: after the name moved it would be the other cluster's.
-		opts.credentials = func(ctx context.Context) (any, error) {
-			if err := s.sameServer(ctx, c); err != nil {
-				return nil, err
-			}
-			return read(ctx)
-		}
+	if c.spec.Credentials != nil {
+		opts.credentials = func(ctx context.Context) (any, error) { return s.login(ctx, c) }
 	}
 	return newEmbedProxy(opts)
+}
+
+// login reads the login of a console. It is read by the context's name: after the name moved it would
+// be the other cluster's.
+func (s *fwdState) login(ctx context.Context, c *fwdConsole) (any, error) {
+	if err := s.sameServer(ctx, c); err != nil {
+		return nil, err
+	}
+	return c.spec.Credentials(ctx)
+}
+
+// loginOf reads the login of the open console whose proxy listens on port, for the person who looks at it.
+func (s *fwdState) loginOf(ctx context.Context, port int) (any, error) {
+	s.mu.Lock()
+	at := slices.IndexFunc(s.consoles, func(c *fwdConsole) bool { return c.embed.port == port })
+	if at < 0 || s.consoles[at].spec.Credentials == nil {
+		s.mu.Unlock()
+		return nil, apierr.New("This console is closed. Reload it to see its login.", 404)
+	}
+	c := s.consoles[at]
+	s.mu.Unlock()
+	login, err := s.login(ctx, c)
+	var moved consoleMoved
+	if errors.As(err, &moved) {
+		return nil, apierr.New(moved.text, 409)
+	}
+	return login, err
 }
 
 // throughLocked reports whether the console's tunnel is up (requires s.mu). A forward restarted on

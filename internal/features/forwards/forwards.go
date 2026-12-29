@@ -1,6 +1,6 @@
 // Package forwards runs `kubectl port-forward` children and the embedded consoles in front of
-// them: GET/POST/DELETE /api/forwards, DELETE /api/consoles/<port>, and OpenEmbedded for the features
-// that show a console.
+// them: GET/POST/DELETE /api/forwards, DELETE /api/consoles/<port>, POST
+// /api/consoles/<port>/credentials, and OpenEmbedded for the features that show a console.
 package forwards
 
 import (
@@ -787,6 +787,13 @@ func init() {
 				return nil, 0, true, err
 			}
 			return kobj.Obj{"ok": true}, 200, true, nil
+		case q.Method == "POST" && strings.HasPrefix(q.Route, "/api/consoles/") && strings.HasSuffix(q.Route, "/credentials"):
+			port, err := validate.Integer(strings.TrimSuffix(strings.TrimPrefix(q.Route, "/api/consoles/"), "/credentials"), "port", 1, 65535, nil)
+			if err != nil {
+				return nil, 0, true, err
+			}
+			login, err := stateOf(b).loginOf(q.Ctx, int(port))
+			return login, 200, true, err
 		case q.Method == "DELETE" && strings.HasPrefix(q.Route, "/api/consoles/"):
 			port, err := validate.Integer(strings.TrimPrefix(q.Route, "/api/consoles/"), "port", 1, 65535, nil)
 			if err == nil {

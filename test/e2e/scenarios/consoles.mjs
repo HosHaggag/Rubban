@@ -399,6 +399,11 @@ async function twoClusters(page, { apiUrls, kubeconfigs, url, stack }) {
       writeFileSync(kubeconfigs.prod, original.replace(apiUrls.prod, apiUrls.staging));
       await says('“prod” now points at another cluster in your kubeconfig');
       await kept('its name points elsewhere');
+      // Its Details, opened only now, do not show the login of the other cluster as this console's.
+      const login = () => page.eval(`document.querySelector('.console-login')?.innerText.replace(/\\s+/g, ' ') || ''`);
+      await ui.click('.console-bar button', 'Details');
+      const told = await ui.until(login, text => /could not be read|Username default/.test(text));
+      if (!/The login could not be read: “prod” now points at another cluster/.test(told) || /default_user/.test(told)) fail(`the Details say "${told}"`);
       await fetch(`${apiUrls.prod}/_fakeapi/faults?sessions=1`, { method: 'POST' });
       const text = await ui.until(status, now => /not started again|another cluster/.test(now) && !/still connected/.test(now), { timeout: 15000 });
       if (/still connected/.test(text) || !/another cluster/.test(text)) fail(`without its connection the bar says "${text}"`);
@@ -411,6 +416,8 @@ async function twoClusters(page, { apiUrls, kubeconfigs, url, stack }) {
       await sleep(500);
       await says(`Signed in as ${ORDERS.user}`);
       if (await shown() === prod) fail('the console of the other cluster is at the address of the first one, with its login and cookies');
+      const now = await ui.until(login, text => text.includes(ORDERS.user)); if (!now.includes(ORDERS.user)) fail(`after Reload console the Details say "${now}"`);
+      await ui.click('.console-bar button', 'Details');
       if (!(await asked('staging', n, POD)).length) fail('Reload console did not open the console of the cluster the name points at now');
     } finally { writeFileSync(kubeconfigs.prod, original); }
   });
