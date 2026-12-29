@@ -3,7 +3,8 @@
 //   profile (what a new port or a cleared web view amounts to): all three are back;
 // - two browsers on one Rubban keep each other's choices and preferences;
 // - a change made in the moment of a reload is kept, and one the server could not take is sent again;
-// - the page opens, with the browser's own copy, when the saved state answers an error or nothing;
+// - the page opens, with the browser's own copy, when the saved state answers an error or nothing, and
+//   a browser that has no copy does not put its defaults over what it could not read;
 // - the saved theme is on the page before its first paint.
 import { sleep } from '../cdp.mjs';
 
@@ -83,25 +84,40 @@ async function remembers(page, tools) {
   if (fresh.theme < fresh.contexts) done.push('without a copy of it the theme comes with the preferences'); else fail(`on a new port the theme came at ${fresh.theme} ms, after the contexts at ${fresh.contexts} ms`);
 
   // The saved state answers an error, then not at all.
-  let broken = '';
-  page.c.on(page.s, 'Fetch.requestPaused', ({ requestId, request }) => {
-    if (broken === 'error') page.send('Fetch.fulfillRequest', { requestId, responseCode: 500, body: Buffer.from('{"error":"disk"}').toString('base64') }).catch(() => {});
-    else if (broken !== 'silence' || request.method !== 'GET') page.send('Fetch.continueRequest', { requestId }).catch(() => {});
-  });
-  await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/ui-state' }] });
+  const breakable = async p => {
+    let how = '';
+    p.c.on(p.s, 'Fetch.requestPaused', ({ requestId, request }) => {
+      if (how === 'error') p.send('Fetch.fulfillRequest', { requestId, responseCode: 500, body: Buffer.from('{"error":"disk"}').toString('base64') }).catch(() => {});
+      else if (how !== 'silence' || request.method !== 'GET') p.send('Fetch.continueRequest', { requestId }).catch(() => {});
+    });
+    await p.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/ui-state' }] });
+    return value => { how = value; };
+  };
+  const breakSaved = await breakable(page);
   for (const how of ['error', 'silence']) {
-    broken = how;
+    breakSaved(how);
     const started = Date.now(); await open(page); const seconds = (Date.now() - started) / 1000;
     if (await tabs(page) !== opened || !await folded(page)) fail(`with ${how} from the saved state the page opened with the tabs ${await tabs(page)}, folded ${await folded(page)}`);
     else if (seconds > 10) fail(`with ${how} from the saved state the page took ${seconds} s to open`);
     else done.push(`it opens with ${how} from the saved state`);
   }
-  broken = 'error';
+  breakSaved('error');
   await page.press('Control+b'); await sleep(1000);
   if (!await page.eval(`localStorage.getItem('rubban.store.pending')?.includes('rubban.sidebarCollapsed')`)) fail('a change the server did not take is not marked in the browser');
-  broken = '';
+  breakSaved('');
   if (await until('a change the server did not take was not sent again', async () => (await saved())['rubban.sidebarCollapsed'] === false, 15)) done.push('a save that failed is sent again');
   await page.send('Fetch.disable');
+
+  await page.press('Control+b');
+  await until('the sidebar\'s last change did not reach the data folder', async () => (await saved())['rubban.sidebarCollapsed'] === true);
+  const kept = JSON.stringify(await saved());
+  const third = await tools.launch();
+  try {
+    const stranger = await third.newPage(); const breakRead = await breakable(stranger);
+    breakRead('error'); await open(stranger); breakRead(''); await sleep(2500);
+    const now = JSON.stringify(await saved());
+    if (now === kept) done.push('a new profile that could not read the saved state leaves it alone'); else fail(`a new profile that could not read the saved state wrote its defaults over it: ${now.slice(0, 400)}`);
+  } finally { await third.close(); }
   return { failures, done };
 }
 
