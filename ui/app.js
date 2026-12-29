@@ -2074,8 +2074,12 @@ document.addEventListener('pointerdown', event => {
 setupDock();
 if (MOD !== 'Ctrl') { const kbd = $('#command-open kbd'); if (kbd) kbd.textContent = `${MOD}K`; $('#dock-min')?.setAttribute('title', `Hide dock (${MOD}+\`)`); }
 document.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === '`') { event.preventDefault(); toggleDock(); } if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); openSwitcher(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commandPalette(); } if ((event.ctrlKey || event.metaKey) && event.key === '1') { event.preventDefault(); openView('overview'); } if (event.key === 'Escape' && !document.querySelector('dialog[open]') && !event.defaultPrevented) closeDrawer({ restoreFocus: true });
-  // "?" outside a text field shows the shortcuts.
-  if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable && !document.activeElement?.closest?.('.xterm') && !document.querySelector('dialog[open]')) { event.preventDefault(); shortcutsDialog(); return; }
+  // Outside a text field "?" shows the shortcuts and "/" goes to the sidebar's filter, unfolding the sidebar.
+  if ((event.key === '?' || event.key === '/') && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable && !document.activeElement?.closest?.('.xterm') && !document.querySelector('dialog[open]')) {
+    event.preventDefault();
+    if (event.key === '?') shortcutsDialog(); else { closeMenus(); setSidebar(false); $('#nav-search').focus(); $('#nav-search').select(); }
+    return;
+  }
   // Browser-style tab keys: new cluster tab, close, cycle.
   const tabAction = tabKey(event, Boolean(document.querySelector('dialog[open]')));
   if (tabAction) event.preventDefault();

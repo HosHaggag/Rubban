@@ -126,6 +126,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
 | `scenarios/reconnect.mjs` | A cluster opened before it can be reached comes back whole, with Try again and by itself. |
 | `scenarios/details.mjs` | Details opened by links: a missing object says so whatever its name is, Try again asks for it again, and they follow what is done to their object. |
+| `scenarios/keyboard.mjs` | The / key goes to the sidebar's filter, also when the sidebar is folded away. |
 | `scenarios/lists.mjs` | On a list that changes several times a second, health chips and bulk actions take every click and the keyboard and a typed filter stay. |
 | `scenarios/menus.mjs` | An open menu closes when a key brings another tab, cluster or view to the front. |
 | `scenarios/editors.mjs` | A RoleBinding's subjects and the data of a ConfigMap and a Secret, changed several times in a row in their details. |
