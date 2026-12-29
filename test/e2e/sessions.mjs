@@ -84,6 +84,8 @@ export async function smokeSessions(page, { apiUrl, url, token } = {}) {
       if (!forward) await sleep(500);
     }
     if (!forward) throw new Error('the forward did not become ready within 20 s');
+    const said = `Forwarding localhost:${forward.localPort} → ${POD}:8080`;
+    await page.waitForFunction(`document.querySelector('#action-dialog .output')?.textContent === ${JSON.stringify(said)}`, { timeout: 5000 }).then(() => done.push('the dialog names the port'), () => fail(`the Port forward dialog does not say "${said}"`));
     const through = async label => {
       const res = await fetch(`http://127.0.0.1:${forward.localPort}/${label}`, { signal: AbortSignal.timeout(5000) });
       return res.text();

@@ -35,19 +35,28 @@ export function scaleDialog(selected) {
 export function forwardDialog(selected, preset = {}) {
   const ports = forwardablePorts(selected.item);
   const remote = preset.port || ports[0]?.port || 80;
+  const after = el('div', { class: 'form-actions start' });
   const form = makeForm([
     { name: 'remotePort', label: 'Remote port', type: 'number', value: remote, min: 1, max: 65535, required: true, help: ports.length ? `Available: ${ports.map(p => `${p.port}${p.name ? ` (${p.name})` : ''}`).join(', ')}` : '' },
     { name: 'localPort', label: 'Local port', type: 'number', value: preset.localPort || '', min: 0, max: 65535, placeholder: 'Random', help: 'Leave empty to use a random free port on 127.0.0.1.' },
     { name: 'open', label: 'After it starts', options: [{ value: 'open', label: 'Open in browser' }, { value: '', label: 'Do not open' }], value: 'open' },
     { name: 'scheme', label: 'Protocol', options: ['http', 'https'], value: Number(remote) === 443 || /https/.test(ports.find(p => p.port === Number(remote))?.name || '') ? 'https' : 'http' },
   ], 'Start forwarding', async values => {
+    after.replaceChildren();
     const response = await post('/api/forwards', { ...targetOf(selected), localPort: values.localPort ? Number(values.localPort) : 0, remotePort: Number(values.remotePort) });
-    toast('Port forwarding started.');
     hooks.forwardsChanged?.();
-    if (values.open) waitAndOpen(response.id, values.scheme);
-    return response;
+    after.replaceChildren(el('span', { class: 'muted', text: 'Starting. This can take a minute while no pod is ready.' }));
+    // The dialog says how it went; once that is closed, a message does.
+    const unseen = () => !(form.isConnected && $('#action-dialog').open);
+    let forward;
+    try { forward = await started(response.id); } catch (error) { if (unseen()) toast(`${selected.name}: ${error.message}`, true); throw error; } finally { after.replaceChildren(); hooks.forwardsChanged?.(); }
+    const address = `localhost:${forward.localPort}`; const words = `Forwarding ${address} → ${selected.name}:${forward.remotePort}`;
+    const open = () => openExternal(`${values.scheme}://${address}`);
+    if (unseen()) toast(words); else after.replaceChildren(copyButton(address, 'Copy address'), button('Open in browser', open, 'compact'));
+    if (values.open) open();
+    return words;
   });
-  modal('Port forward', `${kindOf(selected.resource) || selected.resource} ${selected.name} · ${selected.namespace}`, form);
+  modal('Port forward', `${kindOf(selected.resource) || selected.resource} ${selected.name} · ${selected.namespace}`, el('div', {}, form, after));
 }
 export function forwardablePorts(item) {
   if (item.kind === 'Service' || item.spec?.ports?.[0]?.port) return (item.spec?.ports || []).map(p => ({ port: p.port, name: p.name, protocol: p.protocol }));
@@ -57,16 +66,18 @@ export function openExternal(url) {
   if (window.rubbanDesktop?.openExternal) window.rubbanDesktop.openExternal(url).catch(error => toast(error.message, true));
   else window.open(url, '_blank', 'noopener');
 }
-async function waitAndOpen(id, scheme = 'http') {
-  for (let attempt = 0; attempt < 40; attempt++) {
+// Waits until a new forward is ready and answers it, or throws what went wrong. kubectl itself waits a
+// minute for a ready pod behind a Service.
+async function started(id) {
+  for (let attempt = 0; attempt < 140; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 500));
     const response = await get('/api/forwards', {}, { signal: AbortSignal.timeout(5000) }).catch(() => null);
     if (!response) continue;
-    const { items = [] } = response;
-    const forward = items.find(item => item.id === id);
-    if (!forward || forward.status === 'error') { toast(forward?.error || 'Port forward stopped before it was ready.', true); return; }
-    if (forward.status === 'ready' && forward.localPort) { openExternal(`${scheme}://localhost:${forward.localPort}`); return; }
+    const forward = (response.items || []).find(item => item.id === id);
+    if (forward?.status === 'ready' && forward.localPort) return forward;
+    if (!forward || ['error', 'stopped'].includes(forward.status)) throw new Error(`${forward?.lastError || forward?.error || 'The port forward stopped before it was ready.'}${forward?.retrying ? '\nRubban tries again by itself. Port Forwarding in the sidebar shows how it goes, and can stop it.' : ''}`);
   }
+  throw new Error('The port forward is still starting. Port Forwarding in the sidebar shows how it goes.');
 }
 export async function restart(selected) {
   if (!await confirmAction('Restart this workload. New pods will roll out according to its update strategy.', selected.name, { context: selected.context })) return;
