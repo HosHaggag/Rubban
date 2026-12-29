@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics } from './kinds-core.js';
+import { resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, conditionMarks } from './kinds-core.js';
 
 test('kinds map to the resources they are served under', () => {
   const discovery = [{ name: 'certificates', kind: 'Certificate', group: 'cert-manager.io' }, { name: 'applications', kind: 'Application', group: 'argoproj.io' }, { name: 'widgets', kind: 'Widget', group: '' }];
@@ -100,4 +100,24 @@ test('autoscaler metrics pair targets with current values, v2 and v1', () => {
   assert.deepEqual(hpaMetrics({ spec: {}, status: {} }), []);
   // No current metrics at all (metrics cannot be read): every one is unknown.
   assert.deepEqual(hpaMetrics({ spec: v2.spec, status: {} }).map(m => m.current), ['unknown', 'unknown', 'unknown']);
+});
+
+test('a condition that stands for trouble is named in the list, and one that is well is green', () => {
+  const marks = (types, ...conditions) => conditionMarks({ status: { conditions: conditions.map(([type, status, reason]) => ({ type, status, reason })) } }, types);
+  const hpa = ['AbleToScale', 'ScalingActive', 'ScalingLimited'];
+  assert.deepEqual(marks(hpa, ['AbleToScale', 'True'], ['ScalingActive', 'False', 'FailedGetResourceMetric']), [['Not scaling', 'bad'], ['AbleToScale', 'good']]);
+  assert.deepEqual(marks(hpa, ['AbleToScale', 'False', 'FailedGetScale']), [['Cannot scale', 'bad']]);
+  assert.deepEqual(marks(hpa, ['AbleToScale', 'True'], ['ScalingActive', 'True'], ['ScalingLimited', 'True', 'TooManyReplicas']), [['At its maximum', 'warn'], ['AbleToScale', 'good'], ['ScalingActive', 'good']]);
+  // At its minimum with nothing to do, or off because its target is scaled to zero: nothing is wrong.
+  assert.deepEqual(marks(hpa, ['ScalingActive', 'True'], ['ScalingLimited', 'True', 'TooFewReplicas']), [['ScalingActive', 'good']]);
+  assert.deepEqual(marks(hpa, ['ScalingActive', 'False', 'ScalingDisabled']), [['Scaling off', '']]);
+  const vpa = ['RecommendationProvided', 'LowConfidence', 'NoPodsMatched', 'FetchingHistory'];
+  assert.deepEqual(marks(vpa, ['RecommendationProvided', 'True'], ['LowConfidence', 'True'], ['FetchingHistory', 'False']), [['Low confidence', 'warn'], ['RecommendationProvided', 'good']]);
+  assert.deepEqual(marks(vpa, ['RecommendationProvided', 'False'], ['NoPodsMatched', 'True']), [['No pods matched', 'bad'], ['No recommendation', 'warn']]);
+  const gateway = ['Programmed', 'Accepted'];
+  assert.deepEqual(marks(gateway, ['Accepted', 'True'], ['Programmed', 'False', 'AddressNotAssigned']), [['Not programmed', 'bad'], ['Accepted', 'good']]);
+  assert.deepEqual(marks(gateway, ['Accepted', 'Unknown', 'Pending'], ['Programmed', 'Unknown', 'Pending']), [['Pending', 'warn']], 'no controller has looked at it yet');
+  assert.deepEqual(marks(['Accepted'], ['Accepted', 'False', 'InvalidParameters'], ['SupportedVersion', 'True']), [['Not accepted', 'bad']]);
+  assert.deepEqual(marks(['Available', 'Progressing', 'ReplicaFailure'], ['Available', 'False'], ['Progressing', 'True'], ['ReplicaFailure', 'True']), [['Not available', 'bad'], ['ReplicaFailure', 'bad'], ['Progressing', 'info']]);
+  assert.deepEqual(marks(['Accepted']), []);
 });

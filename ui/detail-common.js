@@ -3,7 +3,7 @@
 import { state, hooks, el, button, badge, info, loading, mini, get, post, table, dl, link, chips, section, age, dateText, statusOf, liveKey, task } from './kit.js';
 import { formatCPU, formatBytes, formatPercent, selectorText } from './format.js';
 import { lineChart, meter } from './charts.js';
-import { kindColumns, pageContext, resourceForKind, controllerOf } from './kinds.js';
+import { kindColumns, pageContext, resourceForKind, controllerOf, badWhenTrue } from './kinds.js';
 import { rowMenu } from './ops.js';
 import { RANGES, stepFor } from './promql.js';
 
@@ -41,10 +41,9 @@ export function metaSection(selected) {
   ]);
 }
 
-// Some condition types are problems when True (MemoryPressure, ScalingLimited, …): known by name, or by
-// `isNegative` where the caller knows them better.
-const NEGATIVE = /Pressure|Unavailable|Failed|Stalled|ReplicaFailure|ScalingLimited|LowConfidence|NoPodsMatched|Degraded|Terminating/;
-export function conditionsList(conditions = [], isNegative = type => NEGATIVE.test(type)) {
+// Some condition types are problems when True (badWhenTrue), or by `isNegative` where the caller knows
+// them better.
+export function conditionsList(conditions = [], isNegative = badWhenTrue) {
   if (!conditions.length) return muted('No conditions reported.');
   return el('div', { class: 'condition-rows' }, conditions.map(condition => {
     const negative = isNegative(condition.type);

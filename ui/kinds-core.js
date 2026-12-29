@@ -49,6 +49,29 @@ export function nodeCondition(item) {
   parts.push(...nodeTroubles(item));
   return [parts.join(', '), ready?.status !== 'True' ? 'bad' : parts.length > 1 ? 'warn' : 'good'];
 }
+// Condition types that are a problem when True (MemoryPressure, LowConfidence, …); the others are one when False.
+export const badWhenTrue = type => /Pressure|Unavailable|Failed|Stalled|ReplicaFailure|ScalingLimited|LowConfidence|NoPodsMatched|Degraded|Terminating/.test(type);
+const LACKING = { ScalingActive: 'Not scaling', AbleToScale: 'Cannot scale', RecommendationProvided: 'No recommendation' };
+const TROUBLE = { ScalingLimited: ['At its maximum', 'warn'], LowConfidence: ['Low confidence', 'warn'], NoPodsMatched: ['No pods matched', 'bad'] };
+function conditionMark({ type, status, reason }) {
+  if (status === 'Unknown') return [reason || `${type} unknown`, 'warn'];
+  if (badWhenTrue(type)) {
+    // An autoscaler held at its minimum has little to do; only one held at its maximum lacks something.
+    if (status !== 'True' || (type === 'ScalingLimited' && reason !== 'TooManyReplicas')) return null;
+    return TROUBLE[type] || [type, 'bad'];
+  }
+  if (status === 'True') return [type, type === 'Progressing' ? 'info' : 'good'];
+  // Not a fault: a target scaled to zero turns its autoscaler off, and a VPA has read its history.
+  if (type === 'ScalingActive' && reason === 'ScalingDisabled') return ['Scaling off', ''];
+  if (type === 'FetchingHistory') return null;
+  return [LACKING[type] || `Not ${type.toLowerCase()}`, type === 'RecommendationProvided' ? 'warn' : 'bad'];
+}
+// The conditions of these types as [words, tone] for a list's cell, what is wrong first.
+export function conditionMarks(item, types) {
+  const marks = (item.status?.conditions || []).filter(condition => types.includes(condition.type)).map(conditionMark).filter(Boolean);
+  const rank = ([, tone]) => ({ bad: 0, warn: 1 })[tone] ?? 2;
+  return marks.filter(([text], index) => marks.findIndex(mark => mark[0] === text) === index).sort((a, b) => rank(a) - rank(b));
+}
 export function hpaMetric(metric, current) {
   const type = metric.type;
   const spec = metric[type.charAt(0).toLowerCase() + type.slice(1)] || {};

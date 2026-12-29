@@ -3,8 +3,8 @@
 import { el, badge, age, statusOf, liveKey, liveStamp, state, link, hooks } from './kit.js';
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, jsonPath, eventLastSeen } from './format.js';
 export { jsonPath };
-import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics } from './kinds-core.js';
-export { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics };
+import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, conditionMarks, badWhenTrue } from './kinds-core.js';
+export { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, badWhenTrue };
 import { indexPods } from './usage.js';
 import { workloadState, replicaCounts } from './health.js';
 import { volumeFill, usedText } from './volumes-core.js';
@@ -100,14 +100,8 @@ const imagesOf = item => [...new Set((item.spec?.template?.spec?.containers || i
 const imagesColumn = { id: 'images', title: 'Images', class: 'wrap mono-cell', hidden: true, render: item => joinLimited(imagesOf(item), 2) || '—', sort: item => imagesOf(item)[0] };
 const num = (value, empty = '—') => (value === undefined || value === null || value === '' ? empty : String(value));
 function conditionBadges(item, types) {
-  const node = el('span', { class: 'condition-list' });
-  for (const condition of item.status?.conditions || []) {
-    if (types && !types.includes(condition.type)) continue;
-    if (condition.status !== 'True' && !['Ready', 'Available'].includes(condition.type)) continue;
-    const bad = ['ReplicaFailure', 'Failed', 'Stalled'].includes(condition.type) || condition.status !== 'True';
-    node.append(badge(condition.status === 'True' ? condition.type : `Not ${condition.type.toLowerCase()}`, bad ? 'bad' : condition.type === 'Progressing' ? 'info' : 'good'));
-  }
-  return node.childElementCount ? node : muted('—');
+  const marks = conditionMarks(item, types);
+  return marks.length ? el('span', { class: 'condition-list' }, marks.map(([text, tone]) => badge(text, tone))) : muted('—');
 }
 
 // Usage columns for an aggregate of pods (workloads, namespaces).
