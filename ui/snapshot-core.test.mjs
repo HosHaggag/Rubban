@@ -301,7 +301,9 @@ test('every credential shape of the leaky-app scenario is redacted, and ordinary
     tolerations: [{ key: 'node-role.kubernetes.io/control-plane', operator: 'Exists' }],
     containers: [{
       name: 'app',
-      command: ['sh', '-c', 'mysql -uroot -pLEAK14xyz -h db app < /init.sql && exec /app/server'],
+      command: ['sh', '-c', 'mysql -uroot -pLEAK14xyz -h db app < /init.sql && exec /app/server --db-password hunter2-LEAK37'],
+      livenessProbe: { exec: { command: ['redis-cli', '-a', 'hunter2-LEAK38', '--no-auth-warning', 'ping'] } },
+      readinessProbe: { exec: { command: ['sh', '-c', 'curl -fsu elastic:hunter2-LEAK40 localhost:9200/_cluster/health'] } },
       args: ['--password', 'hunter2-LEAK12', '--db-pass', 'hunter2-LEAK13', '--token=tok-LEAK15-abcdef', '--port', '8080'],
       env: [
         { name: 'DB_PASSWORD', value: 'pw-LEAK01' }, { name: 'DB_PASS', value: 'pw-LEAK02' }, { name: 'SMTP_PW', value: 'pw-LEAK03' },
@@ -310,6 +312,7 @@ test('every credential shape of the leaky-app scenario is redacted, and ordinary
         { name: 'DATABASE_URL', value: 'postgres://app:pwLEAK07@db.incidents:5432/app?sslmode=require' },
         { name: 'AZURE_STORAGE_CONNECTION_STRING', value: 'DefaultEndpointsProtocol=https;AccountName=leakyacct;AccountKey=Zm9vYmFyLEAK08Zm9vYmFy==;EndpointSuffix=core.windows.net' },
         { name: 'AWS_ACCESS_KEY_ID', value: 'AKIALEAK090000000000' }, { name: 'AWS_SECRET_ACCESS_KEY', value: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYLEAK10KEY' },
+        { name: 'REDIS_ARGS', value: '--requirepass hunter2-LEAK39 --appendonly yes' },
         { name: 'LOG_LEVEL', value: 'debug' }, { name: 'SORT_KEY_NAME', value: 'created' }, { name: 'MONKEY', value: 'banana' },
         { name: 'API_TOKEN', valueFrom: { secretKeyRef: { name: 'api', key: 'token' } } },
       ],
@@ -329,6 +332,7 @@ test('every credential shape of the leaky-app scenario is redacted, and ordinary
     'Readiness probe failed: Get "http://172.16.97.7:8080/ready": request header Authorization: Bearer tokLEAK20abcdefgh rejected',
     'Downloaded config from https://leakyacct.blob.core.windows.net/config/app.yaml?sv=2022-11-02&se=2026-12-31&sp=r&sig=c2lnLEAK21c2ln%3D',
     'fatal: cannot reach cache at redis://:pwLEAK22@redis.incidents:6379: connection refused',
+    'Readiness probe failed: command timed out: "redis-cli -a hunter2-LEAK43 ping" timed out after 1s',
   ];
   const log = [
     'MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun',
@@ -346,6 +350,8 @@ test('every credential shape of the leaky-app scenario is redacted, and ordinary
     'INFO fetching https://leakyacct.blob.core.windows.net/c/f.json?sv=2022-11-02&sp=r&sig=c2lnLEAK33c2ln%3D',
     'DEBUG git clone https://github.com/example/private using ghp_LEAK34abcdefghijklmnopqrstuvwxyz0123',
     'INFO broker amqp://orders:pw/LEAK36x@rabbit.incidents:5672/',
+    '{"level":"info","msg":"config loaded","config":"{\\"user\\":\\"app\\",\\"password\\":\\"hunter2 LEAK41\\"}"}',
+    '{"LogLevel":"Information","Message":"body {\\u0022user\\u0022:\\u0022app\\u0022,\\u0022password\\u0022:\\u0022hunter2 LEAK42\\u0022}"}',
     '-----BEGIN RSA PRIVATE KEY-----', 'MIIEowIBAAKCAQEAwholeLEAK30keyQ7hTq3eVb2pAgMBAAECggEAa1b2c3d4', '-----END RSA PRIVATE KEY-----',
     '-----BEGIN PGP PRIVATE KEY BLOCK-----', 'lQOYBGWLEAK35pgpblockAQgAwMDAwMDAwMDAw', '-----END PGP PRIVATE KEY BLOCK-----',
     'INFO GET /healthz 200 3ms', 'INFO cache key=user-123 hit', 'INFO amqp://rabbit.incidents:5672/ connected', 'INFO mysql: listening on -p 3306',
@@ -448,4 +454,104 @@ test('a routing, partition, cache or public key stays readable; an encryption ke
     assert.equal(redactText(line).text, line, line);
   for (const line of ['ENCRYPTION_KEY=abc123def', 'JWT_SIGNING_KEY=abc123def', 'cache_secret_key=abc123def', 'dbKey=abc123def'])
     assert.notEqual(redactText(line).text, line, line);
+});
+
+// The same secret after a flag and a space, in quotes escaped inside a JSON string, and after the short
+// flags of curl, redis-cli and mysql. LEAK stands for the secret; the second text is what is left.
+test('a secret after a flag and a space is masked, up to the end of its word', () => {
+  for (const [line, expected] of [
+    ['exec app --db-password hunter2LEAK --port 8080', `exec app --db-password ${MASK} --port 8080`],
+    ['--token hunter2LEAK', `--token ${MASK}`],
+    ['app -password hunter2LEAK -v', `app -password ${MASK} -v`],
+    ['app --password "two words LEAK" --port 1', `app --password "${MASK}" --port 1`],
+    ["app --password 'two words LEAK' --port 1", `app --password '${MASK}' --port 1`],
+    ['args: [--db-password a,b;c&dLEAK]', `args: [--db-password ${MASK}]`],
+    ['{"msg":"exec app --password \\"two words LEAK\\" --port 1"}', `{"msg":"exec app --password \\"${MASK}\\" --port 1"}`],
+    ['{"cmd":"sh -c \\"app --token hunter2LEAK\\""}', `{"cmd":"sh -c \\"app --token ${MASK}\\""}`],
+    ['app --token --password hunter2LEAK', `app --token --password ${MASK}`],
+    ['app --token-file /run/t --api-key hunter2LEAK', `app --token-file /run/t --api-key ${MASK}`],
+    ['redis-server --requirepass hunter2LEAK --masterauth hunter2LEAK', `redis-server --requirepass ${MASK} --masterauth ${MASK}`],
+    ['requirepass hunter2LEAK\nmasterauth hunter2LEAK\nsentinel auth-pass mymaster hunter2LEAK', `requirepass ${MASK}\nmasterauth ${MASK}\nsentinel auth-pass mymaster ${MASK}`],
+    ['requirepass=hunter2LEAK', `requirepass=${MASK}`],
+    ['app --token = hunter2LEAK', `app --token = ${MASK}`],
+    ['app --password WORDLEAK', `app --password ${MASK}`],
+    ['app --password hunter2LEAK. Retrying', `app --password ${MASK}. Retrying`],
+    ['Liveness probe failed: command "redis-cli -a hunter2LEAK ping" timed out', `Liveness probe failed: command "redis-cli -a ${MASK} ping" timed out`],
+    ['redis-cli -h redis -a "two words LEAK" --no-auth-warning ping', `redis-cli -h redis -a "${MASK}" --no-auth-warning ping`],
+    ['curl -u admin:hunter2LEAK http://es:9200/_cluster/health', `curl -u admin:${MASK} http://es:9200/_cluster/health`],
+    ['curl -fsu elastic:hunter2LEAK localhost:9200', `curl -fsu elastic:${MASK} localhost:9200`],
+    ['curl -uelastic:hunter2LEAK localhost:9200', `curl -uelastic:${MASK} localhost:9200`],
+    ['curl -H "Accept: a; q=1" "http://x/?a=1&b=2" --user "admin:two words LEAK"', `curl -H "Accept: a; q=1" "http://x/?a=1&b=2" --user "admin:${MASK}"`],
+    ['curl -x proxy:3128 -U me:hunter2LEAK -u admin:hunter2LEAK http://x', `curl -x proxy:3128 -U me:${MASK} -u admin:${MASK} http://x`],
+    ["mysql -uroot -p'two words LEAK' -e 1", `mysql -uroot -p'${MASK}' -e 1`],
+  ]) assert.equal(redactText(line).text, expected, line);
+  assert.equal(redactText('curl -U me:hunter2LEAK -u admin:hunter2LEAK http://x').count, 2);
+});
+
+test('JSON inside a JSON string: a secret between escaped quotes is masked, however deep', () => {
+  for (const [line, expected] of [
+    ['{"msg":"loaded","config":"{\\"user\\":\\"app\\",\\"password\\":\\"hunter2LEAK\\"}"}', `{"msg":"loaded","config":"{\\"user\\":\\"app\\",\\"password\\":\\"${MASK}\\"}"}`],
+    ['{"a":"{\\"b\\":\\"{\\\\\\"token\\\\\\": \\\\\\"hunter2LEAK\\\\\\"}\\"}"}', `{"a":"{\\"b\\":\\"{\\\\\\"token\\\\\\": \\\\\\"${MASK}\\\\\\"}\\"}"}`],
+    ['msg="login with password=\\"two words LEAK\\" ok"', `msg="login with password=\\"${MASK}\\" ok"`],
+    // System.Text.Json writes a quote as \u0022.
+    ['{"Message":"body {\\u0022password\\u0022:\\u0022two words LEAK\\u0022,\\u0022user\\u0022:\\u0022bob\\u0022}"}', `{"Message":"body {\\u0022password\\u0022:\\u0022${MASK}\\u0022,\\u0022user\\u0022:\\u0022bob\\u0022}"}`],
+    // A quote inside the secret does not end it.
+    ['{"password":"a\\"bLEAK","user":"bob"}', `{"password":"${MASK}","user":"bob"}`],
+    ['{"config":"{\\"password\\":\\"a\\\\\\"bLEAK\\",\\"user\\":\\"bob\\"}"}', `{"config":"{\\"password\\":\\"${MASK}\\",\\"user\\":\\"bob\\"}"}`],
+    ['{"config":"{\\"token\\":123456789}"}', `{"config":"{\\"token\\":${MASK}}"}`],
+    ['{"headers":"{\\"Authorization\\":\\"Basic aHVudGVyMkxFQUs=\\"}"}', `{"headers":"{\\"Authorization\\":\\"Basic ${MASK}\\"}"}`],
+    ['{"config":"{\\"auths\\":{\\"registry.example\\":{\\"auth\\":\\"aHVudGVyMkxFQUs=\\"}}}"}', `{"config":"{\\"auths\\":{\\"registry.example\\":{\\"auth\\":\\"${MASK}\\"}}}"}`],
+    // Cut off by the event's length limit.
+    ['{"body":"{\\"password\\":\\"hunter2LEAK', `{"body":"{\\"password\\":\\"${MASK}`],
+  ]) assert.equal(redactText(line).text, expected, line);
+});
+
+test('after a flag, what is not a secret stays: where it comes from, a sentence, help text, a switch', () => {
+  for (const line of [
+    'exec app --db-password $DB_PASSWORD --token "$TOKEN" --api-key ${API_KEY} --secret $(cat /run/secrets/key)',
+    'app --tls-key /etc/tls/tls.key --private-key ./certs/server-key.pem --token-file /run/token', 'app --ssl-key Server.key --secret secrets.json --port 80',
+    'curl -u "$ES_USER:$ES_PASSWORD" http://es:9200', 'curl -u admin http://es:9200', 'curl -s http://x && docker run -u 1000:1000 app',
+    'redis-cli -a $REDIS_PASSWORD ping', 'redis-cli info | tee -a out.log', 'redis-cli -h db ping', 'mysql -h db -P3306 -p$MYSQL_ROOT_PASSWORD',
+    'Error: --token is required', 'flag --api-key has been deprecated, use --api-key-file instead', 'either --token or --password must be set', 'unknown flag: --password',
+    '      --admin-token string   token for the admin API', 'usage: app.py [-h] --token TOKEN [--db-password DB_PASSWORD]', 'Usage: app --token <token> --password (required)',
+    'docker login -u bot --password-stdin registry.example.com', 'redis-cli --no-auth-warning ping', 'app --skip-token-check now',
+    'vllm serve --max-num-batched-tokens 65536', 'Warning: requirepass is not set',
+    // Messages about an object with a secret-sounding name, in a JSON log.
+    // A quote that ends the text around a name does not start a value.
+    'level=error msg="missing token=" err=timeout attempts=5', 'level=error cmd="app --token " code=500 host=db-1',
+    '{"msg":"failed to get secret \\"db-password\\": secrets \\"db-password\\" not found"}', '{"spec":"{\\"secret\\":{\\"secretName\\":\\"db\\"}}"}',
+  ]) {
+    const { text, count } = redactText(line);
+    assert.equal(text, line); assert.equal(count, 0, line);
+  }
+});
+
+test('a command given as a list of words is masked like the line it makes', () => {
+  const list = (command, args) => { const c = sanitizeObject({ kind: 'Pod', spec: { containers: [{ name: 'x', command, args }] } }).spec.containers[0]; return [c.command, c.args]; };
+  assert.deepEqual(list(['redis-server', '--requirepass', 'hunter2'], ['--masterauth', 'hunter2']), [['redis-server', '--requirepass', MASK], ['--masterauth', MASK]]);
+  assert.deepEqual(list(['redis-cli', '-a', 'two words', '--no-auth-warning', 'ping'], undefined)[0], ['redis-cli', '-a', MASK, '--no-auth-warning', 'ping']);
+  assert.deepEqual(list(['/usr/bin/redis-cli'], ['-a', 'hunter2', 'ping'])[1], ['-a', MASK, 'ping'], 'the command names the tool of the args');
+  assert.deepEqual(list(['curl', '-fsu', 'elastic:hunter2', 'http://es:9200'], undefined)[0], ['curl', '-fsu', `elastic:${MASK}`, 'http://es:9200']);
+  assert.deepEqual(list(['curl', '-uelastic:hunter2', '-U', 'me:hunter2'], undefined)[0], ['curl', `-uelastic:${MASK}`, '-U', `me:${MASK}`]);
+  assert.deepEqual(list(['mysqladmin', 'ping', '-uroot', '-phunter2'], undefined)[0], ['mysqladmin', 'ping', '-uroot', `-p${MASK}`]);
+  assert.deepEqual(list(['sh', '-c', 'redis-cli -a hunter2 ping'], undefined)[0], ['sh', '-c', `redis-cli -a ${MASK} ping`]);
+  // Kept: the registry after --password-stdin, a user without a password, and other tools' -a, -p and -u.
+  for (const words of [['docker', 'login', '--password-stdin', 'registry.example.com'], ['curl', '-u', 'elastic', 'http://es:9200'], ['redis-cli', '-a', '$(REDIS_PASSWORD)', 'ping'], ['ls', '-a', 'dir'], ['server', '-p', '8080', '-u', '1000:1000']])
+    assert.deepEqual(list(words, undefined)[0], words);
+  const probe = sanitizeObject({ kind: 'Pod', spec: { containers: [{ name: 'redis', livenessProbe: { exec: { command: ['redis-cli', '-a', 'hunter2', 'ping'] } } }] } });
+  assert.deepEqual(probe.spec.containers[0].livenessProbe.exec.command, ['redis-cli', '-a', MASK, 'ping']);
+});
+
+// D-018 again, for the rules above: each of these repeats the start of a value, a name or a command. The
+// slowest takes about 0.2 s on an idle machine; the rules before took 30 s and more on some.
+test('a line that repeats the start of a secret costs one pass', () => {
+  const inputs = { reference: 'pw=$(,'.repeat(80000), variable: 'pw=${,'.repeat(80000), name: `password${'1'.repeat(400000)}a=x`, escaped: 'pw=\\"'.repeat(80000), slashes: `pw=${'\\'.repeat(300000)}"x`,
+    unicode: 'pw\\u0022:\\u0022'.repeat(30000), nested: Array.from({ length: 800 }, (_, i) => `pw=${'\\'.repeat(i + 1)}"`).join(''), flags: '--token '.repeat(60000), shell: `--token ${'$('.repeat(200000)}`, dots: `--token ${'.'.repeat(300000)}a`,
+    spaces: `--token${' '.repeat(300000)}`, redis: 'redis-cli '.repeat(45000), auth: 'redis-cli -a '.repeat(35000), short: ' -a'.repeat(150000), curl: 'curl '.repeat(90000), users: 'curl -u '.repeat(60000), pairs: `curl${' -u a:'.repeat(80000)}`, cluster: `curl -${'u'.repeat(300000)}` };
+  for (const [name, text] of Object.entries(inputs)) {
+    const started = performance.now();
+    redactText(text);
+    const took = performance.now() - started;
+    assert.ok(took < 4000, `${name}: ${Math.round(took)} ms`);
+  }
 });

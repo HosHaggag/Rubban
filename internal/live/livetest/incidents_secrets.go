@@ -54,6 +54,13 @@ var SecretShapes = map[string]string{
 	"LEAK34": "log GitHub token ghp_",
 	"LEAK35": "log PGP private key block",
 	"LEAK36": "log amqp://user:password@host with / in the password",
+	"LEAK37": "command sh -c app --db-password <value> (a space, not =)",
+	"LEAK38": "exec probe redis-cli -a <value>, a list of words",
+	"LEAK39": "env REDIS_ARGS --requirepass <value>",
+	"LEAK40": "exec probe sh -c curl -u user:<value>",
+	"LEAK41": "log JSON inside a JSON string, its quotes escaped (\\\"password\\\":\\\"…\\\")",
+	"LEAK42": "log JSON inside a JSON string as .NET writes it (\\u0022password\\u0022:…)",
+	"LEAK43": "event message with the command of a probe, redis-cli -a <value>",
 }
 
 // secretsLogTail is the number of lines the report reads by default; the key block of LEAK29 starts
@@ -67,7 +74,7 @@ func seedSecrets(s *Server, now time.Time) {
 	labels := Object{"app": name}
 	pemKey := "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjLEAK11AgEAAoIBAQC7\\n-----END PRIVATE KEY-----\\n"
 	container := Object{"name": name, "image": "registry.example/leaky-app:2.3.1",
-		"command": []any{"sh", "-c", "mysql -uroot -pLEAK14xyz -h db app < /init.sql && exec /app/server"},
+		"command": []any{"sh", "-c", "mysql -uroot -pLEAK14xyz -h db app < /init.sql && exec /app/server --db-password hunter2-LEAK37"},
 		"args":    []any{"--password", "hunter2-LEAK12", "--db-pass", "hunter2-LEAK13", "--token=tok-LEAK15-abcdef", "--port", "8080"},
 		"env": []any{
 			Object{"name": "DB_PASSWORD", "value": "pw-LEAK01"},
@@ -81,10 +88,13 @@ func seedSecrets(s *Server, now time.Time) {
 			Object{"name": "AWS_ACCESS_KEY_ID", "value": "AKIALEAK090000000000"},
 			Object{"name": "AWS_SECRET_ACCESS_KEY", "value": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYLEAK10KEY"},
 			Object{"name": "GOOGLE_CREDENTIALS_JSON", "value": `{"type":"service_account","project_id":"leaky","private_key":"` + pemKey + `"}`},
+			Object{"name": "REDIS_ARGS", "value": "--requirepass hunter2-LEAK39 --appendonly yes"},
 			Object{"name": "LOG_LEVEL", "value": "debug"},
 			Object{"name": "DB_PASSWORD_FROM_SECRET", "valueFrom": Object{"secretKeyRef": Object{"name": "leaky-db", "key": "password"}}},
 		},
-		"resources": Object{"requests": Object{"cpu": "100m", "memory": "128Mi"}, "limits": Object{"memory": "256Mi"}}}
+		"livenessProbe":  Object{"exec": Object{"command": []any{"redis-cli", "-a", "hunter2-LEAK38", "--no-auth-warning", "ping"}}},
+		"readinessProbe": Object{"exec": Object{"command": []any{"sh", "-c", "curl -fsu elastic:hunter2-LEAK40 localhost:9200/_cluster/health"}}},
+		"resources":      Object{"requests": Object{"cpu": "100m", "memory": "128Mi"}, "limits": Object{"memory": "256Mi"}}}
 	annotations := Object{
 		"example.com/registry-auth": `{"auths":{"registry.example":{"auth":"dXNlcjpodW50ZXIyLEAK16"}}}`,
 		"example.com/cache":         "redis://:pwLEAK17@cache.incidents:6379",
@@ -122,6 +132,7 @@ func seedSecrets(s *Server, now time.Time) {
 	event("Warning", "BackOff", "Back-off restarting failed container "+name+" in pod "+secretsPod+"_"+ns+"("+uid+")", time.Minute, 160)
 	event("Warning", "Failed", `Failed to pull image "registry.example/leaky-app:2.3.0": failed to resolve reference "https://deploy:pwLEAK19@registry.example/v2/leaky-app/manifests/2.3.0": unauthorized`, 35*time.Minute, 2)
 	event("Warning", "Unhealthy", "Readiness probe failed: Get \"http://172.16.97.7:8080/ready\": request header Authorization: Bearer tokLEAK20abcdefgh rejected", 4*time.Minute, 12)
+	event("Warning", "Unhealthy", "Readiness probe failed: command timed out: \"redis-cli -a hunter2-LEAK43 ping\" timed out after 1s", 5*time.Minute, 7)
 	event("Normal", "Pulled", "Downloaded config from https://leakyacct.blob.core.windows.net/config/app.yaml?sv=2022-11-02&se=2026-12-31&sp=r&sig=c2lnLEAK21c2ln%3D", 3*time.Minute, 9)
 }
 
@@ -158,6 +169,8 @@ func secretsLog() []string {
 	add("INFO fetching https://leakyacct.blob.core.windows.net/c/f.json?sv=2022-11-02&sp=r&sig=c2lnLEAK33c2ln%3D")
 	add("DEBUG git clone https://github.com/example/private using ghp_LEAK34abcdefghijklmnopqrstuvwxyz0123")
 	add("INFO broker amqp://orders:pw/LEAK36x@rabbit.incidents:5672/")
+	add(`{"level":"info","msg":"config loaded","config":"{\"user\":\"app\",\"password\":\"hunter2 LEAK41\"}"}`)
+	add(`{"LogLevel":"Information","Message":"body {\u0022user\u0022:\u0022app\u0022,\u0022password\u0022:\u0022hunter2 LEAK42\u0022}"}`)
 	// A request body echoed into the log: Markdown and HTML that must stay inside the report's code block.
 	add("DEBUG request body follows")
 	add("```")

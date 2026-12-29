@@ -14,9 +14,9 @@ export const kindOf = resource => KIND_OF[resource] || resource;
 // ---- Redaction ---------------------------------------------------------------------------------
 // Names that say "the value next to me is a secret". Keys that only point at a secret (secretName,
 // tokenPath, passwordFile) end in one of SAFE_SUFFIX and are left alone.
-const SENSITIVE = 'passw(?:or)?d|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|dsn|connection[_-]?string|auth';
+const SENSITIVE = 'passw(?:or)?d|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|dsn|connection[_-]?string|auth|requirepass';
 const SENSITIVE_KEY = new RegExp(`(?:${SENSITIVE})`, 'i');
-const SAFE_SUFFIX = /(?:name|names|ref|path|file|dir|type|kind|url|uri|endpoint|length|count|size|ttl|seconds|expiry|expires|expiration|enabled|required|mode|header|policy|version|provider|method|issuer|audience|format)$/i;
+const SAFE_SUFFIX = /(?:name|names|ref|path|file|dir|type|kind|url|uri|endpoint|length|count|size|ttl|seconds|expiry|expires|expiration|enabled|required|mode|header|policy|version|provider|method|issuer|audience|format|stdin)$/i;
 export const sensitiveKey = key => SENSITIVE_KEY.test(key) && !SAFE_SUFFIX.test(String(key).replace(/[^A-Za-z]+$/, ''));
 // Names of variables, flags and key=value pairs, which also use short forms an object field would
 // not: DB_PASS, SMTP_PW, ENCRYPTION_KEY, JWT_SIGNING_KEY, --db-pass, dbPass, pass=. Fields named
@@ -37,6 +37,8 @@ export const headerSecret = (name, value) => {
   const key = String(name || '').replace(/^-+/, '');
   return /header$/i.test(key.replace(/[^A-Za-z]+$/, '')) && SENSITIVE_KEY.test(key) && !HEADER_NAME.test(String(value ?? '').trim());
 };
+// Does this flag take a secret as its next word? A switch such as --no-auth-warning takes none.
+const takesSecret = (flag, word) => !/^--?(?:no|skip|disable|enable|without)-/i.test(flag) && (secretName(flag) || headerSecret(flag, word));
 // Values that are clearly not secrets: empty, placeholders and references.
 const HARMLESS = /^(?:|null|nil|none|<none>|true|false|yes|no|on|off|\*+|x+|‹redacted›|\[redacted\]|<redacted>|redacted|\$\(.*\)|\$\{.*\}|changeme)$/i;
 
@@ -66,6 +68,46 @@ function maskCutKeys(text, masked) {
   return out.join('\n');
 }
 
+// A quoted value, up to its closing quote. The quotes of JSON inside a JSON string are escaped (\"…\", or
+// \u0022…\u0022 as .NET writes them): that value ends at a quote with as many backslashes as the first
+// or fewer, for one inside the value has more, or with its line.
+const QUOTED = String.raw`(?:(?<slashes>\\{1,15})(?:"|u0022)(?<escaped>(?:[^\\"\n]|\\+(?!\\|"|u0022)|\k<slashes>\\+(?:"|u0022))*)|"(?<double>(?:[^"\\\n]|\\.)*)(?=")|'(?<single>[^'\n]*)(?='))`;
+// The word after a flag: quoted, or up to a space or a quote, with $(…) read as one.
+const WORD = String.raw`(?:${QUOTED}|(?<bare>(?:\$\([^)\n]{0,256}\)|[^\s"'\x60])+))`;
+const valueOf = groups => groups.escaped ?? groups.double ?? groups.single ?? groups.bare;
+const withoutTail = (all, tail) => all.slice(0, all.length - tail.length);
+// The name before a value, read whole, from where it starts, and once: (?=(…))\k cannot give characters
+// back, so a long run such as "-key-key-key…" or a base64url blob costs one pass instead of seconds.
+const NAME = String.raw`(?=[A-Za-z0-9_.-]{0,256}?(?:passw(?:or)?d|passphrase|pwd|pass|pw|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|accountkey|sharedaccesskey|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|key|masterauth))(?=(?<name>[A-Za-z0-9_.-]{1,256}))\k<name>(?![A-Za-z0-9_.-])`;
+// What says where the secret comes from stays readable: a variable or a file.
+const POINTER = /^(?:\$(?:[0-9@*]|[A-Z_][A-Z0-9_]*)|(?:~|\.\.?)?(?:\/[a-z0-9_.@-]+)+\/?|[\w.@/~-]+\.(?:key|pem|crt|cer|p12|pfx|jks|json|ya?ml|txt|conf|env))$/;
+const stays = word => HARMLESS.test(word) || POINTER.test(word);
+// And so does a word after a flag that is not its value: a sentence that goes on ("--token is required"),
+// help text that names the kind of value ("--token string", "--token TOKEN", "--token <token>",
+// "--token (required)"), and a number of tokens.
+const PROSE = /^(?:an?|and|are|arguments?|as|at|be|but|by|can(?:not)?|could|does|empty|file|flags?|for|from|has|have|if|in|instead|int|invalid|is|may|missing|must|needs?|nor|not|of|on|options?|or|parameter|provided|requires?|required|set|should|specified|string(?:s|Array|Slice)?|the|this|to|unset|used|values?|via|was|were|when|will|with|without|would|<[\w -]+>|\([a-z]+)$/;
+const notItsValue = (flag, word) => PROSE.test(word) || `_${flag.replace(/\W/g, '_').toUpperCase()}`.endsWith(`_${word}`) || (/tokens$/i.test(flag) && /^\d+$/.test(word));
+// A match that ends in a WORD, with the word masked from `start` on. Closing brackets and punctuation after a
+// bare word are not part of it.
+function maskWord(all, groups, { start = () => 0, skip = () => false } = {}) {
+  const word = valueOf(groups);
+  let end = word.length;
+  if (groups.bare) while (end > 0 && ')]},.:;\\'.includes(word[end - 1])) end--;
+  const from = start(word.slice(0, end));
+  const secret = word.slice(from, end);
+  if (stays(secret) || stays(word.slice(from)) || (groups.bare && skip(secret))) return all;
+  return `${withoutTail(all, word)}${word.slice(0, from)}${MASK}${word.slice(end)}`;
+}
+// curl -u user:password, however often on a line. Without a colon there is no password, and 1000:1000 is a
+// user and a group.
+const CURL_USER = new RegExp(`[ \\t](?:-[a-z]*u[ \\t]*|--(?:proxy-)?user[ \\t]+)${WORD}`, 'gi');
+const afterUser = word => (/^\d+:\d+$/.test(word) ? word.length : word.indexOf(':') + 1 || word.length);
+const maskCurl = (text, masked) => text.replace(/\bcurl\b[^\n]*/gi, line => line.replace(CURL_USER, (all, ...rest) => {
+  const next = maskWord(all, rest.at(-1), { start: afterUser });
+  if (next !== all) masked();
+  return next;
+}));
+
 const PATTERNS = [
   // PEM and PGP private keys, also when the tail cut the block's end off.
   [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY( BLOCK)?-----[\s\S]*?(?:-----END \1PRIVATE KEY\2-----|$)/g, () => MASK],
@@ -74,7 +116,7 @@ const PATTERNS = [
   // JSON Web Tokens.
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g, () => MASK],
   // Authorization headers and bearer tokens.
-  [/\b(authorization["']?[ \t]*[:=][ \t]*["']?)(?:(bearer|basic|token|digest|negotiate)[ \t]+)?([^\s"',;]+)/gi, (all, head, scheme) => `${head}${scheme ? `${scheme} ` : ''}${MASK}`],
+  [/\b(authorization(?:\\*["']|\\+u0022)?[ \t]*[:=][ \t]*(?:\\*["']|\\+u0022)?)(?:(bearer|basic|token|digest|negotiate)[ \t]+)?([^\s"',;\\]+)/gi, (all, head, scheme) => `${head}${scheme ? `${scheme} ` : ''}${MASK}`],
   [/\b(bearer)([ \t]+)([A-Za-z0-9._~+/=-]{8,})/gi, (all, scheme, space) => `${scheme}${space}${MASK}`],
   // user:password@ in URLs.
   // The user name may be empty (redis://:password@host) and the password may hold "/" or "@": it ends
@@ -86,23 +128,30 @@ const PATTERNS = [
   [/([?&](?:sig|x-amz-signature|x-goog-signature)=)[^&\s'"#]+/gi, (all, head) => `${head}${MASK}`],
   [/(hooks\.slack\.com\/services\/)[^\s'"]+/gi, (all, head) => `${head}${MASK}`],
   // A Docker config's "auth" (base64 user:password), XML elements, and `aws configure set` values.
-  [/("auth"[ \t]*:[ \t]*")([^"\n]+)"/gi, (all, head, value) => (HARMLESS.test(value) ? all : `${head}${MASK}"`)],
+  [new RegExp(String.raw`(?:"|\\u0022)auth(?:\\*"|\\+u0022)[ \t]*:[ \t]*${QUOTED}`, 'gi'), (all, ...rest) => { const value = valueOf(rest.at(-1)); return HARMLESS.test(value) ? all : withoutTail(all, value) + MASK; }],
   [/<((?:[A-Za-z]+:)?(?:password|passwd|secret|token|apikey|api_key|accesskey|access_key|privatekey|private_key|clientsecret|client_secret))>([^<]+)<\/\1>/gi, (all, tag, value) => (HARMLESS.test(value) ? all : `<${tag}>${MASK}</${tag}>`)],
   [/\b(aws_secret_access_key|aws_session_token)([ \t]+)([^\s"']{8,})/gi, (all, key, space) => `${key}${space}${MASK}`],
-  // mysql -p<password> (no space: the value is joined to the flag).
-  [/\b((?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,1024}?[ \t]-p)([^\s'"]+)/gi, (all, head) => `${head}${MASK}`],
+  // The short flags of three tools: mysql -p<password> (no space: the value is joined to the flag),
+  // redis-cli -a password, and curl -u user:password.
+  [new RegExp(String.raw`\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]{0,1024}?[ \t]-p${WORD}`, 'g'), (all, ...rest) => maskWord(all, rest.at(-1))],
+  [new RegExp(String.raw`\b(?:redis|valkey|keydb)-cli\b[^\n|;&]{0,1024}?[ \t]-a[ \t]+${WORD}`, 'g'), (all, ...rest) => maskWord(all, rest.at(-1))],
+  [null, maskCurl],
   // AWS access key ids and well-known token formats.
   [/\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[A-Z0-9]{16}\b/g, () => MASK],
   [/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{35})\b/g, () => MASK],
+  // --db-password hunter2, --token "hunter2": the value is the next word, as in Redis's configuration
+  // (requirepass hunter2, sentinel auth-pass <master> hunter2).
+  [new RegExp(String.raw`(?<![A-Za-z0-9_.-])(?=-|requirepass|masterauth|(?<=sentinel[ \t])auth-pass)${NAME}(?:(?<=[ \t]auth-pass)[ \t]+[^\s"']+)?[ \t]+(?![-=:])${WORD}`, 'gi'),
+    (all, ...rest) => { const { name, ...groups } = rest.at(-1); return takesSecret(name, valueOf(groups)) ? maskWord(all, groups, { skip: word => notItsValue(name, word) }) : all; }],
   // password=…, "token": "…", api_key: …, --secret=…
-  // The name is read whole, from where it starts, and once: (?=(…))\2 cannot give characters back, so
-  // a long run such as "-key-key-key…" or a base64url blob costs one pass instead of seconds.
-  [/(^|[^A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*?(?:passw(?:or)?d|passphrase|pwd|pass|pw|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|accountkey|sharedaccesskey|client[_-]?secret|credentials?|session[_-]?(?:id|key|token)|cookie|signature|key))(?=([A-Za-z0-9_.-]+))\2(["']?[ \t]*[:=][ \t]*)(?:"([^"\n]*)"|'([^'\n]*)'|(\$\([^)\s]*\)|\$\{[^}\s]*\}|[^\s"'&,;}\])]+))/gi,
-    (all, lead, key, sep, dq, sq, bare) => {
-      const value = dq ?? sq ?? bare ?? '';
-      if ((!secretName(key.replace(/^[-.]+/, '')) && !headerSecret(key.replace(/^[-.]+/, ''), value)) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
-      const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '';
-      return `${lead}${key}${sep}${quote}${MASK}${quote}`;
+  [new RegExp(String.raw`(?<![A-Za-z0-9_.-])${NAME}(?<sep>(?:\\*["']|\\+u002[27])?[ \t]*[:=][ \t]*)(?:${QUOTED}|(?<bare>\$\([^)\s]{0,256}\)|\$\{[^}\s]{0,256}\}|[^\s"'&,;}\])]+))`, 'gi'),
+    (all, ...rest) => {
+      const groups = rest.at(-1); const value = valueOf(groups); const name = groups.name.replace(/^(?:u002[27]|[-.])+/, '');
+      if ((!secretName(name) && !headerSecret(name, value)) || HARMLESS.test(value) || /^(?:\d{1,4}|[\d.]+(?:ms|s|m|h))$/.test(value)) return all;
+      // Between escaped quotes the name is a JSON key, and its value is quoted too unless it is a number:
+      // secret \"db-password\": not found is a sentence.
+      if (groups.sep.startsWith('\\') && groups.bare && !/^\d+$/.test(value)) return all;
+      return withoutTail(all, value) + MASK;
     }],
 ];
 
@@ -131,6 +180,28 @@ export function redactText(text) { const r = createRedactor(); return { text: r.
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+// Where the secret starts in the word after a flag of these tools, or in a word joined to the flag
+// (-phunter2, -uadmin:hunter2); -1 when there is none.
+const TOOL = /(?:^|\/)(?:(curl)|((?:redis|valkey|keydb)-cli)|(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump))$/;
+function toolSecret([, curl, redis], flag, word) {
+  if (redis) return flag === '-a' ? 0 : -1;
+  if (!curl) return /^-p./.test(word) ? 2 : -1;
+  const user = (/^(?:-[a-z]*u|--(?:proxy-)?user)$/i.test(flag) ? /^[^\s:]+:./ : /^-[a-z]*u[^\s:]+:./i).exec(word);
+  return user ? user[0].length - 1 : -1;
+}
+// A command given as a list of words (["--password", "hunter2"]) is masked like the line it makes.
+// `before` are the words that come first: a container's command, for its args.
+function maskList(words, before, redactor) {
+  let tool = null; let flag = '';
+  const next = word => { tool = TOOL.exec(word) || tool; flag = word; };
+  before.forEach(next);
+  return words.map(word => {
+    const from = /^--?[A-Za-z0-9_.-]+$/.test(flag) && takesSecret(flag, word) ? 0 : tool ? toolSecret(tool, flag, word) : -1;
+    next(word);
+    return from < 0 || HARMLESS.test(word.slice(from)) ? redactor.text(word) : word.slice(0, from) + redactor.mask();
+  });
+}
+
 // A copy of a Kubernetes object fit for a report: no managedFields or last-applied configuration,
 // Secret values replaced by their key names, likely secrets in env values, args and annotations masked.
 export function sanitizeObject(object, redactor = createRedactor()) {
@@ -146,18 +217,16 @@ export function sanitizeObject(object, redactor = createRedactor()) {
   if (copy.kind === 'Secret') {
     for (const field of ['data', 'stringData']) if (isObject(copy[field])) for (const key of Object.keys(copy[field])) copy[field][key] = redactor.mask();
   }
-  const walk = (value, key) => {
+  const walk = (value, key, parent) => {
     if (typeof value === 'string') return key && (sensitiveKey(key) || headerSecret(key, value)) && !HARMLESS.test(value) ? redactor.mask() : redactor.text(value);
     if (Array.isArray(value)) {
-      // ["--password", "hunter2"]: the value follows its flag.
-      if ((key === 'args' || key === 'command') && value.every(item => typeof item === 'string')) {
-        return value.map((item, index) => (index > 0 && /^--?[A-Za-z0-9_.-]+$/.test(value[index - 1]) && (secretName(value[index - 1]) || headerSecret(value[index - 1], item)) && !HARMLESS.test(item) ? redactor.mask() : redactor.text(item)));
-      }
+      const words = list => Array.isArray(list) && list.every(item => typeof item === 'string');
+      if ((key === 'args' || key === 'command') && words(value)) return maskList(value, key === 'args' && words(parent?.command) ? parent.command : [], redactor);
       return value.map(item => walk(item, ''));
     }
     if (!isObject(value)) return value;
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = walk(v, k);
+    for (const [k, v] of Object.entries(value)) out[k] = walk(v, k, value);
     // An env entry { name: DB_PASSWORD, value: … }.
     if (typeof value.name === 'string' && typeof value.value === 'string' && (secretName(value.name) || headerSecret(value.name, value.value)) && !HARMLESS.test(value.value) && out.value !== MASK) out.value = redactor.mask();
     return out;
