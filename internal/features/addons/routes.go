@@ -11,13 +11,16 @@ import (
 func init() {
 	server.RegisterRoutes(func(b *server.Backend, q *server.Request) (any, int, bool, error) {
 		var v any
+		var err error
 		switch q.Method + " " + q.Route {
 		case "GET /api/addons/catalog":
 			v = catalogView()
+		case "GET /api/addons":
+			v, err = routeScan(b, q)
 		default:
 			return nil, 0, false, nil
 		}
-		return v, 200, true, nil
+		return v, 200, true, err
 	})
 }
 

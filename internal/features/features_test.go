@@ -20,6 +20,7 @@ func TestEveryFeatureRegistersItsRoutes(t *testing.T) {
 	for _, c := range []struct{ method, route string }{
 		{"POST", "/api/access/check"},
 		{"GET", "/api/addons/catalog"},
+		{"GET", "/api/addons"},
 		{"POST", "/api/argocd"},
 		{"POST", "/api/compare"},
 		{"POST", "/api/ai"},
