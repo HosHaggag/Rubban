@@ -35,6 +35,15 @@ async function run(page) {
     }
     if (missed) throw new Error(`${missed} of ${TIMES} did nothing`);
   });
+  // Rows that count their pods or add up what they use: a pod that changes somewhere else leaves them alone.
+  for (const view of ['Deployments', 'Services', 'Nodes']) await check(`every press on a row of ${view} counts, and its ⋮ keeps the keyboard`, async () => {
+    await ui.openView(view); await page.waitForFunction(`document.querySelector('#main h1')?.textContent === '${view}' && !!document.querySelector('#main tbody td.name')`); await sleep(1500);
+    let missed = 0;
+    for (let i = 0; i < TIMES; i++) { await press('#main tbody td.name', /./); if (await page.eval(`document.querySelector('#drawer').classList.contains('hidden')`)) missed++; await page.press('Escape'); await sleep(150); }
+    if (missed > 1) throw new Error(`${missed} of ${TIMES} did nothing`); // one can meet the new usage figures, read every 15 s
+    await page.eval(`(() => { const row = document.querySelector('#main tbody tr[data-key]'); row.querySelector('.row-menu').focus(); })()`); await sleep(3000);
+    const focus = await page.eval(`document.activeElement.className`); if (focus !== 'row-menu') throw new Error(`the focus is on "${focus || 'the page'}"`);
+  });
   await check("a filter typed in an application's details stays", async () => {
     await ui.openView('Applications'); await page.click('#main tbody td.name'); await sleep(500);
     await page.type('#drawer-content input.table-search', 'app'); await sleep(2500);

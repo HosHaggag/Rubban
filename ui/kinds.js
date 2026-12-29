@@ -48,6 +48,14 @@ export function pageContext(usage) {
       if (!memo.has(key)) memo.set(key, usage ? usage.summarize(ctx.podsFor(item)) : null);
       return memo.get(key);
     },
+    // What the cells of a row show of its pods, their usage and its volume, for the row's stamp: a pod
+    // that changes anywhere else in the cluster is no reason to make the row anew under the mouse.
+    shows(item) {
+      if (['Service', 'PodDisruptionBudget'].includes(item.kind)) return '';
+      const pods = ctx.podsFor(item);
+      const of = item.kind === 'PersistentVolumeClaim' ? pods.map(pod => pod.metadata?.name) : [pods.length, pods.filter(pod => !['Succeeded', 'Failed'].includes(pod.status?.phase)).length, ...Object.values(ctx.summary(item) || {})];
+      return `${ctx.podsReady}.${usage?.version ?? 0}.${ctx.volumes?.version ?? 0}.${of.join(',')}`;
+    },
   };
   return ctx;
 }

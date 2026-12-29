@@ -347,7 +347,8 @@ export function table(items, columns, onRow, options = {}) {
     for (const child of [...body.children]) if (!keep.has(child)) child.remove();
     nodes.forEach((node, index) => { if (body.children[index] !== node) body.insertBefore(node, body.children[index] || null); });
     if (focusedKey && document.activeElement !== focused) {
-      const again = focused?.isConnected ? focused : trs.find(tr => tr.dataset.key === focusedKey);
+      const row = trs.find(tr => tr.dataset.key === focusedKey);
+      const again = focused?.isConnected ? focused : (focused?.classList.contains('row-menu') && row?.querySelector('.row-menu')) || row;
       again?.focus({ preventScroll: true });
     }
     if (!filtered.length) {

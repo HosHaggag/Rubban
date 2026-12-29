@@ -1214,7 +1214,7 @@ async function resourcePage(tab) {
   const strip = el('div', { class: 'usage-strip' });
   // Volume claims also take their fill into account (from /api/volumes, once it arrives).
   const toneOf = resource === 'persistentvolumeclaims' ? item => healthTone(resource, item, { fill: volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.level || '' }) : item => healthTone(resource, item);
-  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.version()}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase().replace(/\bargo cd\b/, 'Argo CD')}…` });
+  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.shows(item)}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase().replace(/\bargo cd\b/, 'Argo CD')}…` });
   root.append(strip, view);
   // `received`: the list has arrived once. Until then a pods or usage refresh must not draw the
   // empty list, which said "No resources found" and "0 items" while the first page was on its way.
@@ -1381,7 +1381,7 @@ async function applicationsPage() {
     // status stays whole; the id keeps Status among the columns that never give way.
     { id: 'status', title: 'Status', render: app => badge(...app.status) }, { title: 'Managed by', give: 2, render: app => app.managedByText },
     { title: 'Version', give: 1, render: app => app.versionText }, { title: 'Age', give: 5, render: app => age(app.created) },
-  ], showApplication, { id: 'applications', rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${appCtx.version()}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', empty: 'No Deployments, StatefulSets or DaemonSets in this scope.' });
+  ], showApplication, { id: 'applications', rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${usage.version}|${Object.values(app.summary || {}).join(',')}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', empty: 'No Deployments, StatefulSets or DaemonSets in this scope.' });
   root.append(view);
   const byKind = {}; const loaded = new Set(); let previous = new Map();
   const resync = consumeResync();
