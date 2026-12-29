@@ -421,9 +421,9 @@ func TestWithoutTheLiveLayerWorkloadsAreNotRead(t *testing.T) {
 	}
 }
 
-func TestFoundIsEmptyWhenTheClusterCannotBeRead(t *testing.T) {
+func TestFoundIsNilWhenTheClusterCannotBeRead(t *testing.T) {
 	f := servertest.NewArgs(t, func([]string, server.RunOptions) server.Result { return servertest.Fail("no") })
-	if got := Found(context.Background(), f.B, "dev", ""); len(got) != 0 {
+	if got := Found(context.Background(), f.B, "dev", ""); got != nil {
 		t.Fatalf("%v", got)
 	}
 	if got := Found(context.Background(), &refuseAll{namespace: "shop"}, "dev", "shop"); !reflect.DeepEqual(got, map[string][]string{"loki": {"shop"}, "argo-rollouts": {}}) {

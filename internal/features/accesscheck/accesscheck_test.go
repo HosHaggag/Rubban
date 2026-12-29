@@ -288,6 +288,34 @@ func TestAccessCheckAsksAboutTheAddonsTheClusterRuns(t *testing.T) {
 	}
 }
 
+// While the cluster is too busy for the scan, the answer lacks the add-ons' rows; the next one has them.
+func TestAccessCheckIsNotRememberedWithoutTheScan(t *testing.T) {
+	h := &canIHandler{}
+	var mu sync.Mutex
+	busy := true
+	f := servertest.NewArgs(t, func(args []string, o server.RunOptions) server.Result {
+		mu.Lock()
+		defer mu.Unlock()
+		if slices.Contains(args, "can-i") {
+			return h.handle(args, o)
+		}
+		if r, ok := servertest.DiscoveryOf(args, "externalsecrets.external-secrets.io"); ok && !busy {
+			return r
+		}
+		return servertest.Fail("Error from server (Timeout): the server was unable to return a response in the time allotted")
+	})
+	body := map[string]any{"context": "dev", "namespace": "apps"}
+	if checks := checkByID(t, f.Post("/api/access/check", body)); checks["logs"]["allowed"] != true || checks["addon-action-external-secrets"] != nil {
+		t.Fatalf("%v", checks)
+	}
+	mu.Lock()
+	busy = false
+	mu.Unlock()
+	if checks := checkByID(t, f.Post("/api/access/check", body)); checks["addon-action-external-secrets"]["allowed"] != true {
+		t.Fatalf("the rows are still missing: %v", checks)
+	}
+}
+
 func TestTheActionsOfAnAddonAreOneRow(t *testing.T) {
 	want := map[string]string{
 		"addon-action-flux":             "Flux: Reconcile now, Suspend, Resume patch kustomizations.kustomize.toolkit.fluxcd.io",

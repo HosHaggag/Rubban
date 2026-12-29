@@ -156,13 +156,15 @@ func (s *state) run(ctx context.Context, b Scanner, kubeContext string, e *scanE
 }
 
 // Found lists the add-ons a cluster runs with the namespaces they were found in, from the kept scan or
-// a new one. It is empty when the cluster cannot be read.
+// a new one. It is nil, not empty, when the scan did not come through.
 func Found(ctx context.Context, b Scanner, kubeContext, namespace string) map[string][]string {
+	result, err := scanOf(ctx, b, kubeContext, namespace, false)
+	if err != nil {
+		return nil
+	}
 	out := map[string][]string{}
-	if result, err := scanOf(ctx, b, kubeContext, namespace, false); err == nil {
-		for id, f := range result.Found {
-			out[id] = f.Namespaces
-		}
+	for id, f := range result.Found {
+		out[id] = f.Namespaces
 	}
 	return out
 }

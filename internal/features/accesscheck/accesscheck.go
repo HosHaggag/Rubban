@@ -6,6 +6,7 @@ package accesscheck
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,8 @@ type accessAnswer struct {
 	Namespace string         `json:"namespace"`
 	Checks    []accessResult `json:"checks"`
 	CheckedAt string         `json:"checkedAt"`
+
+	unscanned bool // the scan for add-ons did not come through, so their rows are missing
 }
 
 type accessMemo struct {
@@ -325,7 +328,7 @@ func accessCheckAll(b deps, ctx context.Context, kubeContext, namespace string) 
 	if groups == nil {
 		groups = []string{}
 	}
-	return accessAnswer{User: user, Groups: groups, Namespace: namespace, Checks: results, CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
+	return accessAnswer{User: user, Groups: groups, Namespace: namespace, Checks: results, CheckedAt: time.Now().UTC().Format(time.RFC3339), unscanned: found == nil}, nil
 }
 
 func routeAccessCheck(b deps, q *server.Request) (any, int, error) {
@@ -349,11 +352,9 @@ func routeAccessCheck(b deps, q *server.Request) (any, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	// A partial answer (some checks timed out) is shown but not remembered.
-	for _, c := range answer.Checks {
-		if c.Error != "" {
-			return answer, 200, nil
-		}
+	// A partial answer (some checks timed out, or the scan did) is shown but not remembered.
+	if answer.unscanned || slices.ContainsFunc(answer.Checks, func(c accessResult) bool { return c.Error != "" }) {
+		return answer, 200, nil
 	}
 	memoFor(b).mu.Lock()
 	if memoFor(b).m == nil {
