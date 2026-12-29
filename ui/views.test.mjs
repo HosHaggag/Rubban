@@ -37,6 +37,19 @@ test('PromQL builders quote label values and scope workload pods', () => {
   assert.equal(stepFor(7 * 86400), 2520);
 });
 
+test('the cluster charts of many workers name the few nodes that are not', () => {
+  const workers = Array.from({ length: 300 }, (_, i) => `ip-10-0-${i >> 8}-${i & 255}.eu-west-1.compute.internal`);
+  const control = ['cp-1', 'cp-2', 'cp-3'];
+  // The server refuses a query longer than 4,000 characters.
+  for (const [key, query] of Object.entries(clusterQueries(workers, control))) assert.ok(query.length < 1000, `${key}: ${query.length} characters`);
+  assert.equal(clusterQueries(workers, control).memory, 'sum(container_memory_working_set_bytes{id="/",node!="",node!~"cp-1|cp-2|cp-3"})');
+  assert.equal(clusterQueries(workers, control).pods, 'count(kube_pod_info{node!="",node!~"cp-1|cp-2|cp-3"})');
+  assert.equal(clusterQueries(control, workers).memory, 'sum(container_memory_working_set_bytes{id="/",node=~"cp-1|cp-2|cp-3"})');
+  // A managed cluster shows no control-plane nodes: its workers are every node.
+  assert.equal(clusterQueries(workers, []).memory, 'sum(container_memory_working_set_bytes{id="/",node!=""})');
+  assert.equal(clusterQueries([], workers).pods, 'count(kube_pod_info{node=~"^$"})');
+});
+
 test('the Metrics of a Deployment count its own pods, not those of workloads named after it', () => {
   const own = new RegExp(`^${podPattern('Deployment', 'shop').regex}$`);
   for (const pod of ['shop-7c66c444db-x2k9p', 'shop-5d9f8b7c6-zz4wq', 'shop-b59c8-4x7wq']) assert.match(pod, own);

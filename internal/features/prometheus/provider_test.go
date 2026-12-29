@@ -202,7 +202,7 @@ func TestPrometheusRange(t *testing.T) {
 	})
 	res := x.Post("/api/prometheus/range", map[string]any{
 		"context": "dev", "start": 1700000000, "end": 1700003600, "step": 30,
-		"queries": map[string]any{"cpu": `sum(rate(x{a="b c"}[5m]))`, "bad": "bad", "Bad Key": "up", "blank": "  ", "num": 5},
+		"queries": map[string]any{"cpu": `sum(rate(x{a="b c"}[5m]))`, "bad": "bad", "Bad Key": "up", "blank": "  ", "num": 5, "long": strings.Repeat("x", 4001)},
 	})
 	if res.Status != 200 {
 		t.Fatalf("%d %s", res.Status, res.Raw)
@@ -223,7 +223,7 @@ func TestPrometheusRange(t *testing.T) {
 		t.Fatalf("values %v", first)
 	}
 	errs := res.Value["errors"].(map[string]any)
-	if errs["bad"] != "parse error: unexpected identifier" || errs["Bad Key"] != "Invalid query" || errs["blank"] != "Invalid query" || errs["num"] != "Invalid query" || len(errs) != 4 {
+	if errs["bad"] != "parse error: unexpected identifier" || errs["Bad Key"] != "Invalid query" || errs["blank"] != "Invalid query" || errs["num"] != "Invalid query" || errs["long"] != "The query is longer than 4,000 characters" || len(errs) != 5 {
 		t.Fatalf("errors %v", errs)
 	}
 	ranges := x.Find(func(a []string) bool { return strings.Contains(servertest.RawPath(a), "query_range?query=sum") })

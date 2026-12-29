@@ -284,9 +284,16 @@ func routePrometheusRange(b deps, q *server.Request) (any, error) {
 		go func() {
 			defer wg.Done()
 			query, isString := value.(string)
-			if !prometheusKeyRE.MatchString(key) || !isString || textutil.JSTrim(query) == "" || textutil.JSLength(query) > 4000 {
+			problem := ""
+			switch {
+			case !prometheusKeyRE.MatchString(key) || !isString || textutil.JSTrim(query) == "":
+				problem = "Invalid query"
+			case textutil.JSLength(query) > 4000:
+				problem = "The query is longer than 4,000 characters"
+			}
+			if problem != "" {
 				mu.Lock()
-				errs[key] = "Invalid query"
+				errs[key] = problem
 				mu.Unlock()
 				return
 			}

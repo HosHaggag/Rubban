@@ -44,8 +44,12 @@ export function nodeQueries(node, address) {
     networkTransmit: `sum(rate(container_network_transmit_bytes_total{id="/",node=${n}}[${rate}])) or sum(rate(node_network_transmit_bytes_total{instance=~${instance},device!~"lo|veth.*|cali.*|flannel.*|cni.*|docker.*"}[${rate}]))`,
   };
 }
-export function clusterQueries(nodes = null) {
-  const nodeFilter = nodes ? `,node=~${anyOf(nodes)}` : '';
+// The nodes the cluster charts cover, by name. When the other nodes are fewer, as the control plane beside
+// 300 workers, those are named instead: the server refuses a query as long as every worker's name.
+const nodeSelector = (nodes, others) => (others && others.length < nodes.length ? `node!=""${others.length ? `,node!~${anyOf(others)}` : ''}` : `node=~${anyOf(nodes)}`);
+// nodes: the names selected, or null for every node; others: the names of the nodes left out.
+export function clusterQueries(nodes = null, others = null) {
+  const nodeFilter = nodes ? `,${nodeSelector(nodes, others)}` : '';
   return {
     cpu: `sum(rate(container_cpu_usage_seconds_total{id="/"${nodeFilter}}[${rate}]))`,
     memory: `sum(container_memory_working_set_bytes{id="/"${nodeFilter}})`,
@@ -55,7 +59,7 @@ export function clusterQueries(nodes = null) {
     memoryRequests: `sum(kube_pod_container_resource_requests{resource="memory"${nodeFilter}})`,
     memoryLimits: `sum(kube_pod_container_resource_limits{resource="memory"${nodeFilter}})`,
     memoryAllocatable: `sum(kube_node_status_allocatable{resource="memory"${nodeFilter}})`,
-    pods: `count(kube_pod_info${nodes ? `{node=~${anyOf(nodes)}}` : ''})`,
+    pods: `count(kube_pod_info${nodes ? `{${nodeSelector(nodes, others)}}` : ''})`,
     podsAllocatable: `sum(kube_node_status_allocatable{resource="pods"${nodeFilter}})`,
   };
 }

@@ -1078,9 +1078,10 @@ async function overview() {
     if (key === historyKey) return;
     historyKey = key;
     const names = roleFilter.value === 'all' ? null : nodes.map(n => n.metadata.name);
+    const others = names && data.nodes.filter(n => !nodes.includes(n)).map(n => n.metadata.name);
     const totals = () => sumUsage(selectedNodes(), data.pods || []);
     historyHost.replaceChildren(panel('', metricsView({ context: state.context }, {
-      queries: () => clusterQueries(names),
+      queries: () => clusterQueries(names, others),
       charts: [
         { title: 'CPU', format: 'cpu', series: [{ key: 'cpu', name: 'Usage' }, { key: 'cpuRequests', name: 'Requests', dashed: true }, { key: 'cpuLimits', name: 'Limits', dashed: true }, { key: 'cpuAllocatable', name: 'Allocatable', dashed: true }] },
         { title: 'Memory', format: 'bytes', series: [{ key: 'memory', name: 'Usage' }, { key: 'memoryRequests', name: 'Requests', dashed: true }, { key: 'memoryLimits', name: 'Limits', dashed: true }, { key: 'memoryAllocatable', name: 'Allocatable', dashed: true }] },
