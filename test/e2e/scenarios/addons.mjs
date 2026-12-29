@@ -112,6 +112,18 @@ async function run(page, { url, apiUrl, stack }) {
     await expect('the sidebar without Loki', group, labels => !labels.includes('Loki') && labels.includes('cert-manager'));
   });
 
+  await step('what the Add-ons page has shown is not pointed out again', async () => {
+    await start({ added: ['argocd'] });
+    await expect('the badge', badge, now => now === '7', 20000);
+    await open();
+    await page.click('#refresh'); await page.waitFor('.addon-groups .addon-row'); await sleep(500);
+    if (await badge() !== '7') fail('Refresh on the page counted as leaving it');
+    await click('#navigation .nav-item', 'Overview');
+    await expect('the badge after the page', badge, now => !now);
+    if (await hint()) fail(`the overview says "${await hint()}"`);
+    await open();
+  });
+
   await step('a filter leaves what matches, and says when nothing does', async () => {
     await page.type('.addon-filter input', 'kafka', { clear: true });
     await expect('the rows', () => text('.addon-row .addon-name strong'), now => now === 'Strimzi');
@@ -133,6 +145,8 @@ async function run(page, { url, apiUrl, stack }) {
 
   const forwards = async () => (await rubban('api/forwards')).items.map(item => item.name);
   await step('Remove closes the console of the add-on and its port forward', async () => {
+    await buttonOf('seaweedfs', 'Add');
+    await expect('SeaweedFS', () => place('seaweedfs'), now => now === 'Added');
     await page.click(await addonEntry('seaweedfs', 'console', 'seaweedfs/admin'));
     await expect('the console', () => text('.console-status'), now => now === 'Signed in as files-admin', 30000);
     if (await text('#tabbar .tab.active .tab-title') !== 'SeaweedFS admin dashboard') fail(`the tab says "${await text('#tabbar .tab.active .tab-title')}"`);

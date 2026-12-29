@@ -6,7 +6,7 @@ import { installFakeBrowser } from './fake-dom.mjs';
 
 const browser = installFakeBrowser();
 const { state, hooks } = await import('./kit.js');
-const { addonItems, addAddon, removeAddon, setupAddons } = await import('./addons.js');
+const { addonItems, addAddon, removeAddon, setupAddons, readAddons, lookAgainAt } = await import('./addons.js');
 
 const caches = { prod: { discovery: [] }, staging: { discovery: [] } };
 setupAddons({ cacheOf: context => caches[context], drawSidebar() {}, openGroup() {} });
@@ -44,4 +44,21 @@ test('Add and Remove for a cluster that is not in front change its lists alone',
   assert.deepEqual(sent('/api/preferences/merge')[0].body.changes, [
     { path: ['addonsByContext', 'prod', 'added'], value: ['loki'] }, { path: ['addonsByContext', 'prod', 'removed'], value: ['cert-manager'] }]);
   assert.equal(typeof hooks.addonItems, 'function');
+});
+
+test('after a new sign-in the cluster is looked at anew, once; the answer of an older look is dropped', { timeout: 5000 }, async () => {
+  state.contexts = [{ name: 'prod', namespace: 'shop' }];
+  state.preferences = { addonsByContext: { prod: { added: [] } } };
+  const answers = [];
+  browser.respondWith(request => { answers.push(request); return { found: { loki: { evidence: [] } }, notes: [], look: answers.length }; });
+  browser.requests.length = 0;
+  lookAgainAt('prod');
+  await Promise.all([readAddons('prod'), readAddons('prod')]);
+  const urls = browser.requests.map(request => String(request.url || request.path));
+  const query = index => JSON.stringify(browser.requests[index]);
+  assert.equal(urls.length, 2);
+  assert.match(query(0), /refresh/); assert.doesNotMatch(query(1), /refresh/);
+  assert.match(query(0), /shop/, 'the namespace of the context, for a sign-in that may not list all of them');
+  assert.equal(caches.prod.addons.scan.look, 2);
+  assert.equal(caches.prod.addons.reading, false);
 });
