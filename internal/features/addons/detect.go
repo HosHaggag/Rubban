@@ -255,19 +255,24 @@ func readWorkloads(ctx context.Context, b server.Cluster, kubeContext, kind, plu
 		list := kobj.ObjOf(v)
 		for _, item := range kobj.ListOf(list["items"]) {
 			meta := kobj.ObjOf(kobj.ObjOf(item)["metadata"])
-			w := workload{Kind: kind, Namespace: kobj.StrOf(meta["namespace"]), Name: kobj.StrOf(meta["name"]), labels: map[string]string{}}
-			for _, key := range keptLabels {
-				if value := kobj.StrOf(kobj.ObjOf(meta["labels"])[key]); value != "" {
-					w.labels[key] = value
-				}
-			}
-			out = append(out, w)
+			out = append(out, workload{Kind: kind, Namespace: kobj.StrOf(meta["namespace"]), Name: kobj.StrOf(meta["name"]), labels: labelsOf(meta)})
 		}
 		if next = kobj.StrOf(kobj.ObjOf(list["metadata"])["continue"]); next == "" {
 			return out, false, nil
 		}
 	}
 	return out, true, nil
+}
+
+// labelsOf keeps the labels of an object that matching looks at.
+func labelsOf(meta kobj.Obj) map[string]string {
+	out := map[string]string{}
+	for _, key := range keptLabels {
+		if value := kobj.StrOf(kobj.ObjOf(meta["labels"])[key]); value != "" {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 // --- matching --------------------------------------------------------------------------------

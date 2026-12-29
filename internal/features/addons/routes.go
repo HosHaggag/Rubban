@@ -25,6 +25,8 @@ func init() {
 			v, err = routeOpen(b, q)
 		case "POST /api/addons/action":
 			v, err = routeAction(b, q)
+		case "GET /api/addons/seaweedfs":
+			v, err = routeSeaweed(b, q)
 		default:
 			return nil, 0, false, nil
 		}
