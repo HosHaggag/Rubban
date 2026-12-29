@@ -3,7 +3,7 @@
 // model and its Markdown, with no DOM and no requests; snapshot.js collects the data and draws.
 import { diagnosePod, diagnosePods } from './diagnose.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
-import { matchesSelector, parseCPU, parseMemory, formatCPU, formatBytes } from './format.js';
+import { matchesSelector, parseCPU, parseMemory, formatCPU, formatBytes, eventLastSeen } from './format.js';
 
 export const MASK = '‹redacted›';
 export const WORKLOAD_RESOURCES = ['deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs', 'cronjobs'];
@@ -415,7 +415,7 @@ export function podSpecRefs(spec) {
 const templateSpec = (object, resource) => (resource === 'pods' ? object?.spec : resource === 'cronjobs' ? object?.spec?.jobTemplate?.spec?.template?.spec : object?.spec?.template?.spec);
 
 // ---- Events ------------------------------------------------------------------------------------
-const eventTime = event => time(event.lastTimestamp || event.eventTime || event.series?.lastObservedTime || event.metadata?.creationTimestamp);
+const eventTime = event => time(eventLastSeen(event));
 export function sortEvents(events) {
   return [...events].sort((a, b) => (a.type === 'Warning' ? 0 : 1) - (b.type === 'Warning' ? 0 : 1) || (eventTime(b) || 0) - (eventTime(a) || 0));
 }

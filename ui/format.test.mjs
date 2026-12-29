@@ -86,3 +86,14 @@ test('pod requests count native sidecars, default to limits and flag missing lim
   const noInit = podResources({ spec: { containers: pod.spec.containers, initContainers: [pod.spec.initContainers[1]] } });
   assert.ok(Math.abs(noInit.cpuRequest - 0.65) < 1e-9);
 });
+
+test('an event was last seen when its series says, then at its last time, then at its only one', async () => {
+  const { eventLastSeen } = await import('./format.js');
+  // What the scheduler writes through events.k8s.io for a pod that has not fitted for three hours.
+  const repeating = { firstTimestamp: null, lastTimestamp: null, eventTime: '2026-12-28T13:00:03.000000Z', series: { count: 37, lastObservedTime: '2026-12-28T15:58:03.000000Z' }, metadata: { creationTimestamp: '2026-12-28T13:00:03Z' } };
+  assert.equal(eventLastSeen(repeating), '2026-12-28T15:58:03.000000Z');
+  assert.equal(eventLastSeen({ ...repeating, series: undefined }), '2026-12-28T13:00:03.000000Z');
+  assert.equal(eventLastSeen({ firstTimestamp: 'a', lastTimestamp: 'b', count: 3, metadata: { creationTimestamp: 'a' } }), 'b');
+  assert.equal(eventLastSeen({ metadata: { creationTimestamp: 'c' } }), 'c');
+  assert.equal(eventLastSeen({}), '');
+});

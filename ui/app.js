@@ -42,7 +42,7 @@ import { loadPreferences, savePreferences } from './prefs.js';
 import { clusterIcon } from './cluster-icons.js';
 import { startTour } from './tour.js';
 import { setupUpdates, updatesPanel } from './updates.js';
-import { formatCPU, formatBytes, formatPercent, parseCPU, parseMemory } from './format.js';
+import { formatCPU, formatBytes, formatPercent, parseCPU, parseMemory, eventLastSeen } from './format.js';
 import { lineChart, meter } from './charts.js';
 import { kindColumns, pageContext, needsPods, usesUsage, podScopeFor, searchTextFor, eventColumns, eventTime, involved, usageCell, controllerOf, resourceForKind, isControlPlane, nodeCondition } from './kinds.js';
 import { rowMenu, bulkActions, logsFor, openExternal as openExternalLink } from './ops.js';
@@ -1001,7 +1001,7 @@ function clusterIssues(nodes, pods, events) {
   }
   for (const event of events.filter(e => e.type === 'Warning').sort((a, b) => eventTime(b) - eventTime(a)).slice(0, 200)) {
     const target = involved(event);
-    issues.push({ key: `event/${event.metadata.uid}`, level: 'warn', kind: target.kind || 'Event', name: target.name || event.metadata.name, namespace: event.metadata.namespace, message: `${event.reason}: ${event.message || event.note || ''}`, time: event.lastTimestamp || event.eventTime || event.metadata.creationTimestamp, item: event, resource: 'events' });
+    issues.push({ key: `event/${event.metadata.uid}`, level: 'warn', kind: target.kind || 'Event', name: target.name || event.metadata.name, namespace: event.metadata.namespace, message: `${event.reason}: ${event.message || event.note || ''}`, time: eventLastSeen(event), item: event, resource: 'events' });
   }
   return issues.sort((a, b) => (a.level === 'bad' ? 0 : 1) - (b.level === 'bad' ? 0 : 1) || new Date(b.time) - new Date(a.time));
 }

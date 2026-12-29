@@ -7,13 +7,13 @@ import { volumeProblem } from './volumes-core.js';
 import { openExpand } from './volume-expand.js';
 import { diagnoseNode, diagnoseService, diagnoseIngress, diagnosePendingClaim, diagnoseHPA } from './diagnose-objects.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
-import { selectorText, matchesSelector } from './format.js';
+import { selectorText, matchesSelector, eventLastSeen } from './format.js';
 import { logsFor, rollback, cronJobAction } from './ops.js';
 
 const WORKLOADS = new Set(['deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs']);
 // `code` spans for the parts of a sentence written in backticks.
 const rich = text => String(text || '').split(/(`[^`]+`)/).map(part => (part.startsWith('`') && part.endsWith('`') ? el('code', { text: part.slice(1, -1) }) : part));
-const eventTime = event => new Date(event.lastTimestamp || event.eventTime || event.metadata?.creationTimestamp || 0).getTime();
+const eventTime = event => new Date(eventLastSeen(event) || 0).getTime();
 
 async function podEvents(selected, uid) {
   const response = await get('/api/events', { context: selected.context, namespace: selected.namespace || '*', ...(uid ? { fieldSelector: `involvedObject.uid=${uid}` } : {}) });

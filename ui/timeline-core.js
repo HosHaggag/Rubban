@@ -14,6 +14,8 @@
 //   affects   workload keys a change can affect (a rollout its own workload; a ConfigMap its users)
 //   diff      { before, after, beforeLabel, afterLabel } YAML texts of a pod-template change
 
+import { eventLastSeen } from './format.js';
+
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
@@ -446,7 +448,7 @@ const NORMAL_EVENTS = {
 // Repeated per pod or container: one entry per object and reason, with the count.
 const GROUPED_NORMAL = new Set(['SuccessfulCreate', 'SuccessfulDelete', 'Killing', 'Pulled']);
 const NODE_PROBLEM_EVENTS = new Set(['NodeNotReady', 'NodeHasDiskPressure', 'NodeHasInsufficientMemory', 'NodeHasInsufficientPID', 'Rebooted']);
-export const eventTime = event => ms(event.lastTimestamp || event.eventTime || event.series?.lastObservedTime || meta(event).creationTimestamp);
+export const eventTime = event => ms(eventLastSeen(event));
 const eventFirst = event => ms(event.firstTimestamp || event.eventTime || meta(event).creationTimestamp);
 const eventCount = event => event.series?.count || event.count || 1;
 const involvedOf = event => event.involvedObject || event.regarding || {};

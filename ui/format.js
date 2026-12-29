@@ -162,6 +162,11 @@ export function certificateSummary(pem) {
   } catch { return null; }
 }
 
+// When an event was last seen, in kubectl's order. A repeating event written through the events.k8s.io API,
+// as the scheduler writes FailedScheduling, has no lastTimestamp: eventTime is its first time and the
+// latest one is in its series.
+export const eventLastSeen = event => event?.series?.lastObservedTime || event?.lastTimestamp || event?.eventTime || event?.metadata?.creationTimestamp || '';
+
 export function sumBy(items, fn) { let total = 0; for (const item of items) { const value = fn(item); if (Number.isFinite(value)) total += value; } return total; }
 
 // Minimal JSONPath for CRD printer columns: .a.b, [n], [*], [?(@.k=="v")].

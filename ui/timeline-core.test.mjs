@@ -254,6 +254,14 @@ test('warning events are grouped by object and reason; only a curated set of nor
   assert.ok(!entries.some(entry => entry.title === 'NoTime'));
 });
 
+test('a pod that still fails to schedule is on the Timeline at the last try, not the first', () => {
+  // The scheduler writes through events.k8s.io: no lastTimestamp, the first time in eventTime, the latest in the series.
+  const [entry] = eventEntries([{ type: 'Warning', reason: 'FailedScheduling', message: '0/9 nodes are available: 9 Insufficient cpu.', involvedObject: { kind: 'Pod', namespace: 'shop', name: 'big-0' }, firstTimestamp: null, lastTimestamp: null, eventTime: at(-180), series: { count: 37, lastObservedTime: at(-2) }, metadata: { namespace: 'shop', creationTimestamp: at(-180) } }]);
+  assert.deepEqual([entry.time, entry.first, entry.count], [T0 - 2 * MINUTE, T0 - 180 * MINUTE, 37]);
+  assert.equal(inWindow([entry], { from: T0 - HOUR, to: T0 }).length, 1, 'the last hour has it');
+  assert.match(entry.detail[0], /37 times between .*T11:00:00.* and .*T13:58:00/);
+});
+
 test('config entries: creation and each writer, names only, without the noise', () => {
   const index = buildIndex({ deployments: [deployment('storefront', { containers: [{ name: 'a', envFrom: [{ configMapRef: { name: 'storefront-config' } }] }] })] });
   const entries = configEntries([

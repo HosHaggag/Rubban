@@ -1,7 +1,7 @@
 // Per-kind table columns for every resource view, including human-readable CPU and memory
 // consumption for pods, nodes, namespaces and workloads, plus custom-resource printer columns.
 import { el, badge, age, statusOf, liveKey, liveStamp, state, link, hooks } from './kit.js';
-import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, jsonPath } from './format.js';
+import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, jsonPath, eventLastSeen } from './format.js';
 export { jsonPath };
 import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics } from './kinds-core.js';
 export { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics };
@@ -428,7 +428,7 @@ const crdColumns = () => [{ id: 'resource', title: 'Resource', class: 'name', lo
   { id: 'scope', title: 'Scope', render: item => item.spec?.scope || '—', sort: item => item.spec?.scope },
   { id: 'name', title: 'Name', class: 'mono-cell', hidden: true, render: item => item.metadata?.name },
   ageColumn];
-export const eventTime = event => new Date(event.lastTimestamp || event.eventTime || event.series?.lastObservedTime || event.metadata?.creationTimestamp).getTime() || 0;
+export const eventTime = event => new Date(eventLastSeen(event)).getTime() || 0;
 const firstSeen = event => new Date(event.firstTimestamp || event.eventTime || event.metadata?.creationTimestamp).getTime() || 0;
 export const involved = event => event.involvedObject || event.regarding || {};
 export function eventColumns() {

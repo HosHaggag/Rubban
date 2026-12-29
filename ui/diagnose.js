@@ -1,6 +1,6 @@
 // Plain-language diagnosis of why a pod (or a workload's pods) is not healthy: what is wrong, the
 // most likely cause and what to do next. Pure: works on Kubernetes objects and events, no DOM.
-import { parseCPU, parseMemory, formatCPU, formatBytes } from './format.js';
+import { parseCPU, parseMemory, formatCPU, formatBytes, eventLastSeen } from './format.js';
 import { schedulingReasons, reasonLine } from './scheduling.js';
 
 const SIGNALS = { 137: 'SIGKILL', 143: 'SIGTERM', 139: 'SIGSEGV', 134: 'SIGABRT' };
@@ -141,7 +141,7 @@ export function diagnosePod(pod, { events = [], nodes = [], now = Date.now() } =
   const containers = pod.spec?.containers || [];
   const specOf = name => [...containers, ...(pod.spec?.initContainers || [])].find(c => c.name === name) || {};
   const statuses = [...(status.initContainerStatuses || []).map(s => ({ ...s, init: true })), ...(status.containerStatuses || [])];
-  const recent = [...events].sort((a, b) => new Date(b.lastTimestamp || b.eventTime || b.metadata?.creationTimestamp || 0) - new Date(a.lastTimestamp || a.eventTime || a.metadata?.creationTimestamp || 0));
+  const recent = [...events].sort((a, b) => new Date(eventLastSeen(b) || 0) - new Date(eventLastSeen(a) || 0));
   // The node controller marks the pods of a node that stopped reporting not ready (reason NodeNotReady):
   // the node is the cause, and readiness advice about the app would send the user the wrong way.
   const podReadyCondition = (status.conditions || []).find(c => c.type === 'Ready');

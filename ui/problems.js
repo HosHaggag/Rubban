@@ -3,6 +3,7 @@
 import { RESOURCES, RESOURCE_OPTIONS, evaluate, bySeverity, counts, FEWER_REPLICAS } from './problems-rules.js';
 import { waitsForFirstConsumer, claimsInUse, workloadOf } from './diagnose-objects.js';
 import { groupProblems, workloadProblemId, causeId } from './problems-group.js';
+import { eventLastSeen } from './format.js';
 
 // Problems follow the feeds within a second; recomputing every pod more often costs a busy cluster dearly.
 const DEBOUNCE_MS = 1000;
@@ -26,7 +27,7 @@ function newestPodPerWorkload(pods) {
   }
   return out;
 }
-const eventTime = event => Date.parse(event.series?.lastObservedTime || event.lastTimestamp || event.eventTime || event.metadata?.creationTimestamp) || 0;
+const eventTime = event => Date.parse(eventLastSeen(event)) || 0;
 
 export function createProblemStore({ liveList, fetchVolumes = null, hasArgo = () => false, hasCertManager = () => false, readStore = (key, fallback) => fallback, writeStore = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onChange = () => {} }) {
   const entries = new Map(); // context -> { abort, raw: Map(resource -> items), seen: Map(id -> ms), errors: Map(resource -> error), subscribed, problems, retry: Map }
