@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCommand, suggestVerbs, helpFor, targetKinds, rankTargets, matchContexts, matchNamespaces, matchViews, previousRevision, forwardPreset, pickPod, defaultContainer, isDestructive, describeCommand, remember, distance, kindOfWord, kindsText, VERBS, RECENT_MAX } from './commands.js';
+import { parseCommand, suggestVerbs, helpFor, targetKinds, rankTargets, matchContexts, matchNamespaces, matchViews, rankViews, previousRevision, forwardPreset, pickPod, defaultContainer, isDestructive, describeCommand, remember, distance, kindOfWord, kindsText, VERBS, RECENT_MAX } from './commands.js';
 
 // The parts of an intent a case cares about.
 const pick = (text, keys = ['verb', 'kindHint', 'nameQuery', 'args', 'namespace', 'context', 'errors']) => {
@@ -218,6 +218,33 @@ test('clusters, namespaces and views by forgiving names', () => {
   assert.deepEqual(matchViews('qqqq', views), []);
   assert.equal(distance('kitten', 'sitting'), 3);
   assert.equal(distance('a', 'abcdefgh', 2), 3);
+});
+
+test('the palette puts the view that is meant first, whatever add-ons are in the sidebar', () => {
+  const group = (id, title) => ({ id, title });
+  const kube = (title, resource, trail = [], extra = {}) => ({ title, section: 'resource', resource, trail, ...extra });
+  const operator = [group('addons', 'Add-ons'), group('addon:prometheus-operator', 'Prometheus Operator')]; const argo = [group('addons', 'Add-ons'), group('addon:argocd', 'Argo CD')];
+  const views = [
+    { title: 'Overview', section: 'overview', trail: [] }, { title: 'Applications', section: 'applications', trail: [] },
+    { title: 'Manage', tabTitle: 'Argo CD · Manage', section: 'argocd', trail: argo, addon: 'argocd' }, kube('Applications', 'applications.argoproj.io', argo, { tabTitle: 'Argo CD Applications', addon: 'argocd' }),
+    { title: 'Overview', tabTitle: 'Prometheus Operator', section: 'addon', resource: 'prometheus-operator', trail: operator, addon: 'prometheus-operator' },
+    { title: 'Prometheus', tabTitle: 'Prometheus', section: 'console', resource: 'prometheus-operator/prometheus', trail: operator, addon: 'prometheus-operator' },
+    kube('Service Monitors', 'servicemonitors.monitoring.coreos.com', operator, { tabTitle: 'Prometheus Operator Service Monitors', addon: 'prometheus-operator' }), kube('Scrape Configs', 'scrapeconfigs.monitoring.coreos.com', operator, { tabTitle: 'Prometheus Operator Scrape Configs', addon: 'prometheus-operator' }),
+    { title: 'All add-ons', tabTitle: 'Add-ons', section: 'addons', trail: [group('addons', 'Add-ons')] },
+    kube('Cron Jobs', 'cronjobs', [group('workloads', 'Workloads')]), kube('Jobs', 'jobs', [group('workloads', 'Workloads')]), kube('Config Maps', 'configmaps', [group('config', 'Config')]), kube('Secrets', 'secrets', [group('config', 'Config')]), kube('Services', 'services', [group('network', 'Network')]),
+    kube('Application', 'applications.argoproj.io', [group('custom', 'Custom Resources'), group('crd:argoproj.io', 'argoproj.io')]),
+  ];
+  const names = query => rankViews(query, views).map(view => view.tabTitle || view.title);
+  assert.equal(names('Add-ons')[0], 'Add-ons');
+  assert.deepEqual(names('service'), ['Services', 'Prometheus Operator Service Monitors']);
+  assert.deepEqual(names('config'), ['Config Maps', 'Prometheus Operator Scrape Configs', 'Secrets'], 'what is only in the group Config comes last');
+  assert.deepEqual(names('prometheus').slice(0, 2), ['Prometheus', 'Prometheus Operator']);
+  assert.deepEqual(names('application'), ['Applications', 'Argo CD Applications', 'Application']);
+  assert.deepEqual(names('jobs'), ['Jobs', 'Cron Jobs']);
+  assert.equal(names('configmaps')[0], 'Config Maps');
+  assert.equal(names('argo')[0], 'Argo CD · Manage');
+  assert.deepEqual(names('nothing'), []);
+  assert.deepEqual(rankViews('', views), views, 'nothing typed: the order of the sidebar');
 });
 
 test('rollback finds the previous revision', () => {

@@ -284,6 +284,25 @@ export function matchViews(query, views) {
   return [...byResource, ...bySection, ...byTitle];
 }
 
+// The views that match what is typed in the palette, the one Enter opens first: by the whole title, how a
+// title starts, how a word in it starts, any part of a title or resource, then the groups the view is in.
+// As good a match, Rubban's own views come before those of the add-ons, and the kinds under Custom Resources
+// last: those are named in the singular, so a whole title counts for no more than its start ("application").
+export function rankViews(query, views) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return views;
+  const place = view => (view.addon ? 1 : view.trail[0]?.id === 'custom' ? 2 : 0);
+  const rank = view => {
+    const titles = [view.title, view.tabTitle || ''].map(text => text.toLowerCase());
+    const match = [
+      titles.includes(needle) || view.resource === needle, titles.some(text => text.startsWith(needle)), titles.some(text => text.split(/[^\p{L}\p{N}]+/u).some(word => word.startsWith(needle))),
+      `${titles.join(' ')} ${view.resource || ''}`.includes(needle), `${view.resource || ''} ${view.trail.map(node => node.title).join(' ')}`.toLowerCase().includes(needle),
+    ].indexOf(true);
+    return match === 0 && place(view) === 2 ? 1 : match;
+  };
+  return views.map(view => ({ view, rank: rank(view), place: place(view) })).filter(item => item.rank >= 0).sort((a, b) => a.rank - b.rank || a.place - b.place).map(item => item.view);
+}
+
 // Revisions: the newest one older than the current. revisions: numbers; current: number.
 export function previousRevision(revisions, current) {
   const older = (revisions || []).map(Number).filter(revision => Number.isFinite(revision) && revision > 0 && revision < current);

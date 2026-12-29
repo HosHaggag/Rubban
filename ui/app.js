@@ -85,6 +85,7 @@ import { capacityPage } from './capacity.js';
 import { objectMenu, eventMenu, problemMenu, copy, setupMenus } from './menus.js';
 import { applicationItems, forwardItems, releaseItems } from './menus-core.js';
 import { createCommandBar } from './commands-palette.js';
+import { rankViews } from './commands.js';
 import { setupRollouts } from './rollouts.js';
 import { canSnapshotProblem, snapshotProblem, snapshotCommand } from './snapshot.js';
 import { rightsizingPage, startRightsizingSampler } from './rightsizing.js';
@@ -2069,7 +2070,7 @@ const commandBar = createCommandBar({ allNav, namespacesOf: context => cacheOf(c
 function commandResults(input) {
   const query = commandBar.update(input);
   const needle = query.toLowerCase();
-  const choices = (query || !input.trim() ? allNav() : []).filter(item => `${item.title} ${item.tabTitle || ''} ${item.resource || ''} ${item.trail.map(node => node.title).join(' ')}`.toLowerCase().includes(needle));
+  const choices = query || !input.trim() ? rankViews(needle, allNav()) : [];
   $('#command-results').replaceChildren(...choices.slice(0, 80).map(item => button([icon(item.icon || item.trail[0]?.icon || 'overview', 'command-svg'), el('span', { text: item.crumbs ? item.tabTitle : item.title }), el('small', { text: item.trail.map(node => node.title).join(' › ') || 'Workspace' })], () => { $('#command-dialog').close(); openView(item.section, item.resource, item.tabTitle || item.title, { from: item.crumbs ? item : null }); }, 'command-option')));
   if ('take the tour onboarding help'.includes(needle) && needle) $('#command-results').prepend(button([icon('overview', 'command-svg'), el('span', { text: 'Take the tour' }), el('small', { text: 'Help' })], () => { $('#command-dialog').close(); takeTour(); }, 'command-option'));
   if (!choices.length && !$('#command-results').children.length && !searchable(query) && query === input) $('#command-results').append(el('p', { class: 'list-note', style: 'padding:12px', text: 'No matching views.' }));
