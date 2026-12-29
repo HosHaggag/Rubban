@@ -1,6 +1,7 @@
 // The details panel by itself, on objects the page behind it does not list: an object that does not exist
 // is called missing whatever its name is, Try again asks for that object again, and the details follow
 // their object: what is done from them, what others change, and its deletion.
+import { sleep } from '../cdp.mjs';
 import { drive, cluster } from '../drive.mjs';
 
 async function run(page, { apiUrl }) {
@@ -26,6 +27,18 @@ async function run(page, { apiUrl }) {
 
   const notice = () => page.eval(`document.querySelector('#drawer-content .live-notice')?.textContent || ''`);
   await check('a ConfigMap opened from a pod says that somebody else changed it', async () => { await api.patch(`${maps}/e2e-timeout-settings`, { data: { READ_TIMEOUT: '60s' } }); await expect('the notice', notice, text => /^Changed in the cluster/.test(text)); });
+  const value = () => page.eval(`document.querySelector('#drawer-content .data-row textarea')?.value || ''`);
+  await check('its Reload stays under the mouse while more changes arrive, and shows the last one', async () => {
+    await page.eval(`document.querySelector('#drawer-content .live-notice button').dataset.first = '1'`);
+    await api.patch(`${maps}/e2e-timeout-settings`, { data: { READ_TIMEOUT: '61s' } }); await sleep(2500);
+    if (!await page.count('#drawer-content .live-notice button[data-first]')) throw new Error('the button was replaced');
+    await page.click('#drawer-content .live-notice button'); await expect('the editor shows', value, text => text === '61s');
+  });
+  await check('a change seen from the YAML tab is there on the way back to Overview', async () => {
+    await page.click('#resource-tab-yaml'); await page.waitFor('#drawer-content textarea.editor');
+    await api.patch(`${maps}/e2e-timeout-settings`, { data: { READ_TIMEOUT: '90s' } }); await expect('the notice', notice, text => /^Changed in the cluster/.test(text));
+    await page.click('#resource-tab-overview'); await expect('the editor shows', value, text => text === '90s');
+  });
   await check('and that it was deleted', async () => { await api.remove(`${maps}/e2e-timeout-settings`); await expect('the notice', notice, text => /deleted from the cluster/.test(text)); });
 
   // From a pod up to its Deployment, which the Pods list behind does not have.
@@ -39,6 +52,12 @@ async function run(page, { apiUrl }) {
     await ui.click('#drawer-content .detail-actions button', /Pause rollout$/);
     await expect('its actions', actions, text => /Resume rollout/.test(text));
   });
+  const act = async (tab, label, wanted) => {
+    await page.click(`#resource-tab-${tab}`); await page.focus(await ui.find('#drawer-content .detail-actions button', new RegExp(`${label} rollout$`))); await page.press('Enter');
+    await expect(`the actions over ${tab}`, actions, text => text.includes(`${wanted} rollout`));
+    await expect(`the keyboard over ${tab}`, () => page.eval(`document.activeElement.textContent.trim()`), text => text.endsWith(`${wanted} rollout`));
+  };
+  await check('its actions follow over every tab, with the keyboard left on them', async () => { await act('events', 'Resume', 'Pause'); await act('yaml', 'Pause', 'Resume'); await page.click('#resource-tab-overview'); });
   await check('and what somebody else did', async () => { await api.patch(`${apps}/deployments/${deployment}`, { spec: { replicas: 3 } }); await expect('its Replicas', replicas, text => /^3 desired/.test(text)); });
 
   await api.patch(`${apps}/deployments/${deployment}`, { spec: { replicas: 1, paused: null } });

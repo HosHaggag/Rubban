@@ -1655,9 +1655,13 @@ function resourceDetails(selected) {
   const tabs = el('div', { class: 'detail-tabs', role: 'tablist' });
   const notice = el('div', { class: 'live-notice-slot' });
   let generation = 0;
+  // The latest version seen of the object, while the YAML or an editor shows an older one.
+  let newest = null;
+  const editing = () => selected.detailTab === 'yaml' || (selected.detailTab === 'overview' && EDITABLE_DETAILS.has(selected.resource));
   async function show(id) {
     const current = ++generation;
     selected.detailTab = id;
+    if (newest) { selected.item = newest; newest = null; }
     selected.yamlRevealed = false;
     if (!selected.deleted) notice.replaceChildren();
     for (const child of tabs.children) {
@@ -1688,7 +1692,13 @@ function resourceDetails(selected) {
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
     buttons[next].focus(); show(buttons[next].dataset.tab);
   });
-  const actionBar = () => (isArgoApplication(selected.item) ? el('div') : detailActions(selected));
+  const actionBar = () => (isArgoApplication(selected.item) ? el('div') : detailActions(newest ? { ...selected, item: newest } : selected));
+  // The actions for the object as it is now (Pause becomes Resume); the one in the same place keeps the keyboard.
+  const redrawActions = () => {
+    const old = [...root.firstChild.querySelectorAll('button')]; const at = old.indexOf(document.activeElement);
+    root.firstChild.replaceWith(actionBar());
+    const now = root.firstChild.querySelectorAll('button'); if (at >= 0 && now.length === old.length) now[at].focus({ preventScroll: true });
+  };
   root.replaceChildren(actionBar(), tabs, notice, body);
   show(selected.initialTab && tabDefs.some(([id]) => id === selected.initialTab) ? selected.initialTab : 'overview');
   // Draws the overview again in place: the scroll position, the folded sections and the keyboard's place
@@ -1701,7 +1711,7 @@ function resourceDetails(selected) {
     body.replaceChildren(overviewContent(selected));
     [...body.querySelectorAll('details.detail-section')].forEach((node, i) => { if (open[i] !== undefined) node.open = open[i]; });
     if (only && alike().length === 1) alike()[0].focus({ preventScroll: true });
-    $('#drawer').scrollTop = scroll; root.firstChild.replaceWith(actionBar());
+    $('#drawer').scrollTop = scroll; redrawActions();
   };
   // For an editor in the details, after it wrote: what the cluster has now is read and drawn (draw: false
   // leaves the drawing to the editor), so that the next change starts from it. When it cannot be read, the
@@ -1710,7 +1720,7 @@ function resourceDetails(selected) {
     try {
       const item = await get('/api/resource', targetOf(selected), { signal: AbortSignal.timeout(30000) });
       if (state.selected !== selected) return;
-      selected.item = item; notice.replaceChildren();
+      selected.item = item; newest = null; notice.replaceChildren();
       if (draw && selected.detailTab === 'overview') redraw();
     } catch (error) { if (state.selected === selected) root.replaceChildren(displayError(error, 'Could not load this resource', { retry: () => showResource(selected.item, selected.resource) })); }
   };
@@ -1719,24 +1729,25 @@ function resourceDetails(selected) {
     try { selected.liveUpdate(await get('/api/resource', targetOf(selected), { signal: AbortSignal.timeout(30000) }), false); } catch (error) { if (error.status === 404) selected.liveUpdate(null, true); }
   };
   // Called when this object changes or disappears in the cluster (followSelected).
-  let rerender = null;
+  let rerender = null; let announce = null;
   selected.liveUpdate = (item, deleted) => {
     if (state.selected !== selected) return;
     if (deleted) { selected.deleted = true; notice.replaceChildren(el('div', { class: 'callout warn live-notice', text: 'This resource was deleted from the cluster.' })); return; }
     if (!item || liveStamp(item) === liveStamp(selected.item)) return;
-    const merged = { ...selected.item, ...item };
-    if (selected.detailTab === 'overview' && !EDITABLE_DETAILS.has(selected.resource)) {
-      selected.item = merged;
-      clearTimeout(rerender);
-      rerender = setTimeout(() => { if (state.selected === selected && selected.detailTab === 'overview') redraw(); }, 800);
-    } else if (selected.detailTab === 'yaml' || (selected.detailTab === 'overview' && EDITABLE_DETAILS.has(selected.resource))) {
-      // Said a moment later: a change made in these details has been read again by then (reload).
-      clearTimeout(rerender);
-      rerender = setTimeout(() => {
-        if (state.selected !== selected || liveStamp(item) === liveStamp(selected.item)) return;
-        notice.replaceChildren(el('div', { class: 'callout info live-notice' }, el('span', { text: `Changed in the cluster since this view was loaded (resourceVersion ${liveStamp(item)}).` }), button('Reload', task(async () => { notice.replaceChildren(); selected.item = merged; if (selected.detailTab === 'yaml') await yamlDetail(selected, body, Boolean(selected.yamlRevealed), () => state.selected === selected && selected.detailTab === 'yaml'); else body.replaceChildren(overviewContent(selected)); }), 'compact')));
-      }, 800);
-    } else selected.item = merged;
+    newest = { ...selected.item, ...item };
+    clearTimeout(rerender);
+    rerender = setTimeout(() => { if (state.selected !== selected) return; if (selected.detailTab === 'overview' && !editing()) redraw(); else redrawActions(); }, 800);
+    if (!editing()) { selected.item = newest; newest = null; return; }
+    // Said a moment later: a change made in these details has been read again by then (reload). Changes
+    // after it only renew the words, so that Reload is not replaced under the mouse.
+    announce ||= setTimeout(() => {
+      announce = null;
+      if (state.selected !== selected || !newest || liveStamp(newest) === liveStamp(selected.item)) return;
+      const words = `Changed in the cluster since this view was loaded (resourceVersion ${liveStamp(newest)}).`;
+      const said = notice.querySelector('.callout.info > span');
+      if (said) said.textContent = words;
+      else notice.replaceChildren(el('div', { class: 'callout info live-notice' }, el('span', { text: words }), button('Reload', task(async () => { notice.replaceChildren(); if (newest) { selected.item = newest; newest = null; } if (selected.detailTab === 'yaml') await yamlDetail(selected, body, Boolean(selected.yamlRevealed), () => state.selected === selected && selected.detailTab === 'yaml'); else body.replaceChildren(overviewContent(selected)); }), 'compact')));
+    }, 800);
   };
 }
 async function yamlDetail(selected, body, revealed = false, current = () => state.selected === selected) {
