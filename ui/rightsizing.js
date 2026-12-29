@@ -7,6 +7,7 @@ import { formatCPU, formatBytes, formatPercent, formatDuration, matchesSelector 
 import { meter } from './charts.js';
 import { prometheusProvider } from './detail-common.js';
 import { reviewBar } from './review.js';
+import { couldNotRead } from './errors.js';
 import * as core from './rightsizing-core.js';
 
 const KINDS = [['deployments', 'Deployment'], ['statefulsets', 'StatefulSet'], ['daemonsets', 'DaemonSet']];
@@ -83,7 +84,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
   };
   const cards = { cpu: card('CPU used of requested', 'rs-accent-info'), memory: card('Memory used of requested', 'rs-accent-teal'), cost: card('Monthly cost of requests', 'rs-accent-magenta'), savings: card('Potential monthly savings', 'rs-accent-good') };
   const sourceNote = el('div', { class: 'rs-source' }, el('span', { class: 'muted', text: 'Looking for usage data…' }));
-  const alerts = el('div');
+  const alerts = el('div'); const missing = el('div');
 
   // Prices: per cluster, in this window's storage.
   const priceInput = (label, key, step) => {
@@ -122,9 +123,9 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     { id: 'cost', title: 'Cost / month', class: 'num', render: row => core.formatMoney(row.cost, prices.currency), sort: row => row.cost, sortDesc: true },
     { id: 'savings', title: 'Potential savings / month', class: 'num', render: row => savingsNode(row.savings), sort: row => row.savings, sortDesc: true },
     { id: 'attention', title: 'Needs attention', class: 'num', render: row => String(row.byStatus.over + row.byStatus.under + row.byStatus.none), sort: row => row.byStatus.over + row.byStatus.under + row.byStatus.none, sortDesc: true },
-  ], row => { search.value = row.namespace; view.search = row.namespace; draw(); search.focus(); }, { id: 'rightsizing:namespaces', key: row => row.namespace, stamp: row => `${row.cost}|${row.savings}|${row.workloads}|${prices.currency}`, sortBy: 'cost', sortDesc: true, pending: true, placeholder: 'Filter namespaces…', searchText: row => row.namespace, empty: 'No workloads in this scope.' });
+  ], row => { search.value = row.namespace; view.search = row.namespace; draw(); search.focus(); }, { id: 'rightsizing:namespaces', key: row => row.namespace, stamp: row => `${row.cost}|${row.savings}|${row.workloads}|${prices.currency}`, sortBy: 'cost', sortDesc: true, pending: true, placeholder: 'Filter namespaces…', searchText: row => row.namespace, get empty() { return errors.size ? 'No workloads in what could be read of this scope.' : 'No workloads in this scope.'; } });
 
-  root.append(el('div', { class: 'cards rs-cards' }, Object.values(cards).map(c => c.node)), sourceNote, alerts, pricesBar,
+  root.append(el('div', { class: 'cards rs-cards' }, Object.values(cards).map(c => c.node)), missing, sourceNote, alerts, pricesBar,
     el('div', { class: 'section-label' }, el('h2', { text: 'Workloads' }), el('span', { text: 'Deployments, StatefulSets and DaemonSets · select a row for each container' })),
     el('div', { class: 'rs-toolbar' }, chips), tablePanel,
     el('div', { class: 'section-label' }, el('h2', { text: 'By namespace' }), el('span', { text: 'Monthly cost of requests and what the recommendations would save' })), namespaceTable);
@@ -195,7 +196,12 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     if (fill && hasUse) fill.dataset.level = requested > 0 ? (used > requested ? 'bad' : used / requested < 0.4 ? 'warn' : 'good') : 'warn';
     return node;
   }
+  // What is needed for every number here could not be read.
+  function cannot(what) { for (const { value, detail } of Object.values(cards)) { value.textContent = '—'; detail.textContent = `Needs the ${what}, which could not be read`; } }
+  const kindErrors = () => new Map([...errors].filter(([resource]) => resource !== 'pods'));
+  const showMissing = () => { const failed = kindErrors(); missing.replaceChildren(...(failed.size ? [info(`${couldNotRead(failed, { context: hooks.labelFor(context) })} The numbers here are without them.`, 'warn')] : [])); };
   function setSource() {
+    if (errors.has('pods')) return; // the note says that nothing can be measured
     const parts = [];
     const coverage = samples.coverage(context);
     if (history?.provider) {
@@ -249,6 +255,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
         el('ul', { class: 'rs-alert-list' }, impossible.map(a => el('li', {}, ...facts(a, a.text.replace(/^Cannot be scheduled: asks for /, 'asks for '))))))]
       : impossible.map(a => el('div', { class: 'callout error rs-alert' }, ...facts(a, a.text)))));
     for (const [id, chip] of chipNodes) chip.querySelector('.rs-chip-count').textContent = String(id === 'all' ? sum.workloads : sum.byStatus[id] || 0);
+    if (KINDS.every(([resource]) => errors.has(resource))) cannot('workloads');
     namespaceTable.update(core.byNamespace(analyses));
     draw();
   }
@@ -295,7 +302,7 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
     const rows = visible();
     count.textContent = `${rows.length} of ${analyses.length}`;
     if (!rows.length) {
-      tbody.replaceChildren(el('tr', {}, el('td', { colspan: COLUMNS.length }, el('div', { class: 'list-note', text: data.pods === null ? 'Loading from your cluster…' : analyses.length ? 'No workloads match this filter.' : 'No Deployments, StatefulSets or DaemonSets in this scope.' }))));
+      tbody.replaceChildren(el('tr', {}, el('td', { colspan: COLUMNS.length }, el('div', { class: 'list-note', text: data.pods === null ? 'Loading from your cluster…' : analyses.length ? 'No workloads match this filter.' : errors.size ? 'No workloads in what could be read of this scope.' : 'No Deployments, StatefulSets or DaemonSets in this scope.' }))));
       return;
     }
     const nodes = [];
@@ -413,8 +420,8 @@ export function rightsizingPage({ liveList, liveBadge, consumeResync, refreshVie
   const resync = consumeResync();
   for (const resource of [...KINDS.map(([r]) => r), 'pods']) {
     liveList({ resource, signal, resync, onStatus: value => status.track(resource, value),
-      onData: items => { data[resource] = items; errors.delete(resource); schedule(); },
-      onError: error => { errors.set(resource, error); if (resource === 'pods') { tablePanel.replaceWith(info(error.message, 'error')); sourceNote.replaceChildren(info(`Pods cannot be listed, so nothing can be measured: ${error.message}`, 'error')); } else { data[resource] = []; schedule(); toast(`${resource}: ${error.message}`, true); } } });
+      onData: items => { data[resource] = items; if (errors.delete(resource)) showMissing(); schedule(); },
+      onError: error => { errors.set(resource, error); if (resource === 'pods') { data.pods = null; cannot('pod list'); tablePanel.replaceWith(info(error.message, 'error')); namespaceTable.replaceWith(el('p', { class: 'list-note', text: 'Needs the pod list, which could not be read.' })); sourceNote.replaceChildren(info(`Pods cannot be listed, so nothing can be measured: ${error.message}`, 'error')); } else { data[resource] = []; showMissing(); schedule(); } } });
   }
   // Nodes are cluster-wide; a user who cannot list them just does not get the "fits no node" check.
   liveList({ resource: 'nodes', namespace: '*', signal, onData: items => { data.nodes = items; schedule(); }, onError: () => { data.nodes = []; schedule(); } });

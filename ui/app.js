@@ -74,7 +74,7 @@ import { createStaging, stage, partialList } from './feed-staging.js';
 import { createRetry } from './retry.js';
 import { feedFor, newsOf } from './follow.js';
 import { diagnosisCard } from './diagnosis-view.js';
-import { explainError, clusterDown } from './errors.js';
+import { explainError, clusterDown, couldNotRead } from './errors.js';
 import { groupProblems, totalsOf } from './problems-group.js';
 import { tabForCluster, tabKey, opensIn } from './tab-target.js';
 import { advisorPage } from './advisor.js';
@@ -1048,9 +1048,13 @@ async function overview() {
   const historyHost = el('div');
   const topCtx = pageContext(usage);
   const topColumns = kindColumns('pods', topCtx).filter(c => ['name', 'namespace', 'cpu', 'memory', 'node'].includes(c.id));
-  const topCPU = table([], topColumns, item => showResource(item, 'pods'), { key: liveKey, stamp: item => `${liveStamp(item)}|${usage.version}`, menu: item => rowMenu('pods', item), empty: 'Waiting for metrics…', placeholder: 'Filter…' });
-  const topMemory = table([], topColumns, item => showResource(item, 'pods'), { key: liveKey, stamp: item => `${liveStamp(item)}|${usage.version}`, menu: item => rowMenu('pods', item), empty: 'Waiting for metrics…', placeholder: 'Filter…' });
-  const namespacesView = table([], aggregateColumns('Namespace', row => row.name), row => showResource({ kind: 'Namespace', metadata: { name: row.name } }, 'namespaces'), { id: 'overview:namespaces', key: row => row.metadata.uid, stamp: row => `${row.pods.length}|${usage.version}|${row.pods.map(p => p.metadata.resourceVersion).join(',').length}`, sortBy: 'cpu', sortDesc: true, placeholder: 'Filter namespaces…', searchText: row => row.name });
+  // Refused or failed, and nothing of it from before: the parts that need it say so instead of loading for good.
+  const lacks = kind => !data[kind] && errors.has(kind);
+  const topOptions = { key: liveKey, stamp: item => `${liveStamp(item)}|${usage.version}`, menu: item => rowMenu('pods', item), placeholder: 'Filter…',
+    get empty() { return lacks('pods') ? 'Needs the pod list, which could not be read.' : usage.available === false ? 'Live usage is unavailable in this cluster, so there is nothing to rank.' : 'Waiting for metrics…'; } };
+  const topCPU = table([], topColumns, item => showResource(item, 'pods'), topOptions);
+  const topMemory = table([], topColumns, item => showResource(item, 'pods'), topOptions);
+  const namespacesView = table([], aggregateColumns('Namespace', row => row.name), row => showResource({ kind: 'Namespace', metadata: { name: row.name } }, 'namespaces'), { id: 'overview:namespaces', key: row => row.metadata.uid, stamp: row => `${row.pods.length}|${usage.version}|${row.pods.map(p => p.metadata.resourceVersion).join(',').length}`, sortBy: 'cpu', sortDesc: true, placeholder: 'Filter namespaces…', searchText: row => row.name, get empty() { return lacks('pods') ? 'Needs the pod list, which could not be read.' : undefined; } });
   const issuesView = table([], [
     { id: 'level', title: '', render: row => el('span', { class: `issue-dot ${row.level}` }) },
     { id: 'message', title: 'Message', class: 'wrap', locked: true, render: row => row.message, sort: row => row.message },
@@ -1058,7 +1062,7 @@ async function overview() {
     { id: 'object', title: 'Object', keep: true, render: row => el('span', {}, el('span', { class: 'kind-tag', text: row.kind }), ' ', row.name), sort: row => `${row.kind}/${row.name}` },
     { id: 'namespace', title: 'Namespace', render: row => row.namespace || '—', sort: row => row.namespace },
     { id: 'age', title: 'Age', render: row => age(row.time), sort: row => -(new Date(row.time).getTime() || 0) },
-  ], row => showResource(row.item, row.resource), { id: 'overview:issues', key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, empty: 'No issues: all nodes are ready, no pods are failing and there are no warning events.', placeholder: 'Filter issues…', searchText: row => `${row.message} ${row.kind} ${row.name} ${row.namespace}` });
+  ], row => showResource(row.item, row.resource), { id: 'overview:issues', key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, get empty() { const missing = Object.keys(data).filter(lacks); return missing.length ? `Nothing found, but not everything could be read: ${missing.join(', ')}.` : 'No issues: all nodes are ready, no pods are failing and there are no warning events.'; }, placeholder: 'Filter issues…', searchText: row => `${row.message} ${row.kind} ${row.name} ${row.namespace}` });
   // The headline numbers open the view behind them.
   const cardTargets = { nodes: () => openView('resource', 'nodes', 'Nodes'), pods: () => openView('resource', 'pods', 'Pods'), issues: () => openView('problems', undefined, 'Problems') };
   for (const [id, go] of Object.entries(cardTargets)) { const node = cards[id]?.node; if (!node) continue; node.classList.add('card-link'); node.tabIndex = 0; node.setAttribute('role', 'link'); node.title = 'Open'; node.addEventListener('click', go); node.addEventListener('keydown', event => { if (event.key === 'Enter') go(); }); }
@@ -1129,6 +1133,12 @@ async function overview() {
       if (usage.available === false) usagePanel.append(info(`Live usage is unavailable: ${usage.message}. Install metrics-server to see consumption; requests and limits are still shown.`));
       else if (partial) usagePanel.append(info(`No usage for ${t.unmeasured.length} of ${shown.length} nodes (${t.unmeasured.slice(0, 3).join(', ')}${t.unmeasured.length > 3 ? ', …' : ''}): ${usage.nodeMissing(t.unmeasured[0]) || 'metrics-server has no sample for them'}. Usage totals cover the other nodes.`, 'warn'));
       renderHistory(shown);
+    } else if (lacks('pods') && (nodes || lacks('nodes'))) {
+      const needs = `Needs the ${nodes ? 'pod list' : 'node and pod lists'}, which could not be read`;
+      setCard('cpu', null, needs); setCard('memory', null, needs);
+      usagePanel.replaceChildren(Object.assign(info('Cluster usage adds up what the pods request, and the pod list could not be read (see the note above).'), { className: 'callout info metrics-fallback' }));
+      if (nodes) renderHistory(selectedNodes());
+      else if (historyKey !== 'no-nodes') { historyKey = 'no-nodes'; historyHost.replaceChildren(el('p', { class: 'list-note', text: 'Usage over time also needs the node list.' })); }
     } else if (pods && errors.has('nodes')) {
       // Without the node list (often a namespace-scoped identity) there is nothing to measure
       // against: say so instead of "Loading…"; the pod tables and issues below still work.
@@ -1137,22 +1147,20 @@ async function overview() {
       usagePanel.replaceChildren(Object.assign(info('Cluster usage is measured against the nodes, and the node list could not be read (see the note above). The pod tables below still show usage per pod.'), { className: 'callout info metrics-fallback' }));
       if (historyKey !== 'no-nodes') { historyKey = 'no-nodes'; historyHost.replaceChildren(el('p', { class: 'list-note', text: 'Usage over time also needs the node list.' })); }
     }
-    if (pods && (nodes || errors.has('nodes'))) {
+    if ((pods || lacks('pods')) && (nodes || errors.has('nodes'))) {
+      const list = pods || [];
       topCtx.setPods(pods);
-      topCPU.update(topBy(pods, p => usage.pod(p)?.cpu ?? NaN, 10));
-      topMemory.update(topBy(pods, p => usage.pod(p)?.memory ?? NaN, 10));
-      namespacesView.update(namespaceRows(pods));
+      topCPU.update(topBy(list, p => usage.pod(p)?.cpu ?? NaN, 10));
+      topMemory.update(topBy(list, p => usage.pod(p)?.memory ?? NaN, 10));
+      namespacesView.update(namespaceRows(list));
     }
-    if ((nodes || errors.has('nodes')) && pods && events) {
-      issuesView.update(clusterIssues(nodes || [], pods, events));
-    }
+    if (Object.keys(data).every(kind => data[kind] || errors.has(kind))) issuesView.update(clusterIssues(nodes || [], pods || [], events || []));
     // A cluster that cannot be reached at all gets one clear explanation instead of half-empty panels.
     const fatal = !nodes && !pods ? errors.get('pods') || errors.get('nodes') : null;
     const down = fatal && clusterDown(explainError(fatal, { context: labelFor(state.context) }));
     root.classList.toggle('cluster-down', Boolean(down));
     if (down) { notes.replaceChildren(displayError(fatal, '', { context: labelFor(state.context) })); return; }
-    const messages = [...errors.entries()].map(([resource, error]) => { const title = explainError(error, { context: labelFor(state.context) }).title; const why = title === 'Something went wrong' ? error.message : `${title[0].toLowerCase()}${title.slice(1)}`; return `Could not read ${resource}: ${why.replace(/\.$/, '')}.`; });
-    notes.replaceChildren(...(messages.length ? [info(messages.join(' · '), 'warn')] : []));
+    notes.replaceChildren(...(errors.size ? [info(couldNotRead(errors, { context: labelFor(state.context) }), 'warn')] : []));
   }
   let pending = null;
   // A dashboard over every pod: at most one redraw a second on a busy cluster.
@@ -1387,8 +1395,10 @@ async function applicationsPage() {
     // status stays whole; the id keeps Status among the columns that never give way.
     { id: 'status', title: 'Status', render: app => badge(...app.status) }, { title: 'Managed by', give: 2, render: app => app.managedByText },
     { title: 'Version', give: 1, render: app => app.versionText }, { title: 'Age', give: 5, render: app => age(app.created) },
-  ], showApplication, { id: 'applications', rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${usage.version}|${Object.values(app.summary || {}).join(',')}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', empty: 'No Deployments, StatefulSets or DaemonSets in this scope.' });
-  root.append(view);
+  ], showApplication, { id: 'applications', rowTone: app => (app.status[1] === 'bad' || app.status[1] === 'warn' ? app.status[1] : ''), key: app => app.key, stamp: app => `${app.metadata.resourceVersion}|${usage.version}|${Object.values(app.summary || {}).join(',')}`, pending: true, searchText: app => `${app.name} ${app.namespace} ${app.managedByText} ${app.workloads.map(w => w.item.metadata?.name).join(' ')}`, placeholder: 'Filter applications…', get empty() { const read = APP_WORKLOADS.map(([resource, kind]) => (errors.has(resource) ? '' : `${kind}s`)).filter(Boolean); return read.length ? `No ${read.join(', ').replace(/, (?=[^,]*$)/, ' or ')} in this scope.` : 'The workloads could not be read.'; } });
+  const errors = new Map(); const notes = el('div');
+  root.append(notes, view);
+  const showErrors = () => notes.replaceChildren(...(errors.size ? [info(`${couldNotRead(errors, { context: labelFor(state.context) })} The applications below are without them.`, 'warn')] : []));
   const byKind = {}; const loaded = new Set(); let previous = new Map();
   const resync = consumeResync();
   const appCtx = pageContext(usage);
@@ -1404,8 +1414,8 @@ async function applicationsPage() {
   };
   for (const [resource] of APP_WORKLOADS) {
     liveList({ resource, signal, resync, onStatus: value => status.track(resource, value),
-      onData: items => { byKind[resource] = items; loaded.add(resource); update(); },
-      onError: error => { byKind[resource] = []; loaded.add(resource); toast(`${resource}: ${error.message}`, true); update(); } });
+      onData: items => { byKind[resource] = items; loaded.add(resource); if (errors.delete(resource)) showErrors(); update(); },
+      onError: error => { byKind[resource] = []; loaded.add(resource); errors.set(resource, error); showErrors(); update(); } });
   }
   let throttle = null;
   const later = () => { if (!throttle) throttle = setTimeout(() => { throttle = null; if (!signal.aborted) update(); }, 500); };

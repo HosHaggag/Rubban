@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { explainError, clusterDown } from './errors.js';
+import { explainError, clusterDown, couldNotRead } from './errors.js';
 
 test('raw network and API errors become plain words', () => {
   const refused = explainError(new Error('Kubernetes discovery unavailable: Core discovery: dial tcp 127.0.0.1:46999: connect: connection refused'), { context: 'dev' });
@@ -42,4 +42,10 @@ test('an address in quotes is still named', () => {
   assert.equal(refused.kind, 'unreachable'); assert.match(refused.text, /10\.0\.0\.1:6443/);
   assert.equal(explainError(new Error('Get "https://10.0.0.1:6443/api/v1/pods": x509: certificate has expired or is not yet valid')).kind, 'tls');
   assert.equal(explainError(new Error('Get "https://10.0.0.1:6443/api/v1/pods": net/http: TLS handshake timeout')).kind, 'timeout');
+});
+
+test('a page that could not read some kinds names each with its reason', () => {
+  const errors = new Map([['events', Object.assign(new Error('events is forbidden: User "x" cannot list'), { status: 403 })], ['pods', new Error('the answer broke off.')]]);
+  assert.equal(couldNotRead(errors), 'Could not read events: you do not have permission for this. · Could not read pods: the answer broke off.');
+  assert.equal(couldNotRead(new Map()), '');
 });

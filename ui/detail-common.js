@@ -119,7 +119,7 @@ export function podsSection(selected, query, { filter, title = 'Pods', onSummary
       holder.replaceChildren(view); render();
       const abort = new AbortController();
       hooks.usage?.onChange(() => { if (!holder.isConnected) { abort.abort(); return; } render(); }, abort.signal);
-    } catch (error) { holder.replaceChildren(info(error.message, 'error')); }
+    } catch (error) { holder.replaceChildren(info(error.message, 'error')); if (summaryInto) summaryInto.replaceChildren(muted('Needs the pods, which could not be read.')); }
   })();
   const body = el('div', {}, summaryInto ? null : summaryHost, holder);
   body.pods = () => pods;

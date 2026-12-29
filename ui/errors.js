@@ -36,5 +36,15 @@ export function explainError(error, { context = '' } = {}) {
   return { kind: 'other', title: 'Something went wrong', text: detail || 'The request failed.', hints: [], detail: '' };
 }
 
+// "Could not read events: you do not have permission for this. · Could not read …", for a page that shows
+// what it could read and names the rest. errors: a Map of kind -> error.
+export function couldNotRead(errors, options) {
+  return [...errors].map(([kind, error]) => {
+    const { title } = explainError(error, options);
+    const why = title === 'Something went wrong' ? error.message : `${title[0].toLowerCase()}${title.slice(1)}`;
+    return `Could not read ${kind}: ${why.replace(/\.$/, '')}.`;
+  }).join(' · ');
+}
+
 // The errors that mean "the whole cluster is out of reach", as opposed to one view failing.
 export const clusterDown = explained => ['auth', 'nocredentials', 'unreachable', 'dns', 'timeout', 'tls', 'tool'].includes(explained?.kind);
