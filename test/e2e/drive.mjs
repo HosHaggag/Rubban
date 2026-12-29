@@ -5,19 +5,24 @@ import { sleep } from './cdp.mjs';
 let marks = 0;
 
 export function drive(page) {
-  // A selector for the first element on screen that matches `sel` and whose text is `text` (or
-  // matches it, for a RegExp), so a real click can go to it.
-  async function find(sel, text, { timeout = 8000 } = {}) {
-    const id = `m${++marks}`;
+  // Waits for the first element on screen that matches `sel` and whose text is `text` (or matches it, for a
+  // RegExp), and answers `then` of it, in one go: live updates may replace the element a moment later.
+  async function on(sel, text, then, timeout = 8000) {
     const test = text instanceof RegExp ? `${text}.test(node.textContent.trim())` : `node.textContent.trim() === ${JSON.stringify(text)}`;
-    const js = `(() => { const node = [...document.querySelectorAll(${JSON.stringify(sel)})].find(node => ${test} && node.getClientRects().length); if (!node) return false; node.dataset.e2e = '${id}'; return true; })()`;
-    for (const end = Date.now() + timeout; !(await page.eval(js));) {
+    const js = `(() => { const node = [...document.querySelectorAll(${JSON.stringify(sel)})].find(node => ${test} && node.getClientRects().length); return node ? (${then})(node) : null; })()`;
+    for (const end = Date.now() + timeout; ;) {
+      const answer = await page.eval(js); if (answer) return answer;
       if (Date.now() > end) throw new Error(`no ${sel} that says ${text}`);
       await sleep(100);
     }
-    return `[data-e2e="${id}"]`;
   }
-  const click = async (sel, text, options) => page.click(await find(sel, text, options));
+  // A selector for that element, for what takes one.
+  const find = (sel, text, { timeout } = {}) => { const id = `m${++marks}`; return on(sel, text, `node => { node.dataset.e2e = '${id}'; return '[data-e2e="${id}"]'; }`, timeout); };
+  // A real click on it.
+  async function click(sel, text, { timeout, button } = {}) {
+    const { x, y } = await on(sel, text, `node => { node.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const box = node.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }`, timeout);
+    await page.mouse(x, y, { button });
+  }
   // Reads until `ok` accepts the answer, and returns the last one either way.
   async function until(read, ok, { timeout = 8000 } = {}) {
     for (const end = Date.now() + timeout; ;) {

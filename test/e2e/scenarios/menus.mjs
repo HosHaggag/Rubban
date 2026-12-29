@@ -8,7 +8,7 @@ async function run(page) {
   const ui = drive(page);
   const front = () => page.eval(`document.querySelector('#context-switcher .context-name')?.textContent + ' / ' + document.querySelector('#main h1')?.textContent`);
   const menus = () => page.eval(`[...document.querySelectorAll('.popup-menu')].map(menu => menu.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')`);
-  const tab = async (title, cluster) => { await page.click(await ui.find('#tabbar .tab', new RegExp(`${cluster}.*${title}|${title}.*${cluster}`))); await inFront(`${cluster} / ${title}`); };
+  const tab = async (title, cluster) => { await ui.click('#tabbar .tab', new RegExp(`${cluster}.*${title}|${title}.*${cluster}`)); await inFront(`${cluster} / ${title}`); };
   async function inFront(wanted) { const now = await ui.until(front, value => value === wanted); if (now !== wanted) throw new Error(`"${now}" is in front, not "${wanted}"`); }
   // Opens a menu, presses `keys`, and expects `wanted` in front and the menu gone.
   async function check(label, { from, open, keys, wanted }) {
@@ -20,7 +20,7 @@ async function run(page) {
       done.push(label);
     } catch (error) { failures.push(`[menus] ${label}: ${error.message}`); await page.press('Escape'); }
   }
-  const rowMenu = async () => { await page.type('#main input.table-search', 'app-1', { clear: true }); await page.click(await ui.find('#main tbody td.name', 'app-1'), { button: 'right' }); };
+  const rowMenu = async () => { await page.type('#main input.table-search', 'app-1', { clear: true }); await ui.click('#main tbody td.name', 'app-1', { button: 'right' }); };
   const columnsMenu = () => page.click('#main .column-chooser');
 
   // Four tabs: Overview and Deployments on staging, then the same on prod.

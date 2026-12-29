@@ -40,9 +40,11 @@ async function run(page, { apiUrl }) {
   const data = async () => sorted((await api.get(`${maps}/e2e-settings`)).data);
   const row = key => `[...document.querySelectorAll('#drawer-content .data-row')].find(row => (row.querySelector('.data-key')?.textContent ?? row.querySelector('.data-key-input').value) === ${JSON.stringify(key)})`;
   const editor = () => page.eval(`Object.fromEntries([...document.querySelectorAll('#drawer-content .data-row')].map(row => [row.querySelector('.data-key')?.textContent ?? row.querySelector('.data-key-input').value, row.querySelector('textarea').value]))`).then(sorted);
-  const type = async (key, value) => { await page.waitForFunction(`!!${row(key)}?.querySelector('textarea')`); await page.eval(`${row(key)}.querySelector('textarea').dataset.now = '1'`); await page.type('[data-now]', value, { clear: true }); await page.eval(`document.querySelector('[data-now]')?.removeAttribute('data-now')`); };
-  const removeRow = async key => { await page.waitForFunction(`!!${row(key)}`); await page.eval(`[...${row(key)}.querySelectorAll('button')].find(button => button.textContent === 'Remove').click()`); };
-  const addRow = async (key, value) => { await ui.click('#drawer-content button', 'Add key'); await page.eval(`[...document.querySelectorAll('#drawer-content .data-key-input')].at(-1).value = ${JSON.stringify(key)}`); await type(key, value); };
+  // After a save the fields wait until the saved data is drawn again.
+  const ready = key => page.waitForFunction(`${row(key)}?.querySelector('textarea')?.readOnly === false`);
+  const type = async (key, value) => { await ready(key); await page.eval(`${row(key)}.querySelector('textarea').dataset.now = '1'`); await page.type('[data-now]', value, { clear: true }); await page.eval(`document.querySelector('[data-now]')?.removeAttribute('data-now')`); };
+  const removeRow = async key => { await ready(key); await page.eval(`[...${row(key)}.querySelectorAll('button')].find(button => button.textContent === 'Remove').click()`); };
+  const addRow = async (key, value) => { await page.waitForFunction(`!![...document.querySelectorAll('#drawer-content .form-actions button:enabled')].find(node => node.textContent === 'Add key')`); await ui.click('#drawer-content button', 'Add key'); await page.eval(`[...document.querySelectorAll('#drawer-content .data-key-input')].at(-1).value = ${JSON.stringify(key)}`); await type(key, value); };
   const save = () => ui.click('#drawer-content button', 'Save changes');
   await ui.openDetails('Config Maps', 'e2e-settings');
   await step('a value is changed', async () => { await type('LOG_LEVEL', 'debug'); await save(); }, data, { LOG_LEVEL: 'debug', MODE: 'fast' });
