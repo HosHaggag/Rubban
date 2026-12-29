@@ -6,6 +6,9 @@ import { el, button } from './kit.js';
 const drafts = new Map(); // key -> { draft, base }: what was typed, and the text it was typed over
 // The key of an object's editor. The uid tells the object from one of the same name in another cluster.
 export const draftKey = (selected, part) => JSON.stringify([selected.context, selected.item.metadata?.uid || [selected.resource, selected.namespace, selected.name], part]);
+// The key of the text in Create: a manifest that names no namespace goes to the one Create was opened for,
+// so the text comes back there and nowhere else.
+export const createKey = ({ context, namespace }, kind) => JSON.stringify([context, 'create', namespace, kind || '']);
 export const dropDraft = key => { drafts.delete(key); };
 
 // The draft of one opened editor: `base` is what the cluster has now, `put` fills a draft into the editor

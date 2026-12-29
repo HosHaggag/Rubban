@@ -42,6 +42,13 @@ async function run(page, { apiUrl }) {
     await expect('the editor holds', () => page.eval(`document.querySelector('#action-dialog textarea.editor').value`), text => text === 'kind: ConfigMap\n');
     await ui.click('#action-dialog .draft-note button', 'Discard'); await page.press('Escape');
   });
+  await check('text typed into Create for one namespace is not there in another', async () => {
+    const text = () => page.eval(`document.querySelector('#action-dialog textarea.editor')?.value`); const create = async namespace => { await page.eval(`(() => { const pick = document.querySelector('#namespace'); pick.value = '${namespace}'; pick.dispatchEvent(new Event('change')); })()`); await sleep(500); await page.click('#create-manifest'); await page.waitFor('#action-dialog textarea.editor'); };
+    await create('ns-01'); await page.click('#action-dialog textarea.editor'); await page.type(null, 'kind: Secret\n'); await page.press('Escape'); await sleep(200);
+    await create('ns-02'); if (await text() !== '') throw new Error(`for ns-02 it holds ${JSON.stringify(await text())}`); await page.press('Escape'); await sleep(200);
+    await create('ns-01'); await expect('back for ns-01 it holds', text, value => value === 'kind: Secret\n');
+    await ui.click('#action-dialog .draft-note button', 'Discard'); await page.press('Escape'); await create('*'); await page.press('Escape');
+  });
   await api.remove(`${maps}/e2e-draft`).catch(() => {});
   return { failures, done };
 }

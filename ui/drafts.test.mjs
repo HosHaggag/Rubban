@@ -5,7 +5,7 @@ import { installFakeBrowser } from './fake-dom.mjs';
 
 installFakeBrowser();
 const { el } = await import('./kit.js');
-const { draftKey, textDraft } = await import('./drafts.js');
+const { draftKey, createKey, textDraft } = await import('./drafts.js');
 
 const textOf = node => node.textContent || node.children.map(textOf).join('');
 const selected = (context, uid) => ({ context, resource: 'deployments', namespace: 'shop', name: 'web', item: { metadata: { uid, name: 'web' } } });
@@ -40,4 +40,11 @@ test('an edit that was applied, or typed back, is no draft', () => {
 test('an edit belongs to one object of one cluster', () => {
   open(draftKey(selected('dev', 'u-3'), 'yaml'), 'a').type('b');
   for (const other of [draftKey(selected('prod', 'u-3'), 'yaml'), draftKey(selected('dev', 'u-4'), 'yaml'), draftKey(selected('dev', 'u-3'), 'data')]) assert.equal(open(other, 'a').text(), 'a');
+});
+
+test('the text of Create belongs to the namespace and the template it was typed for', () => {
+  const key = (namespace, kind, context = 'dev') => createKey({ context, namespace }, kind);
+  open(key('ns-01'), '').type('kind: ConfigMap');
+  for (const other of [key('ns-02'), key(''), key('ns-01', 'Service'), key('ns-01', '', 'prod')]) assert.equal(open(other, '').text(), '');
+  assert.equal(open(key('ns-01'), '').text(), 'kind: ConfigMap');
 });

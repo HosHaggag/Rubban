@@ -61,7 +61,7 @@ import { leaveConsoles, keepConsolesOf, consoleOnScreen, noteTunnels } from './c
 import { fleetPage } from './fleet.js';
 import * as credentials from './credentials.js';
 import { reviewBar } from './review.js';
-import { draftKey, textDraft } from './drafts.js';
+import { draftKey, createKey, textDraft } from './drafts.js';
 import { spotOf } from './focus.js';
 import { alignRows, countDiffering, foldUnchanged, changedKeys, toUnified, renderSideBySide } from './diff.js';
 import { createProblemStore } from './problems.js';
@@ -1681,7 +1681,7 @@ function createManifest(kind) {
   const picker = el('select', { class: 'compact-select', 'aria-label': 'Template' }, el('option', { value: '', text: 'Start from a template…' }), [...new Set(TEMPLATES.map(t => t.group))].map(group => el('optgroup', { label: group }, TEMPLATES.filter(t => t.group === group).map(t => el('option', { value: t.kind, text: t.kind })))));
   const useTemplate = name => { const chosen = TEMPLATES.find(t => t.kind === name); if (!chosen) return; editor.value = chosen.build(ns); editor.dataset.template = editor.value; };
   if (kind) { picker.value = kind; useTemplate(kind); }
-  const draft = textDraft(JSON.stringify([target.context, 'create', kind || '']), editor, 'text');
+  const draft = textDraft(createKey(target, kind), editor, 'text');
   picker.addEventListener('change', () => { useTemplate(picker.value); draft.saved(editor.value); });
   const review = reviewBar({ editor, target, confirmText: 'Apply this manifest to the selected cluster. Review the diff before continuing.', confirmName: target.context, onApplied: yaml => { draft.saved(yaml); afterMutation(); } });
   modal('Create resource', `Context: ${target.context} · Namespace: ${target.namespace || 'from manifest, or default'}`, el('div', {}, el('div', { class: 'form-actions start' }, picker, el('span', { class: 'muted', text: 'Templates are starting points. Review shows exactly what would change before anything is applied.' })), draft.note, editor, review));
