@@ -356,13 +356,25 @@ func (w *ResourceWatch) isStopped() bool {
 	return w.stopped
 }
 
-// newAbort returns a context for one network operation that resync and stop can cancel.
+// newAbort returns a context for one network operation that resync, forget and stop can cancel. The
+// caller holds w.mu, and has looked at resyncRequested under the same lock: a resync or forget from
+// before this call had nothing to cancel.
 func (w *ResourceWatch) newAbort() context.Context {
 	ctx, cancel := context.WithCancel(w.root)
-	w.mu.Lock()
 	w.abort = cancel
-	w.mu.Unlock()
 	return ctx
+}
+
+// pause sleeps for d, or until resync, forget or stop wants the watch to go on at once.
+func (w *ResourceWatch) pause(d time.Duration) {
+	w.mu.Lock()
+	if w.resyncRequested {
+		w.mu.Unlock()
+		return
+	}
+	ctx := w.newAbort()
+	w.mu.Unlock()
+	sleep(ctx, d)
 }
 
 func (w *ResourceWatch) loop() {
@@ -428,7 +440,7 @@ func (w *ResourceWatch) loop() {
 		}
 		w.setStatus("reconnecting", fmt.Sprintf("%s Retrying in %ds.", e.Message, secs), attempt)
 		w.mu.Unlock()
-		sleep(w.newAbort(), delay)
+		w.pause(delay)
 		w.mu.Lock()
 		w.resyncRequested = false
 		w.mu.Unlock()
@@ -437,6 +449,10 @@ func (w *ResourceWatch) loop() {
 
 // cycle runs one acquire, list and watch (or poll sleep). It returns nil on a normal end.
 func (w *ResourceWatch) cycle() (err error) {
+	// Read before the lease is taken: a forget in between leaves a lease on the old cluster's proxy.
+	w.mu.Lock()
+	epoch := w.epoch
+	w.mu.Unlock()
 	lease, err := w.pool.Acquire(w.root, w.context)
 	if err != nil {
 		return err
@@ -454,7 +470,7 @@ func (w *ResourceWatch) cycle() (err error) {
 	needList := w.resourceVersion == "" || w.mode == "poll"
 	w.mu.Unlock()
 	if needList {
-		if err = w.list(lease); err != nil {
+		if err = w.list(lease, epoch); err != nil {
 			return err
 		}
 	}
@@ -465,7 +481,7 @@ func (w *ResourceWatch) cycle() (err error) {
 	poll := w.mode == "poll"
 	w.mu.Unlock()
 	if poll {
-		sleep(w.newAbort(), w.tm.Poll)
+		w.pause(w.tm.Poll)
 	} else if err = w.watch(lease); err != nil {
 		return err
 	}
@@ -478,13 +494,20 @@ func (w *ResourceWatch) cycle() (err error) {
 
 func (w *ResourceWatch) selectorPairs() []kv { return append([]kv(nil), w.selectors...) }
 
-func (w *ResourceWatch) list(lease *Lease) error {
-	ctx := w.newAbort()
+// list reads the whole collection. epoch is the one the lease was taken in.
+func (w *ResourceWatch) list(lease *Lease, epoch uint64) error {
 	items := newOmap[Object]()
 	token, resourceVersion := "", ""
 	w.mu.Lock()
+	if w.epoch != epoch {
+		w.resyncRequested = true
+		w.mu.Unlock()
+		return errStaleList
+	}
+	w.resyncRequested = false // this list is the one that was asked for
+	ctx := w.newAbort()
 	w.listGen++
-	gen, first, epoch := w.listGen, !w.synced, w.epoch
+	gen, first := w.listGen, !w.synced
 	w.mu.Unlock()
 	for pageIndex := 0; ; pageIndex++ {
 		query := append([]kv{{"limit", itoa(listPageSize)}}, w.selectorPairs()...)
@@ -549,6 +572,7 @@ func (w *ResourceWatch) list(lease *Lease) error {
 		return errStaleList
 	}
 	w.resourceVersion = resourceVersion
+	w.resyncRequested = false
 	if w.forceReset && w.synced {
 		w.forceReset = false
 		w.items = items
@@ -637,16 +661,20 @@ func listItem(page Object, kind string, raw Object) Object {
 }
 
 func (w *ResourceWatch) watch(lease *Lease) error {
+	w.mu.Lock()
+	if w.resyncRequested {
+		w.mu.Unlock()
+		return canceled()
+	}
+	rv := w.resourceVersion
 	abortCtx := w.newAbort()
+	w.mu.Unlock()
 	// A stream that stays silent past StreamIdle is abandoned and restarted from the last version.
 	var idled atomic.Bool
 	ctx, cancel := context.WithCancel(abortCtx)
 	defer cancel()
 	idle := time.AfterFunc(w.tm.StreamIdle, func() { idled.Store(true); cancel() })
 	defer idle.Stop()
-	w.mu.Lock()
-	rv := w.resourceVersion
-	w.mu.Unlock()
 	query := append([]kv{{"watch", "1"}, {"resourceVersion", rv}, {"allowWatchBookmarks", "true"}, {"timeoutSeconds", itoa(watchTimeoutSeconds)}}, w.selectorPairs()...)
 	resp, err := w.tx.open(ctx, lease.BaseURL, w.path+"?"+buildQuery(query), reqOpts{})
 	if err != nil {
@@ -739,18 +767,23 @@ func intOf(v any) int {
 	return 0
 }
 
-// handleEvent applies one watch event. A returned error ends the stream.
+// handleEvent applies one watch event. A returned error ends the stream. An event that was still being
+// read when resync or forget asked for a new list is dropped: its version would cancel that list, and
+// after forget it is an event of another cluster.
 func (w *ResourceWatch) handleEvent(event Object) error {
 	typ := strOf(event["type"])
 	object := objOf(event["object"])
 	switch typ {
 	case "BOOKMARK":
 		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.resyncRequested {
+			return canceled()
+		}
 		if rv := strOf(objOf(object["metadata"])["resourceVersion"]); rv != "" {
 			w.resourceVersion = rv
 		}
 		w.goneStreak = 0
-		w.mu.Unlock()
 		return nil
 	case "ERROR":
 		code := intOf(object["code"])
@@ -770,6 +803,9 @@ func (w *ResourceWatch) handleEvent(event Object) error {
 	key := ItemKey(item)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.resyncRequested {
+		return canceled()
+	}
 	switch typ {
 	case "ADDED", "MODIFIED", "DELETED":
 		w.goneStreak = 0

@@ -1,0 +1,77 @@
+package live
+
+// How a watch comes back: after the context behind it moved, a dropped connection, a refused token.
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func configMapsWatch(h *harness) *ResourceWatch {
+	return newResourceWatch(context.Background(), "k", "ctx", Resource{Name: "configmaps", Version: "v1", Namespaced: true, Kind: "ConfigMap"}, "default", nil, h.live.pool, h.live.tx, h.live.tm, nil)
+}
+
+// An event of the old stream may be decoded just as forget (or resync) runs. It must not bring the old
+// cluster's version back: the next cycle would watch the new cluster from there instead of listing,
+// and the old cluster's objects would stay on screen as live.
+func TestAnEventOfTheOldStreamDoesNotCancelTheNewList(t *testing.T) {
+	h := newHarness(t, nil)
+	for name, ask := range map[string]func(*ResourceWatch){"forget": (*ResourceWatch).forget, "resync": (*ResourceWatch).resync} {
+		for _, typ := range []string{"MODIFIED", "BOOKMARK"} {
+			w := configMapsWatch(h)
+			w.synced, w.resourceVersion = true, "5000000"
+			ask(w)
+			err := w.handleEvent(Object{"type": typ, "object": Object{"kind": "ConfigMap", "metadata": Object{"uid": "u", "name": "old", "resourceVersion": "5000001"}}})
+			if e, _ := asError(err); e == nil || !e.Canceled {
+				t.Errorf("%s, then %s: the old stream must end, got %v", name, typ, err)
+			}
+			if w.resourceVersion != "" || w.pendingUpserts.len() != 0 {
+				t.Errorf("%s, then %s: version %q, %d changes to send", name, typ, w.resourceVersion, w.pendingUpserts.len())
+			}
+		}
+	}
+}
+
+// forget that comes between a cycle's lease and its first request finds nothing to cancel. The proxy
+// of that lease still leads to the old cluster, so what it would list or watch does not count.
+func TestForgetBetweenTheLeaseAndTheRequestListsAgain(t *testing.T) {
+	h := newHarness(t, nil)
+	h.api.Put("ADDED", configMap("old"))
+	lease, err := h.live.pool.Acquire(context.Background(), "ctx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	w := configMapsWatch(h)
+	before := w.epoch
+	w.forget()
+	if err := w.list(lease, before); err == nil || w.synced || w.resourceVersion != "" {
+		t.Fatalf("a list through the old proxy was kept: %v, synced %v, version %q", err, w.synced, w.resourceVersion)
+	}
+	w.resyncRequested, w.resourceVersion = false, "7"
+	w.forget()
+	done := make(chan error, 1)
+	go func() { done <- w.watch(lease) }()
+	select {
+	case err := <-done:
+		if e, _ := asError(err); e == nil || !e.Canceled {
+			t.Fatalf("the watch ended with %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		w.stop()
+		t.Fatal("a watch was opened through the old proxy")
+	}
+}
+
+// forget that comes as the watch starts to wait for its next try must cut that wait short too.
+func TestForgetAsTheRetryPauseBeginsIsNotLost(t *testing.T) {
+	h := newHarness(t, nil)
+	w := configMapsWatch(h)
+	w.forget()
+	t0 := time.Now()
+	w.pause(5 * time.Second)
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("slept %v although the context had moved", d)
+	}
+}
