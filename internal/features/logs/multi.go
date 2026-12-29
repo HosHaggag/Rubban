@@ -27,7 +27,8 @@ import (
 const defaultLogPoll = 10 * time.Second
 
 // A reader whose kubectl ends while its pod still runs (a container restart, a dropped stream) is started
-// again after a growing delay, up to maxReaderRestarts times in a row; output from it starts the count over.
+// again after a growing delay, up to maxReaderRestarts times in a row; a new line of the container starts the
+// count over (kubectl's own error does not: it would be asked every second for as long as it fails).
 // After that it rests, and the pod list says when there is something to read again (worthReading): a
 // container that keeps crashing waits up to five minutes for its next start.
 const maxReaderRestarts = 5
@@ -149,7 +150,9 @@ type logReader struct {
 	last           time.Time // the timestamp of the last line sent
 	after          time.Time // last when this kubectl was started: its lines up to there were sent before
 	partial, skip  bool      // buf goes on with a line whose beginning was sent, or dropped
-	restarts       int       // consecutive restarts without output
+	said           string    // how kubectl's own message began the last time it had one
+	speaks         bool      // kubectl has said something in this run
+	restarts       int       // consecutive restarts without a line of the container
 	resting        time.Time // since when it waits for something new to read (zero: it does not)
 	run            containerRun
 	stopped        bool // killed on purpose: no restart
@@ -158,7 +161,8 @@ type logReader struct {
 
 // take is a piece of the reader's output as the dock gets it: without kubectl's timestamp unless the user
 // asked for it, and false for a line that was sent before. What has no timestamp is not from the container
-// but from kubectl, and goes out as it is. more says that the line goes on in the next piece.
+// but from kubectl ("error: You must be logged in to the server"): it goes out as it is, once until the
+// container is heard again. more says that the line goes on in the next piece.
 func (r *logReader) take(piece string, more, timestamps bool) (string, bool) {
 	if r.partial {
 		r.partial = more
@@ -168,13 +172,22 @@ func (r *logReader) take(piece string, more, timestamps bool) (string, bool) {
 	stamp, text, _ := strings.Cut(piece, " ")
 	at, err := time.Parse(time.RFC3339Nano, stamp)
 	if err != nil {
+		first := !r.speaks
+		r.speaks = true
+		if first && piece == r.said {
+			r.skip = true
+			return "", false
+		}
+		if first {
+			r.said = piece
+		}
 		return piece, true
 	}
 	if !at.After(r.after) {
 		r.skip = true
 		return "", false
 	}
-	r.last = at
+	r.last, r.said, r.restarts = at, "", 0
 	if timestamps {
 		return piece, true
 	}
@@ -308,7 +321,6 @@ func (s *multiLogSession) flush(r *logReader, gen int, code int) {
 func (s *multiLogSession) addLine(out *strings.Builder, r *logReader, piece string, more bool) {
 	if text, ok := r.take(piece, more, s.req.timestamps); ok {
 		out.WriteString("[" + r.pod + "/" + r.container + "] " + text + "\n")
-		r.restarts = 0
 	}
 }
 
@@ -342,7 +354,7 @@ func (s *multiLogSession) startReader(pod, container string) {
 	}
 	r.gen++
 	gen := r.gen
-	r.stopped, r.buf, r.partial, r.after, r.resting = false, "", false, r.last, time.Time{}
+	r.stopped, r.buf, r.partial, r.speaks, r.after, r.resting = false, "", false, false, r.last, time.Time{}
 	args := s.req.readerArgs(pod, container, r.after)
 	s.live++
 	s.mu.Unlock()

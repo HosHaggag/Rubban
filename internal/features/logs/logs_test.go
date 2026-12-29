@@ -3,6 +3,7 @@ package logs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -270,7 +271,7 @@ func TestMultiLogsRestartCountStartsOverOnceTheReaderProducesOutput(t *testing.T
 	for i := 0; i < 8; i++ {
 		i := i
 		fwdWaitFor(t, "child", func() bool { return lb.spawner.count() > i })
-		lb.spawner.child(i).say("alive\n")
+		lb.spawner.child(i).say(fmt.Sprintf("2026-12-28T10:00:%02d.5Z alive\n", i))
 		lb.spawner.child(i).exit(0)
 	}
 	fwdWaitFor(t, "still restarting after eight healthy runs", func() bool { return lb.spawner.count() >= 9 })

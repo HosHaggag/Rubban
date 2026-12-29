@@ -335,3 +335,42 @@ func TestALongLineSentBeforeIsDroppedInAllItsPieces(t *testing.T) {
 		t.Fatalf("%d characters were sent again", len(lc.all())-len(sent))
 	}
 }
+
+func TestAReaderWhoseKubectlFailsBacksOffAndSaysWhyOnce(t *testing.T) {
+	const refused = "error: You must be logged in to the server (Unauthorized)"
+	k := newFakeKubelet()
+	lb, lc := followed(t, k)
+	var mu sync.Mutex
+	var waits []int
+	lb.hooks.restartDelay = func(n int) time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		waits = append(waits, n)
+		return time.Millisecond
+	}
+	k.write("before")
+	fwdWaitFor(t, "the first line", func() bool { return strings.Contains(lc.all(), "before\n") })
+	k.setBroken(true, refused+"\n")
+	k.drop()
+	if n := k.quiet(); n != 1+maxReaderRestarts {
+		t.Fatalf("%d kubectl runs, want the first and %d restarts", n, maxReaderRestarts)
+	}
+	mu.Lock()
+	if !slices.Equal(waits, []int{0, 1, 2, 3, 4}) {
+		t.Errorf("the waits did not grow: %v", waits)
+	}
+	mu.Unlock()
+	if n := strings.Count(lc.all(), refused); n != 1 {
+		t.Errorf("the same message is in the dock %d times", n)
+	}
+	// Working again and then failing the same way is news.
+	k.setBroken(false, "")
+	k.write("after")
+	lb.setFail("Unauthorized")
+	time.Sleep(60 * time.Millisecond)
+	lb.setFail("")
+	fwdWaitFor(t, "the line written meanwhile", func() bool { return strings.Contains(lc.all(), "[web-1/app] after\n") })
+	k.setBroken(true, refused+"\n")
+	k.drop()
+	fwdWaitFor(t, "the message again", func() bool { return strings.Count(lc.all(), refused) == 2 })
+}
