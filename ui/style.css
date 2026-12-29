@@ -698,19 +698,6 @@ input.narrow{width:70px;padding:4px 8px}
 @media(max-width:1180px){.argo-status{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* The phase and its age wrap onto two lines in a narrow column instead of cutting the age off. */
 .argo-operation{gap:2px 8px;white-space:nowrap}
-/* RabbitMQ console */
-.good-text{color:var(--good-text)}
-.rabbitmq-bar{display:flex;align-items:center;gap:12px;margin:0 0 10px}
-.rabbitmq-facts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;color:var(--muted);font-size:12px;margin-bottom:10px}
-.rabbitmq-login{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);margin-bottom:6px}
-.rabbitmq-login .mono{min-width:60px}
-.rabbitmq-status{font-size:12px}
-.rabbitmq-instance > .muted, .rabbitmq-instance > .warn-text{display:block;font-size:12px;margin:2px 0 10px}
-.rabbitmq-frame-box{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:#fff;min-height:480px;height:calc(100vh - 300px)}
-.rabbitmq-frame-box > .callout, .rabbitmq-frame-box > .loading, .rabbitmq-frame-box > .form-actions{margin:16px}
-.rabbitmq-frame-box:has(> .callout), .rabbitmq-frame-box:has(> .loading){background:var(--panel)}
-.rabbitmq-frame{display:block;width:100%;height:100%;border:0;background:#fff}
-
 
 /* Tour */
 .tour-backdrop{position:fixed;inset:0;z-index:300;background:transparent}

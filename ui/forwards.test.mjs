@@ -24,6 +24,18 @@ test('the poller reports changes and polls only while forwards exist', async () 
   assert.equal(poller.count, 0);
 });
 
+test('while somebody looks at a forward it is polled every two seconds, answered or not', async () => {
+  const waits = []; const seen = []; let watched = true; let items = [];
+  const poller = createForwardsPoller({ fetchItems: async () => { if (!items) throw new Error('down'); return items; }, onCount: () => {}, onItems: (list, askedAt) => seen.push([list.length, askedAt]), watched: () => watched, setTimer: (fn, ms) => { waits.push(ms); return 1; }, clearTimer: () => {}, now: () => 7 });
+  await poller.refresh();
+  items = null;
+  await poller.refresh();
+  assert.deepEqual([waits, seen], [[2000, 2000], [[0, 7]]]);
+  watched = false; items = [{ status: 'ready' }];
+  await poller.refresh();
+  assert.deepEqual(waits, [2000, 2000, 15000]);
+});
+
 test('a failed poll keeps the last count and does not throw', async () => {
   const counts = [];
   const poller = createForwardsPoller({ fetchItems: async () => { throw new Error('down'); }, onCount: n => counts.push(n), setTimer: () => 1, clearTimer: () => {} });

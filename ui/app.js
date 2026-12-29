@@ -55,6 +55,7 @@ import { showChart, installDialog, showRelease, releaseMenu, repositoriesPanel, 
 import { consumption, resetPrometheusProvider } from './detail-common.js';
 import { argoDetails, argoManagerPage, appMenu as argoMenu, appErrors as argoErrors } from './argocd.js';
 import { rabbitmqPage } from './rabbitmq.js';
+import { leaveConsoles, keepConsolesOf, consoleOnScreen, noteTunnels } from './consoles.js';
 import { fleetPage } from './fleet.js';
 import * as credentials from './credentials.js';
 import { reviewBar } from './review.js';
@@ -153,7 +154,7 @@ function icon(name, className = 'nav-svg') {
   svg.append(path); return svg;
 }
 // Running port forwards, counted for the sidebar on every page.
-const forwardsPoller = createForwardsPoller({ fetchItems: async () => (await get('/api/forwards', {}, { signal: AbortSignal.timeout(5000) })).items || [], onCount: () => navigation() });
+const forwardsPoller = createForwardsPoller({ fetchItems: async () => (await get('/api/forwards', {}, { signal: AbortSignal.timeout(5000) })).items || [], onCount: () => navigation(), onItems: noteTunnels, watched: consoleOnScreen });
 hooks.forwardsChanged = () => forwardsPoller.refresh();
 const leaf = (title, section, resource, extra = {}) => ({ title, section, resource, ...extra });
 const kube = (title, resource, extra) => leaf(title, 'resource', resource, extra);
@@ -388,6 +389,7 @@ function renderTabs() {
   $('#workspace-button').classList.toggle('active', !railMatched);
   renderAuthBanner();
   problemsStore.sync(state.tabs.map(item => item.context));
+  keepConsolesOf(state.tabs.map(item => item.context));
 }
 // ---- Problems inbox -----------------------------------------------------------------------------
 const problemsStore = createProblemStore({
@@ -919,6 +921,8 @@ function toolAvailable(value) { return typeof value === 'object' ? value?.availa
 async function render() {
   // An open menu acts on the page, tab and cluster it was opened on: it does not stay over another one.
   closeMenus();
+  // An embedded console goes off the screen as it is; a console's page puts its console back at once.
+  leaveConsoles();
   clusterRetry.now();
   state.pageAbort?.abort(); state.pageAbort = new AbortController(); state.pageLive = false;
   const id = ++state.renderId;

@@ -47,8 +47,9 @@ async function waitFor(what, test, timeoutMs, logs) {
 
 // extraKubeconfig (tests of the refusal only): one more kubeconfig in the list.
 // clusters: one fake API server per entry, each with its own context name and extra flags; the
-// default is the single `fakeapi` cluster with the incidents scenario, Helm and Argo CD, and Prometheus.
-export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops', '-prometheus'] }], extraKubeconfig = '' } = {}) {
+// default is the single `fakeapi` cluster with the incidents scenario, Helm and Argo CD, Prometheus and
+// two RabbitMQ consoles.
+export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops', '-prometheus', '-consoles'] }], extraKubeconfig = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rubban-e2e-'));
   const home = join(dir, 'home'); const data = join(dir, 'data');
   mkdirSync(home); mkdirSync(data);
@@ -79,14 +80,19 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5, cluste
       await waitFor(`the fake API server ${cluster.name} writing its kubeconfig`, async () => existsSync(kubeconfigs[i]), 15000, logs);
     }
     const webPort = await freePort();
-    const rubban = spawn(rubbanBin, ['web'], { env: { ...env, RUBBAN_PORT: String(webPort) }, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
-    children.push(rubban);
-    rubban.stdout.on('data', d => { out.rubban += d; }); rubban.stderr.on('data', d => { out.rubban += d; });
     const url = `http://127.0.0.1:${webPort}/`;
-    const token = await waitFor('rubban web starting', async () => {
-      const connection = JSON.parse(readFileSync(join(data, 'connection.json'), 'utf8'));
-      return connection.port === webPort && connection.pid === rubban.pid ? connection.token : null;
-    }, 30000, logs);
+    let rubban = null;
+    // Starts `rubban web` and answers with the token of this run.
+    const startRubban = () => {
+      rubban = spawn(rubbanBin, ['web'], { env: { ...env, RUBBAN_PORT: String(webPort) }, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+      children.push(rubban);
+      rubban.stdout.on('data', d => { out.rubban += d; }); rubban.stderr.on('data', d => { out.rubban += d; });
+      return waitFor('rubban web starting', async () => {
+        const connection = JSON.parse(readFileSync(join(data, 'connection.json'), 'utf8'));
+        return connection.port === webPort && connection.pid === rubban.pid ? connection.token : null;
+      }, 30000, logs);
+    };
+    const token = await startRubban();
     const contexts = await waitFor('/api/contexts answering', async () => {
       const res = await fetch(url + 'api/contexts', { headers: { 'X-Rubban-Token': token } });
       return res.ok ? res.json() : null;
@@ -96,15 +102,24 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5, cluste
     if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`Refusing to run: Rubban sees contexts ${JSON.stringify(names)}, expected only ${JSON.stringify(expected)}. Nothing was opened.`);
     // What the page remembers (tabs, columns, filters) lives in the data folder, so the next browser of
     // the run would start where the last one stopped: forget it, for a browser that has to start new.
-    const headers = { 'X-Rubban-Token': token, 'Content-Type': 'application/json' };
     const clearUiState = async () => {
+      const headers = { 'X-Rubban-Token': stack.token, 'Content-Type': 'application/json' };
       const res = await fetch(url + 'api/ui-state', { headers });
       if (!res.ok) return; // a build that keeps it in the browser only
       const { values = {} } = await res.json();
       const set = Object.fromEntries(Object.keys(values).map(key => [key, null]));
       if (Object.keys(set).length) await fetch(url + 'api/ui-state', { method: 'PUT', headers, body: JSON.stringify({ set }) });
     };
-    return { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, clearUiState, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
+    // Rubban quits and starts again with the same data folder and port. The token is another one, so an
+    // open page has to be loaded again.
+    const restartRubban = async () => {
+      const gone = new Promise(resolve => rubban.once('exit', resolve));
+      killTree(rubban);
+      await gone;
+      stack.token = await startRubban();
+    };
+    const stack = { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, clearUiState, restartRubban, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
+    return stack;
   } catch (error) {
     stop();
     throw error;

@@ -1,1 +1,30 @@
 /* The console host and the bar of an embedded web console (consoles.js). */
+
+/* While a console is on screen the page area holds only its bar, and the host takes the rest. */
+.workspace.console-view>main{flex:none;max-height:50%;padding:9px 18px 8px}
+#console-host{position:relative;flex:1 1 0;min-height:0;margin:0 18px 12px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+/* Off screen the host keeps its size (set by consoles.js): laid out anew, a console loses its scroll position. */
+.workspace:not(.console-view)>#console-host{position:absolute;left:0;top:0;margin:0;visibility:hidden;pointer-events:none}
+.console-box{position:absolute;inset:0;visibility:hidden;overflow:auto;background:var(--panel)}
+.workspace.console-view .console-box.front{visibility:visible}
+/* The colours of a page that sets none are the browser's, for the page's own light or dark scheme. */
+.console-frame{display:block;width:100%;height:100%;border:0;background:Canvas}
+.console-note{padding:16px}
+.console-note>.callout{margin-bottom:12px}
+
+.console-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:28px}
+.console-bar h1{font-size:15px;font-weight:600;letter-spacing:-.2px;color:var(--strong);margin:0 6px 0 0}
+.console-bar .icon-button{font-size:14px;margin-left:-4px}
+.console-bar .active{background:var(--selected)}
+.console-actions{display:flex;flex-wrap:wrap;gap:6px}
+/* The status takes the room between the name and the buttons; a long one wraps inside it. */
+.console-status{flex:1 1 130px;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.console-status.good{color:var(--good-text)}
+.console-status.warn{color:var(--warn-text)}
+.console-status.bad{color:var(--bad-text)}
+.console-remark{margin:5px 0 0;font-size:12px;color:var(--muted)}
+.console-details{margin-top:8px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel-2);font-size:12px;color:var(--muted)}
+.console-details p{margin:0 0 6px}
+.console-facts,.console-login{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.console-login{gap:4px 8px;margin-top:6px}
+.console-login .mono{color:var(--text);user-select:all}

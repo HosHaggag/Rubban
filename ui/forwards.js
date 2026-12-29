@@ -3,20 +3,24 @@
 export const activeCount = items => items.filter(item => item.status === 'ready' || item.status === 'starting').length;
 
 // Polls while any forward exists (a failing one still counts as present: it is being restarted).
-export function createForwardsPoller({ fetchItems, onCount, interval = 15000, setTimer = setTimeout, clearTimer = clearTimeout }) {
+// onItems gets every list with the time it was asked for; watched says that somebody looks at a
+// forward now (a console is on screen), which then has to be known within seconds.
+export function createForwardsPoller({ fetchItems, onCount, onItems = () => {}, watched = () => false, interval = 15000, watchedInterval = 2000, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
   let timer = null; let count = -1;
   // Takes a list the caller already has (the Port Forwarding page polls on its own).
-  function observe(items) {
+  function observe(items, askedAt = now()) {
     const next = activeCount(items);
     if (next !== count) { count = next; onCount(next); }
+    onItems(items, askedAt);
   }
   async function refresh() {
     clearTimer(timer); timer = null;
+    const askedAt = now();
     let items = null;
     try { items = await fetchItems(); } catch { /* The next change or page visit tries again. */ }
-    if (!items) return;
-    observe(items);
-    if (items.length) timer = setTimer(refresh, interval);
+    if (items) observe(items, askedAt);
+    clearTimer(timer); // two at once leave one timer
+    timer = items?.length || watched() ? setTimer(refresh, watched() ? watchedInterval : interval) : null;
   }
   return { refresh, observe, get count() { return Math.max(count, 0); } };
 }
