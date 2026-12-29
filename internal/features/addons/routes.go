@@ -17,6 +17,12 @@ func init() {
 			v = catalogView()
 		case "GET /api/addons":
 			v, err = routeScan(b, q)
+		case "GET /api/addons/consoles":
+			v, err = routeConsoles(b, q)
+		case "POST /api/addons/console/credentials":
+			v, err = routeCredentials(b, q)
+		case "POST /api/addons/console/open":
+			v, err = routeOpen(b, q)
 		default:
 			return nil, 0, false, nil
 		}
