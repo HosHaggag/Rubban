@@ -342,8 +342,9 @@ const (
 	selfReviewPath = "/apis/authentication.k8s.io/v1/selfsubjectreviews"
 )
 
-// serveSelfReview answers SelfSubjectAccessReview (allowed, unless the resource was forbidden with
-// Forbid) and SelfSubjectReview (a fixed user), so the access check in Settings works.
+// serveSelfReview answers SelfSubjectAccessReview (allowed, unless the resource, or the subresource as
+// "pods/proxy", was forbidden with Forbid) and SelfSubjectReview (a fixed user), so the access check in
+// Settings works.
 func (s *Server) serveSelfReview(w http.ResponseWriter, r *http.Request, path string) {
 	var review Object
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&review); err != nil {
@@ -358,8 +359,9 @@ func (s *Server) serveSelfReview(w http.ResponseWriter, r *http.Request, path st
 	spec, _ := review["spec"].(Object)
 	attrs, _ := spec["resourceAttributes"].(Object)
 	resource, _ := attrs["resource"].(string)
+	subresource, _ := attrs["subresource"].(string)
 	s.mu.Lock()
-	denied := s.forbidden[resource]
+	denied := s.forbidden[resource] || s.forbidden[resource+"/"+subresource]
 	s.mu.Unlock()
 	status := Object{"allowed": !denied}
 	if denied {

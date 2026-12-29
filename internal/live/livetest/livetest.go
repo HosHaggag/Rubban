@@ -216,6 +216,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		plural := ""
 		if m := pathRE.FindStringSubmatch(path); m != nil {
 			plural = m[3]
+		} else if podProxyRE.MatchString(path) {
+			plural = "pods"
 		}
 		if s.injectedStatus(w, plural, r.URL.Query().Get("watch") == "1") {
 			return
@@ -274,6 +276,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if m := scaleRE.FindStringSubmatch(path); m != nil {
 		s.serveScale(w, r, m[1], m[2], m[3])
+		return
+	}
+	if m := podProxyRE.FindStringSubmatch(path); m != nil {
+		s.servePodProxy(w, r, m[1], m[2], m[3], m[4])
+		return
+	}
+	if m := statusRE.FindStringSubmatch(path); m != nil && s.serveStatus(w, r, m[1], m[2], m[3], m[4]) {
 		return
 	}
 	if path == "/openapi/v3" || strings.HasPrefix(path, "/openapi/v3/") {
