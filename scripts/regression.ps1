@@ -159,7 +159,6 @@ try {
     Assert ((Get-Content (Join-Path $install 'VERSION') -Raw).Trim() -eq $version) 'VERSION changed after the update'
     Assert (-not (Test-Path (Join-Path $dir 'update.zip'))) 'the helper did not remove the downloaded zip'
     Assert ((Get-Content (Join-Path $install 'notes.txt') -Raw) -eq 'mine') 'the update changed a file in the folder that is not part of Rubban'
-    Assert (-not (Get-ChildItem $install -Force -Directory | Where-Object Name -like '.update-*')) 'the update left its working folder behind'
     $now = & $shortcutTarget
     Assert ($now -eq $startMenuTarget) "the update changed the Start menu shortcut (now '$now', was '$startMenuTarget')"
   }

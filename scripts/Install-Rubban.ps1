@@ -85,10 +85,13 @@ try {
   throw "$reason Nothing was changed."
 }
 
-# The new version is in place. Now the previous one goes, with anything an earlier update had to leave
-# because it was still running then, and the rest of an Electron install.
+# The new version is in place. Now the previous one goes, with the rest of an Electron install and with
+# what an earlier update had to leave because it was still running then. A folder of the last hour stays:
+# it can belong to an update still at work, when Rubban was started again and handed over a second one.
+Remove-Item -LiteralPath $swap -Recurse -Force -ErrorAction SilentlyContinue
 $ours = @($files | ForEach-Object { $_.Split('\')[0] })
-Get-ChildItem -LiteralPath $Destination -Force | Where-Object { $_.Name -like '.update-*' -or ($electron -and $ours -notcontains $_.Name) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$hourAgo = (Get-Date).AddHours(-1)
+Get-ChildItem -LiteralPath $Destination -Force | Where-Object { if ($_.Name -like '.update-*') { $_.CreationTime -lt $hourAgo } else { $electron -and $ours -notcontains $_.Name } } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 $data = Join-Path (Split-Path $Destination -Parent) 'Rubban-Data'
 

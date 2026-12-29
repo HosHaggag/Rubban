@@ -954,6 +954,11 @@ func TestWindowsUpdateDeletesNothingBeforeTheNewVersionIsInPlace(t *testing.T) {
 		}
 		last = i
 	}
+	// Rubban started again during an update can hand over a second one. Each works in a folder of its own,
+	// and only what is left of an old one is cleaned up: the other may still need its files.
+	if !strings.Contains(scripts["Install-Rubban.ps1"], "if ($_.Name -like '.update-*') { $_.CreationTime -lt $hourAgo }") {
+		t.Error("Install-Rubban.ps1 deletes the working folder of an update that may still be running")
+	}
 	touches := regexp.MustCompile(`(Remove|Copy|Move|Rename)-Item.*\$(Install|backup)\b`)
 	for _, line := range strings.Split(scripts["apply-update.ps1"], "\n") {
 		if touches.MatchString(line) {
