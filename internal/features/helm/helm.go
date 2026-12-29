@@ -412,6 +412,10 @@ func helmMutation(h server.Helm, q *server.Request) (any, error) {
 			if !validHelmValues(text) {
 				return nil, apierr.Bad("Invalid Helm values YAML")
 			}
+			if action == "upgrade" {
+				// Without it Helm keeps the release's current values when the ones it is given are empty.
+				args = append(args, "--reset-values")
+			}
 			args = append(args, "--values=-")
 			input = text
 		}

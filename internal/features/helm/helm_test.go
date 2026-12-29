@@ -227,7 +227,7 @@ func TestHelmMutationsValidateActionsAndSendValuesOnStdin(t *testing.T) {
 		t.Fatalf("%d %s", res.Status, res.Raw)
 	}
 	last := x.Last()
-	if !reflect.DeepEqual(last.Args, []string{"upgrade", "web", "stable/web", "--kube-context=dev", "--namespace=apps", "--version=1.2.3", "--values=-"}) {
+	if !reflect.DeepEqual(last.Args, []string{"upgrade", "web", "stable/web", "--kube-context=dev", "--namespace=apps", "--version=1.2.3", "--reset-values", "--values=-"}) {
 		t.Fatalf("args %v", last.Args)
 	}
 	if last.Opts.Input != values || last.Opts.Timeout.Seconds() != 300 || last.Command != "test-helm" {
@@ -279,6 +279,30 @@ func TestHelmMutationsValidateActionsAndSendValuesOnStdin(t *testing.T) {
 	x.Post("/api/helm", map[string]any{"action": "uninstall", "context": "dev", "name": "web", "values": 5})
 	if servertest.HasArg(x.Last().Args, "--values=-") {
 		t.Fatal("values sent on uninstall")
+	}
+}
+
+// Helm keeps the release's current values when the ones it is given are empty, so an emptied Values box
+// changed nothing. Values that are sent replace the release's own, none included; values that are not
+// sent leave them as they are.
+func TestHelmUpgradeReplacesTheValuesItIsGivenEvenWithNone(t *testing.T) {
+	x := servertest.New(t, func(servertest.Call) server.Result { return server.Result{Stdout: "ok"} })
+	upgrade := map[string]any{"action": "upgrade", "context": "dev", "namespace": "apps", "name": "web", "chart": "stable/web"}
+	for _, values := range []string{"", "{}", "null", "# nothing"} {
+		upgrade["values"] = values
+		x.Post("/api/helm", upgrade)
+		if last := x.Last(); !servertest.HasArg(last.Args, "--reset-values") || !servertest.HasArg(last.Args, "--values=-") || last.Opts.Input != values {
+			t.Errorf("values %q: %v, input %q", values, last.Args, last.Opts.Input)
+		}
+	}
+	delete(upgrade, "values")
+	x.Post("/api/helm", upgrade)
+	if args := x.Last().Args; servertest.HasArg(args, "--reset-values") || servertest.HasArg(args, "--values=-") {
+		t.Errorf("without values: %v", args)
+	}
+	x.Post("/api/helm", map[string]any{"action": "install", "context": "dev", "name": "web", "chart": "stable/web", "values": ""})
+	if args := x.Last().Args; servertest.HasArg(args, "--reset-values") {
+		t.Errorf("install has no such flag: %v", args)
 	}
 }
 

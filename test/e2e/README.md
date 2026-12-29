@@ -20,7 +20,8 @@ dark theme:
 - Helm and Argo CD forms with the same two clusters (`scenarios/helm-argocd.mjs`, `--only helm-argocd`):
   a bulk Hard refresh of Argo CD applications stays on staging when prod comes to the front half
   way, a Sync and a Roll back carry the sync options and retry the application declares, and the
-  Upgrade dialog of one release never holds the values of the one opened before it;
+  Upgrade dialog of one release never holds the values of the one opened before it, and goes back to
+  the chart's defaults when its Values box is emptied;
 - in the two-cluster phase, last: a port forward on prod whose kubeconfig entry is pointed at staging's
   server is marked and keeps running; when its connection drops it is not restarted onto staging
   (an error that says why, the local port closed, no port-forward request at staging) (T-036);

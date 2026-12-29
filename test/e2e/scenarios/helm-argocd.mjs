@@ -1,7 +1,7 @@
 // Helm and Argo CD forms with two clusters, checked at request level (the fake servers run with
 // -gitops): a bulk Hard refresh of Argo CD applications stays on staging when the prod tab comes to
 // the front half way, a Sync and a Roll back carry the sync options the application declares, and the
-// Upgrade dialog of one release never holds the values of another.
+// Upgrade dialog of one release never holds the values of another, and emptied it clears the release's.
 import { sleep } from '../cdp.mjs';
 
 async function run(page, { url, token, apiUrls }) {
@@ -99,6 +99,17 @@ async function run(page, { url, token, apiUrls }) {
     for (let i = 0; i < 100 && !await box('values'); i++) await sleep(150);
     const values = await box('values');
     if (values !== 'owner: payments-api\n') throw new Error(`the Values box holds ${JSON.stringify(values)}`);
+  });
+
+  await check('Helm: Upgrade with the Values box emptied goes back to the chart’s defaults', async () => {
+    const own = async () => (await (await fetch(`${url}api/helm/release?context=staging&namespace=platform&name=ingress-nginx`, { headers: { 'X-Rubban-Token': token } })).json()).values;
+    if (!/owner: ingress-nginx/.test(await own())) throw new Error(`the release has the values ${JSON.stringify(await own())} to begin with`);
+    await upgrade('ingress-nginx');
+    await page.waitForFunction(`/owner/.test(document.querySelector('#action-dialog[open] textarea')?.value) && document.querySelector('#action-dialog[open] [name=chart]').value !== ''`, { timeout: 15000 });
+    await page.type('#action-dialog[open] textarea', '', { clear: true });
+    await go(`document.querySelector('#action-dialog[open] button[type=submit]')`, 'Upgrade');
+    await page.waitForFunction(`/Completed|Failed/.test(document.querySelector('#action-dialog .form-status')?.innerText || '') || !document.querySelector('#action-dialog[open]')`, { timeout: 60000 });
+    if (!/^(null|\{\})\s*$/.test(await own())) throw new Error(`the release still has the values ${JSON.stringify(await own())}`);
   });
   return { failures, done };
 }

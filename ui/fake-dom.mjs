@@ -81,6 +81,8 @@ export function installFakeBrowser() {
   // The page's long timers (a toast's end, a cache's) do not keep a finished test waiting.
   const setTimer = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...args) => { const timer = setTimer(fn, ms, ...args); if (ms >= 1000) timer.unref(); return timer; };
+  // A form's fields as it would send them: those with a name that are not disabled.
+  globalThis.FormData = class extends Map { constructor(form) { super([...form.walk()].filter(node => node.attributes.name && !node.disabled).map(node => [node.attributes.name, node.value])); } get(name) { return super.get(name) ?? null; } };
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   globalThis.fetch = async (url, init = {}) => {
     const parsed = new URL(url);

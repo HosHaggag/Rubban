@@ -114,23 +114,34 @@ export function showRelease(release) {
 }
 const CLUSTER_KINDS = new Set(['Namespace', 'ClusterRole', 'ClusterRoleBinding', 'CustomResourceDefinition', 'StorageClass', 'PersistentVolume', 'IngressClass', 'PriorityClass', 'MutatingWebhookConfiguration', 'ValidatingWebhookConfiguration', 'APIService', 'Node', 'RuntimeClass', 'ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding']);
 const isClusterScoped = kind => CLUSTER_KINDS.has(kind);
+const EMPTY_VALUES = '# Empty: the chart’s defaults apply';
 export function upgradeDialog(release, values = '') {
   release = inCluster(release);
   const chartName = String(release.chart || '').replace(/-v?\d+\.\d+.*$/, '');
+  // Whether the box shows the release's own values. An empty box is sent, and means none, only then:
+  // before they are read, or when they cannot be, Upgrade leaves the release's values as they are.
+  let known = Boolean(values);
   const form = makeForm([
     { name: 'name', label: 'Release', value: release.name, required: true },
     { name: 'namespace', label: 'Namespace', value: release.namespace, required: true },
     { name: 'chart', label: 'Chart reference', value: release.chartRef || '', placeholder: `repository/${chartName}`, required: true, help: 'Helm needs the repository-qualified chart (for example bitnami/nginx) or an OCI reference.' },
     { name: 'version', label: 'Version', value: '', placeholder: 'Latest' },
-    { name: 'values', label: 'Values (YAML)', type: 'textarea', full: true, rows: 16, editor: true, value: values || '', help: 'These values replace the release’s user-supplied values.' },
-  ], 'Upgrade', async form => { const result = await post('/api/helm', { context: release.context, ...form, action: 'upgrade' }); toast('Release upgraded.'); hooks.render?.(); return result; }, { confirm: 'Upgrade this release. Its resources will be updated to the new chart version and values.', target: release.name, context: release.context });
+    { name: 'values', label: 'Values (YAML)', type: 'textarea', full: true, rows: 16, editor: true, value: values || '', placeholder: EMPTY_VALUES, help: 'These values replace the release’s user-supplied values.' },
+  ], 'Upgrade', async sent => { if (!known && !sent.values?.trim()) delete sent.values; const result = await post('/api/helm', { context: release.context, ...sent, action: 'upgrade' }); toast('Release upgraded.'); hooks.render?.(); return result; }, { confirm: 'Upgrade this release. Its resources will be updated to the new chart version and values.', target: release.name, context: release.context });
   modal('Upgrade release', `${release.name} · ${release.namespace} · currently ${release.chart}`, form);
   // What is read below fills this form and no other: every dialog is drawn in the same place, and the
   // one open when an answer arrives may be another release's.
   const [chart, version, area] = ['chart', 'version', 'values'].map(name => form.querySelector(`[name="${name}"]`));
   // Suggest the repository chart with the same name from the local Helm repositories.
   if (!chart.value) get('/api/helm/charts').then(data => { const match = (data.charts || []).find(entry => entry.name.split('/').pop() === chartName); if (match && !chart.value) { chart.value = match.name; version.placeholder = `Latest (${match.version})`; } }).catch(() => {});
-  if (!values) get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(data => { if (!area.value) area.value = data.values || ''; }).catch(() => {});
+  if (known) return;
+  area.placeholder = 'Reading the release’s values…';
+  get('/api/helm/release', { context: release.context, namespace: release.namespace, name: release.name }).then(data => {
+    // Helm prints "null" for a release without values: nothing at all is a read that failed.
+    if (!data.values) throw new Error('Helm did not return them');
+    if (!area.value) { area.value = data.values; known = true; }
+    area.placeholder = known ? EMPTY_VALUES : 'Left empty, Upgrade keeps the values the release has.';
+  }).catch(error => { area.placeholder = `The release’s values could not be read: ${error.message}\nLeft empty, Upgrade keeps them.`; });
 }
 export function rollbackDialog(release, history = []) {
   release = inCluster(release);
