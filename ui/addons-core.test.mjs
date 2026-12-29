@@ -184,11 +184,12 @@ test('the actions of an object come from the add-on that has its kind, and fit i
   assert.deepEqual(addons.actionsFor(CATALOG, 'pods', {}), []);
 });
 
-test('the Services of an add-on are the ones that select the pods of its workloads', () => {
+test('the Services of an add-on select the pods of its workloads, or are what it was found by', () => {
   const workload = { metadata: { namespace: 'loki' }, spec: { template: { metadata: { labels: { app: 'loki', part: 'read' } } } } };
   const service = (name, namespace, selector) => ({ metadata: { name, namespace }, spec: { selector } });
   const names = addons.servicesOf([service('loki', 'loki', { app: 'loki' }), service('other', 'loki', { app: 'x' }), service('none', 'loki', undefined), service('twin', 'shop', { app: 'loki' })], [workload]).map(item => item.metadata.name);
   assert.deepEqual(names, ['loki']);
+  assert.equal(addons.servicesOf([service('prometheus-operated', 'loki', { app: 'x' })], [workload], ['Service prometheus-operated in loki']).length, 1, 'one the scan found it by');
   assert.equal(addons.serviceAddress(service('loki', 'logs'), { port: 3100 }), 'loki.logs:3100');
 });
 

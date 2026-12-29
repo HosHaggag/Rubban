@@ -1,1 +1,62 @@
 /* The Add-ons page, an add-on's Overview and the hints that lead there (addons.js). */
+
+/* One line above a view, or under a heading: takes no room while it is empty. */
+.addon-line .callout{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 12px;padding:6px 12px}
+.addon-line .callout>span{flex:1 1 260px}
+main:has(> .addon-line .callout)>.fill-page{height:calc(100% - 48px)}
+.workspace.console-view .addon-line .callout{margin-bottom:8px}
+
+.addon-filter{display:flex;align-items:center;gap:12px;margin-bottom:12px;font-size:12px}
+.addon-note{display:flex;align-items:flex-start;gap:12px;margin:0 0 12px}
+.addon-note>div{flex:1}
+.callout>p,.addon-note p{margin:0}
+.addon-groups>section>.section-label{margin-top:16px;min-height:26px}
+.addon-groups>section:first-child>.section-label{margin-top:0}
+.addon-category .section-label h3{font-size:11.5px;font-weight:500;color:var(--muted);margin:0}
+.addon-groups>.addon-category>.section-label{margin-top:8px;min-height:0}
+.addon-list{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.addon-list:empty{display:none}
+.addon-list>.list-note{margin:0;padding:12px 14px}
+.addon-list>.loading{min-height:90px}
+
+.addon-row{display:flex;align-items:flex-start;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.addon-row:last-child{border-bottom:0}
+.addon-icon{width:17px;height:17px;margin-top:2px;color:var(--accent-text)}
+.addon-text{flex:1;min-width:0;font-size:12px;line-height:1.55;color:var(--text)}
+.addon-text p{margin:0;overflow-wrap:anywhere}
+.addon-text .addon-more{font-size:11.5px;color:var(--muted)}
+.addon-name{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.addon-name strong{font-weight:600;font-size:12.5px;color:var(--strong)}
+.addon-buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;flex:none;max-width:45%}
+.addon-login{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px;font-size:11.5px;color:var(--muted)}
+.addon-login .mono{color:var(--text);user-select:all}
+
+.addon-facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;font-size:12px;line-height:1.6}
+.addon-facts dt{color:var(--muted)}
+.addon-facts dd{margin:0;color:var(--text);overflow-wrap:anywhere}
+.addon-kinds{display:flex;flex-wrap:wrap;gap:6px}
+.addon-service{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:7px 14px;border-bottom:1px solid var(--line);font-size:12px}
+.addon-service:last-child{border-bottom:0}
+.addon-ports{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--cell)}
+.addon-ports>span{display:inline-flex;align-items:center;gap:4px}
+.addon-missing .empty-state{min-height:0;padding-bottom:6px}
+.addon-looks{width:max-content;max-width:100%;margin:0 auto 14px;padding-left:18px;font-size:12px;line-height:1.7;color:var(--muted)}
+.addon-missing>.actions{justify-content:center}
+
+/* SeaweedFS */
+.addon-installation>.section-label:first-child{margin-top:4px}
+.addon-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.addon-tiles .card{--card-accent:var(--line-strong)}
+.addon-tiles .card.good{--card-accent:var(--good)}
+.addon-tiles .card.warn{--card-accent:var(--warn)}
+.addon-tiles .card.bad{--card-accent:var(--bad)}
+.addon-tiles .card.warn .card-value{color:var(--warn-text)}
+.addon-tiles .card.bad .card-value{color:var(--bad-text)}
+.addon-tiles .card-value.text{font-size:13px;line-height:25px;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.addon-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:0 16px;align-items:start}
+
+@media (max-width:760px){
+  .addon-row{flex-wrap:wrap}
+  .addon-text{flex-basis:calc(100% - 40px)}
+  .addon-buttons{max-width:none;margin-left:29px}
+}

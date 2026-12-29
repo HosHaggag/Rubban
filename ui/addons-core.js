@@ -91,7 +91,7 @@ export function sidebarNodes(catalog, choice, served) {
     const views = viewsOf(addon, served).filter(inSidebar);
     return views.length === 1 ? { ...views[0], title: addon.name } : { id: `addon:${addon.id}`, title: addon.name, icon: addon.icon, addon: addon.id, children: views };
   });
-  return [...nodes, { title: 'All add-ons', section: 'addons', tabTitle: ADDONS_TITLE, icon: 'extensions' }];
+  return [...nodes, { title: 'All add-ons', section: 'addons', tabTitle: ADDONS_TITLE, icon: 'extensions', crumbs: [] }];
 }
 
 // The views of the add-ons that were found and are not in the sidebar, for the command palette.
@@ -191,9 +191,10 @@ export const actionsFor = (catalog, resource, item) => catalog.flatMap(addon => 
 
 // ---- The Overview of an add-on ----------------------------------------------------------------------
 export const WORKLOAD_RESOURCE = { Deployment: 'deployments', StatefulSet: 'statefulsets', DaemonSet: 'daemonsets' };
-// The Services in front of the workloads: those whose selector fits the labels of their pods.
-export function servicesOf(services, workloads) {
+// Its Services: those the scan names as evidence, and those whose selector fits the pods of its workloads.
+export function servicesOf(services, workloads, evidence = []) {
   return services.filter(service => {
+    if (evidence.includes(`Service ${service.metadata.name} in ${service.metadata.namespace}`)) return true;
     const selector = Object.entries(service.spec?.selector || {});
     return selector.length && workloads.some(workload => workload.metadata.namespace === service.metadata.namespace
       && selector.every(([key, value]) => workload.spec?.template?.metadata?.labels?.[key] === value));

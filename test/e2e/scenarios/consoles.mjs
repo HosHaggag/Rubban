@@ -16,7 +16,7 @@ async function run(page, { url, apiUrl, stack }) {
   const fail = text => failures.push(`[consoles] ${text}`);
   const step = async (label, check) => { try { const before = failures.length; await check(); if (failures.length === before) done.push(label); } catch (error) { fail(`${label}: ${error.message}`); } };
   const frames = await followFrames(page);
-  const { click, find, until } = drive(page);
+  const { click, find, until, addonEntry } = drive(page);
 
   // ---- The page around the console ----
   const status = () => page.eval(`document.querySelector('.console-status')?.textContent || ''`);
@@ -26,7 +26,8 @@ async function run(page, { url, apiUrl, stack }) {
   const said = () => page.eval('window.__said.splice(0)');
   const pick = async instance => { await page.eval(`(() => { const s = document.querySelector('.console-bar select'); s.value = ${JSON.stringify(instance.id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); };
   const namespace = async value => { await page.waitForFunction(`[...document.querySelector('#namespace').options].some(o => o.value === ${JSON.stringify(value)})`); await page.eval(`(() => { const s = document.querySelector('#namespace'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); };
-  const sidebar = label => click('#navigation .nav-item', label);
+  const rabbitEntry = () => addonEntry('rabbitmq', 'rabbitmq');
+  const sidebar = async label => (label === 'RabbitMQ' ? page.click(await rabbitEntry()) : click('#navigation .nav-item', label));
   const tab = async title => page.click(`${await find('#tabbar .tab-title', title)}`);
   // The console on screen: its origin, and whether it can be seen.
   const shown = () => page.eval(`(() => { const f = document.querySelector('.console-box.front iframe'); const r = f?.getBoundingClientRect(); return f ? { origin: new URL(f.src).origin, visible: getComputedStyle(f).visibility === 'visible' && r.width > 300 && r.height > 200, x: r.left, y: r.top } : null; })()`);
@@ -79,7 +80,7 @@ async function run(page, { url, apiUrl, stack }) {
     const atOnce = async selector => page.eval(`(() => { document.querySelector(${JSON.stringify(selector)}).click(); const f = document.querySelector('.console-box.front iframe'); return { visible: Boolean(f) && getComputedStyle(f).visibility === 'visible', loading: Boolean(document.querySelector('#main .loading')) }; })()`);
     await back('another view and back', async () => {
       await sidebar('Nodes'); await page.waitForFunction(`document.querySelectorAll('#main tbody tr').length > 0`); await sleep(500);
-      const seen = await atOnce(await find('#navigation .nav-item', 'RabbitMQ'));
+      const seen = await atOnce(await rabbitEntry());
       if (!seen.visible || seen.loading) fail(`back on the view the console is not there at once: ${JSON.stringify(seen)}`);
     });
     await back('another tab and back', async () => { await tab('Overview'); await sleep(1500); await tab('RabbitMQ'); await sleep(300); });
@@ -334,7 +335,7 @@ async function twoClusters(page, { apiUrls, kubeconfigs, url, stack }) {
   const POD = /^\/_fakeapi\/pods\/mq\/orders-mq/;
   const CONSOLE = /_fakeapi\/pods\/|portforward|secrets\/orders-mq/; // what a console asks a cluster for
   const openOrders = async () => {
-    await ui.click('#navigation .nav-item', 'RabbitMQ');
+    await page.click(await ui.addonEntry('rabbitmq', 'rabbitmq'));
     await page.waitFor('.console-bar select');
     await page.eval(`(() => { const s = document.querySelector('.console-bar select'); s.value = '${ORDERS.id}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await says(`Signed in as ${ORDERS.user}`);

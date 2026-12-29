@@ -45,6 +45,12 @@ dark theme:
 - live data arriving while somebody reads, selects, clicks and types: a Timeline row, the text selected
   in it and a slow click on it survive the redraws, and so do a filter typed in Capacity's drain
   simulator or over the live samples of Metrics, and an opened section;
+- the add-ons (`addons`): the first start after the update keeps Argo CD and RabbitMQ in the sidebar, and the
+  sidebar is drawn once; the hint, the badge and Not now; Add, Add all and Remove move a row in place;
+  a view whose add-on is not in the sidebar says so; a refused list is one note; Remove closes a console and
+  its port forward; Renew now is read back from the Certificate; the SeaweedFS page with and without its
+  numbers; and without Argo CD in the sidebar its applications are still on Problems, the Timeline and
+  under Custom Resources;
 - a start with the Timeline in front, drawn before the cluster's CRDs are known: its Argo CD entries are
   there without Refresh;
 - the Advisor's Fix… on a Deployment an autoscaler holds at six replicas: it leaves kubectl's record of the
@@ -138,9 +144,9 @@ interrupted) it stops the processes it started, with their children, and removes
 | File | What it does |
 |---|---|
 | `run.mjs` | Entry point: starts the stack, runs the phases, prints failures. |
-| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus -addons`) and `rubban web`, isolated; `restartRubban()` starts Rubban again on the same data folder. |
+| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus -addons`) and `rubban web`, isolated, with every add-on that is found in the sidebar (`addons: false`: none); `setAddons()` changes that, `restartRubban()` starts Rubban again on the same data folder. |
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
-| `views.mjs` | Opens every view and the pod logs. |
+| `views.mjs` | Opens every view and the pod logs; `EXPECTED_NAV` lists what must be under Add-ons. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |
 | `timeline.mjs` | The Timeline marks a rollout likely related to the crash loop after it, behind an old warning series. |
 | `moved.mjs` | A port forward whose context moves to another server never heals onto it. |
@@ -152,6 +158,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `firstload.mjs` | The Pods view at 10,000 pods while the list is still arriving. |
 | `scenarios/consoles.mjs` | Embedded consoles stay as they were left, and come back at their place when they were lost. |
 | `frames.mjs` | Looks into the frame of a console, which runs in a process of its own. |
+| `scenarios/addons.mjs` | Add-ons: found, added, removed, not in the sidebar, not readable, a row action, SeaweedFS, a console in the browser. |
 | `scenarios/reconnect.mjs` | A cluster opened before it can be reached comes back whole, with Try again and by itself. |
 | `scenarios/details.mjs` | Details opened by links: a missing object says so whatever its name is, Try again asks for it again, and they follow what is done to their object. |
 | `scenarios/keyboard.mjs` | The / key goes to the sidebar's filter, also when the sidebar is folded away. |

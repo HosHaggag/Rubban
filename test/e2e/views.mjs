@@ -8,6 +8,12 @@ import { sleep } from './cdp.mjs';
 // with -gitops it serves Argo CD too.
 const EXPECTED = {};
 
+// Under Add-ons in the sidebar, with the seeds of the default stack (stack.mjs): a view that is missing
+// here would only be left out, and nobody would notice.
+const EXPECTED_NAV = ['Argo CD', 'Manage', 'Applications', 'ApplicationSets', 'AppProjects', 'RabbitMQ', 'Console', 'Clusters', 'Queues', 'SeaweedFS', 'Admin dashboard',
+  'Prometheus Operator', 'Prometheus', 'Alertmanager', 'Prometheuses', 'Alertmanagers', 'Rules', 'Service Monitors', 'Scrape Configs', 'Grafana', 'Loki', 'Grafana Alloy', 'Alloy UI',
+  'cert-manager', 'Certificates', 'Certificate Requests', 'Issuers', 'Cluster Issuers', 'All add-ons'];
+
 const norm = s => String(s || '').replace(/127\.0\.0\.1:\d+/g, 'HOST').replace(/token=[a-f0-9]+/g, 'token=T');
 const describe = p => [
   ...p.console.map(c => 'console: ' + norm(c.text) + (c.url ? ' ' + norm(c.url) : '')),
@@ -37,7 +43,17 @@ export async function smokeViews(page, { theme, shot } = {}) {
     if (!await page.count('#navigation .nav-group[aria-expanded="false"]')) break;
     await page.click('#navigation .nav-group[aria-expanded="false"]'); await sleep(80);
   }
-  const leaves = await page.eval(`[...document.querySelectorAll('#navigation .nav-item:not(.nav-group)')].map(e => e.innerText.trim())`);
+  // The clicks below go by position: the sidebar has to be complete, and the same for half a second.
+  const sidebar = () => page.eval(`[...document.querySelectorAll('#navigation .nav-label')].map(e => e.innerText.trim())`);
+  let labels = await sidebar();
+  for (let same = 0, tries = 0; tries < 60 && !(same >= 5 && EXPECTED_NAV.every(label => labels.includes(label))); tries++) {
+    await sleep(100);
+    const now = await sidebar(); same = JSON.stringify(now) === JSON.stringify(labels) ? same + 1 : 0; labels = now;
+  }
+  const missing = EXPECTED_NAV.filter(label => !labels.includes(label));
+  if (missing.length) failures.push(`[${theme}] the sidebar has no ${missing.join(', ')}`);
+  // An entry of an add-on is named with it: "SeaweedFS › Overview".
+  const leaves = await page.eval(`[...document.querySelectorAll('#navigation .nav-item:not(.nav-group)')].map(e => { const group = e.dataset.addon && e.closest('.nav-children').previousElementSibling; return (group?.dataset.addon ? group.innerText.trim() + ' › ' : '') + e.querySelector('.nav-label').innerText.trim(); })`);
   for (let i = 0; i < leaves.length; i++) {
     await visit('nav: ' + leaves[i], async () => {
       const at = await page.eval(`(() => { const e = [...document.querySelectorAll('#navigation .nav-item:not(.nav-group)')][${i}]; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);

@@ -56,6 +56,7 @@ import { showChart, installDialog, showRelease, releaseMenu, repositoriesPanel, 
 import { consumption, resetPrometheusProvider } from './detail-common.js';
 import { argoDetails, argoManagerPage, appMenu as argoMenu, appErrors as argoErrors } from './argocd.js';
 import { rabbitmqPage } from './rabbitmq.js';
+import * as addons from './addons.js';
 import { leaveConsoles, keepConsolesOf, consoleOnScreen, noteTunnels } from './consoles.js';
 import { fleetPage } from './fleet.js';
 import * as credentials from './credentials.js';
@@ -165,13 +166,7 @@ const NAV = [
   leaf('Overview', 'overview', undefined, { icon: 'overview' }),
   leaf('Applications', 'applications', undefined, { icon: 'applications' }),
   leaf('Topology', 'topology', undefined, { icon: 'topology' }),
-  { id: 'argocd', title: 'Argo CD', icon: 'argo', children: [
-    leaf('Manage', 'argocd', undefined, { tabTitle: 'Argo CD · Manage' }),
-    kube('Applications', 'applications.argoproj.io', { tabTitle: 'Argo CD Applications' }),
-    kube('ApplicationSets', 'applicationsets.argoproj.io'),
-    kube('AppProjects', 'appprojects.argoproj.io'),
-  ] },
-  leaf('RabbitMQ', 'rabbitmq', undefined, { icon: 'queue' }),
+  { id: 'addons', title: 'Add-ons', icon: 'extensions', dynamic: 'addons' },
   leaf('Fleet', 'fleet', undefined, { icon: 'fleet', tabTitle: 'Fleet' }),
   kube('Nodes', 'nodes', { icon: 'nodes' }),
   leaf('Advisor', 'advisor', undefined, { icon: 'security' }),
@@ -238,30 +233,38 @@ function customChildren() {
   return children;
 }
 function navChildren(node) {
-  const children = node.dynamic === 'custom' ? customChildren() : node.children || [];
+  const children = node.dynamic === 'custom' ? customChildren() : node.dynamic === 'addons' ? addons.addonNodes() : node.children || [];
   return children.filter(child => !child.requires || state.discovery.some(r => r.name === child.requires.name && r.group === child.requires.group));
 }
 const NAV_OPEN_STORE = 'rubban.nav.open';
 const saveNavOpen = () => writeStore(NAV_OPEN_STORE, [...state.navOpen]);
 const savedNavOpen = readStore(NAV_OPEN_STORE, []);
-state.navOpen = new Set(Array.isArray(savedNavOpen) ? savedNavOpen : []);
+// The Argo CD group was one of its own before it became an add-on.
+state.navOpen = new Set((Array.isArray(savedNavOpen) ? savedNavOpen : []).flatMap(id => (id === 'argocd' ? ['addons', 'addon:argocd'] : [id])));
 const sameView = (node, tab) => node.section === tab.section && (node.resource || '') === (tab.resource || '');
-// Path of group ids leading to the view, so the sidebar can open it.
-function navPath(tab, nodes = NAV, trail = []) {
-  for (const node of nodes) {
-    if (node.section && sameView(node, tab)) return trail;
-    if (node.children || node.dynamic) { const found = navPath(tab, navChildren(node), [...trail, node]); if (found) return found; }
-  }
-  return null;
+// The groups leading to a view, for each place it has in the sidebar: a kind of an add-on is also under
+// Custom Resources.
+function navPaths(tab, nodes = NAV, trail = []) {
+  return nodes.flatMap(node => (node.section ? (sameView(node, tab) ? [trail] : []) : navPaths(tab, navChildren(node), [...trail, node])));
+}
+// Opens the groups around a view, unless it can be seen already: nothing moves under a click in the sidebar.
+function revealView(view, trail = []) {
+  const paths = navPaths(view);
+  if (!paths.length || paths.some(path => path.every(node => state.navOpen.has(node.id)))) return;
+  for (const node of paths.find(path => path[0]?.title === trail[0]) || paths[0]) state.navOpen.add(node.id);
+  saveNavOpen();
 }
 let allNavMemo = null;
+// Every view the palette offers: the sidebar's, the ones of the rail, and those of the add-ons that were
+// found in the cluster and are not in its sidebar.
 function allNav() {
-  if (allNavMemo && allNavMemo.crds === state.crds && allNavMemo.discovery === state.discovery) return allNavMemo.list;
+  const key = [state.crds, state.discovery, ...addons.navKey()];
+  if (allNavMemo && key.every((part, index) => part === allNavMemo.key[index])) return allNavMemo.list;
   const out = [];
   const walk = (nodes, trail) => { for (const node of nodes) { if (node.section) out.push({ ...node, trail }); else walk(navChildren(node), [...trail, node]); } };
   walk(NAV, []);
-  const list = out.concat(EXTRA_VIEWS.map(view => ({ ...view, trail: [] })));
-  allNavMemo = { crds: state.crds, discovery: state.discovery, list };
+  const list = out.concat(EXTRA_VIEWS.map(view => ({ ...view, trail: [] })), addons.otherViews());
+  allNavMemo = { key, list };
   return list;
 }
 // Views that work without a cluster. Any other view opened with no cluster says so and opens the
@@ -273,9 +276,13 @@ function needsCluster(section, label) {
   openSwitcher();
   return true;
 }
+let startContext = ''; // the cluster of the tab that comes back, until it is opened
 function navigation() {
   const filter = $('#nav-search').value.trim().toLowerCase();
   const tab = activeTab();
+  const badgeNode = (count, title) => (count ? el('span', { class: 'nav-badge', title, text: String(count) }) : null);
+  const news = badgeNode(addons.badgeCount(), addons.badgeText(addons.badgeCount()));
+  const childrenOf = node => (node.dynamic === 'addons' ? addons.sidebarChildren(state.context || startContext) : navChildren(node));
   const build = (nodes, level, parentMatched) => {
     const out = [];
     for (const node of nodes) {
@@ -283,26 +290,27 @@ function navigation() {
       if (node.section) {
         if (!selfMatch) continue;
         const selected = sameView(node, tab);
-        const go = event => needsCluster(node.section, node.tabTitle || node.title) || openView(node.section, node.resource, node.tabTitle || node.title, { newTab: event.ctrlKey || event.metaKey || event.button === 1 });
-        const badgeCount = node.section === 'forwards' ? forwardsPoller.count : 0;
-        const item = button([level === 0 ? el('span', { class: 'nav-chevron-spacer' }) : null, level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title }), badgeCount ? el('span', { class: 'nav-badge', title: `${badgeCount} active port forward${badgeCount === 1 ? '' : 's'}`, text: String(badgeCount) }) : null], go, `nav-item nav-level-${level}${selected ? ' selected' : ''}`);
+        const go = event => needsCluster(node.section, node.tabTitle || node.title) || openView(node.section, node.resource, node.tabTitle || node.title, { newTab: event.ctrlKey || event.metaKey || event.button === 1, from: node.crumbs ? node : null });
+        const forwards = node.section === 'forwards' ? forwardsPoller.count : 0;
+        const item = button([level === 0 ? el('span', { class: 'nav-chevron-spacer' }) : null, level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title }), badgeNode(forwards, `${forwards} active port forward${forwards === 1 ? '' : 's'}`), node.section === 'addons' ? news : null], go, `nav-item nav-level-${level}${selected ? ' selected' : ''}`);
         item.addEventListener('auxclick', event => { if (event.button === 1) { event.preventDefault(); go(event); } });
         item.title = `${node.title} · ${MOD}+click opens it in a new tab`;
-        Object.assign(item.dataset, { section: node.section, ...(node.resource ? { resource: node.resource } : {}) });
+        Object.assign(item.dataset, { section: node.section, ...(node.resource ? { resource: node.resource } : {}), ...(node.addon ? { addon: node.addon } : {}) });
         out.push(item);
         if (selected) out.at(-1).setAttribute('aria-current', 'page');
         continue;
       }
       const id = node.id;
-      if (node.optional && !navChildren(node).length) continue;
-      const childNodes = build(navChildren(node), level + 1, selfMatch && Boolean(filter));
+      const children = childrenOf(node);
+      if (node.optional && !children.length) continue;
+      const childNodes = build(children, level + 1, selfMatch && Boolean(filter));
       if (filter && !childNodes.length && !selfMatch) continue;
       const open = filter ? true : state.navOpen.has(id);
-      const header = button([icon('chevron', `nav-chevron${open ? ' open' : ''}`), level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title })], () => {
+      const header = button([icon('chevron', `nav-chevron${open ? ' open' : ''}`), level === 0 ? icon(node.icon) : null, el('span', { class: 'nav-label', text: node.title }), id === 'addons' && !open ? news : null], () => {
         if (state.navOpen.has(id)) state.navOpen.delete(id); else state.navOpen.add(id);
         saveNavOpen(); navigation();
       }, `nav-item nav-group nav-level-${level}`);
-      header.setAttribute('aria-expanded', String(open)); header.dataset.group = id;
+      header.setAttribute('aria-expanded', String(open)); header.dataset.group = id; if (node.addon) header.dataset.addon = node.addon;
       out.push(header);
       if (open) out.push(el('div', { class: 'nav-children', role: 'group', 'aria-label': node.title }, childNodes.length ? childNodes : el('div', { class: `nav-empty nav-level-${level + 1}`, text: node.dynamic ? (state.context ? 'No custom resources found' : 'Select a cluster') : 'Nothing here' })));
     }
@@ -311,23 +319,24 @@ function navigation() {
   const nodes = build(NAV, 0, false);
   keepFocus($('#navigation'), () => $('#navigation').replaceChildren(...nodes));
 }
-function openView(section, resource, title, { newTab = false } = {}) {
+// from: the entry that was chosen, when the same view has another one elsewhere.
+function openView(section, resource, title, { newTab = false, from = null } = {}) {
   state.selected = null; $('#drawer').classList.add('hidden');
   const context = state.context;
   let tab = state.tabs.find(item => item.context === context && sameView(item, { section, resource }));
   if (!tab) {
-    const known = allNav().find(item => sameView(item, { section, resource }));
-    tab = { id: newTabId(), context, namespace: state.namespace, section, resource, title: title || known?.tabTitle || known?.title || section, trail: (known?.trail || []).map(node => node.title) };
+    const known = from || allNav().find(item => sameView(item, { section, resource })) || addons.addonView({ section, resource });
+    tab = { id: newTabId(), context, namespace: state.namespace, section, resource, title: title || known?.tabTitle || known?.title || section, trail: known?.crumbs || (known?.trail || []).map(node => node.title) };
     // Navigate within the current tab like a browser; a cluster's Overview tab is its home and stays.
     const index = state.tabs.findIndex(item => item.id === state.active);
     if (!newTab && index >= 0 && state.tabs[index].section !== 'overview') state.tabs[index] = tab; else state.tabs.push(tab);
   } else tab.namespace = state.namespace;
   state.active = tab.id;
   // Reveal the view's section in the sidebar.
-  for (const node of navPath({ section, resource }) || []) if (node.id) state.navOpen.add(node.id);
-  saveNavOpen();
+  revealView({ section, resource }, tab.trail);
   navigation();
-  $('#navigation .nav-item.selected')?.scrollIntoView({ block: 'nearest' });
+  const entries = [...document.querySelectorAll('#navigation .nav-item.selected')]; const box = $('#navigation').getBoundingClientRect();
+  if (!entries.some(node => { const rect = node.getBoundingClientRect(); return rect.top >= box.top && rect.bottom <= box.bottom; })) entries[0]?.scrollIntoView({ block: 'nearest' });
   renderTabs();
   render();
   saveTabs();
@@ -367,7 +376,7 @@ function renderTabs() {
     const found = tab.context ? problemsStore.countsFor(tab.context) : { critical: 0, warning: 0 };
     const dot = found.critical ? 'critical' : found.warning ? 'warning' : '';
     const mark = meta ? el('span', { class: `tab-cluster${expired ? ' auth-expired' : ''}`, style: `color:${meta.color}` }, clusterIcon(meta.icon), dot ? el('i', { class: `tab-dot ${dot}` }) : null) : null;
-    const view = allNav().find(item => sameView(item, tab));
+    const view = addons.addonView(tab) || allNav().find(item => sameView(item, tab));
     const close = el('span', {
       class: 'tab-close', title: `Close tab (${MOD}+W)`, role: 'button', 'aria-label': `Close ${tab.title}`,
       onclick: event => { event.stopPropagation(); closeTab(tab.id); }, text: '×',
@@ -574,6 +583,7 @@ function renderAuthBanner() {
 async function reconnect(context) {
   await post('/api/contexts/recheck', { context });
   credentials.clear(context);
+  addons.lookAgainAt(context);
   if (state.context === context) await selectContext(context, { namespace: state.namespace, fromTab: true });
   else authChanged();
 }
@@ -911,14 +921,14 @@ async function watchCluster(name, signal) {
     try {
       const discovery = await get('/api/discovery', { context: name }, { signal });
       if (state.context !== name || signal.aborted) return;
-      cache.discovery = discovery.resources || []; state.discovery = cache.discovery; navigation(); if (activeTab().section === 'discovery') render();
+      cache.discovery = discovery.resources || []; state.discovery = cache.discovery; addons.rememberKinds(name); navigation(); if (activeTab().section === 'discovery') render();
     } catch (error) {
       if (signal.aborted) return;
       retry.failed('kinds', kinds, error);
       if (!told && !clusterDown(explainError(error))) { told = true; toast(`Could not read the kinds this cluster serves: ${error.message}`, true); }
     }
   };
-  customKinds(); namespaces();
+  customKinds(); namespaces(); addons.readAddons(name, { signal, retry });
   await kinds();
 }
 function welcome() {
@@ -927,7 +937,7 @@ function welcome() {
   for (const context of state.contexts) { const meta = infoFor(context.name); const mark = el('span', { style: `color:${meta.color}` }); mark.append(clusterIcon(meta.icon)); choices.append(button([mark, el('div', {}, el('strong', { text: meta.label }), el('small', { text: meta.label === context.name ? context.cluster || 'Kubeconfig context' : context.name })), el('span', { class: 'spacer' }), credentials.isExpired(context.name) ? badge('credentials expired', 'warn') : null, meta.env ? badge(meta.env, meta.env === 'production' ? 'bad' : meta.env === 'staging' ? 'warn' : 'info') : null, el('span', { text: '→' })], () => selectContext(context.name), 'context-choice')); }
   if (state.contextsError) choices.append(info(`Could not read kubeconfig contexts: ${state.contextsError}`, 'error'), button('Reload contexts', task(reloadContexts), 'compact'));
   else if (!state.contexts.length) choices.append(info('No kubeconfig contexts were found. Paste or import a kubeconfig below, or configure one with kubectl.'));
-  root.append(el('div', { class: 'welcome-grid' }, panel('Choose a cluster', choices, badge(`${state.contexts.length} context${state.contexts.length === 1 ? '' : 's'}`)), panel('Built for the work you do', [el('div', { class: 'feature-row' }, el('span', { text: '▦' }), el('div', {}, el('strong', { text: 'See the whole cluster' }), 'Workloads, networking, storage, access, and custom resources.')), el('div', { class: 'feature-row' }, el('span', { text: '›_' }), el('div', {}, el('strong', { text: 'Troubleshoot in context' }), 'Live logs, interactive terminals, metrics, and port forwarding.')), el('div', { class: 'feature-row' }, el('span', { text: '⑂' }), el('div', {}, el('strong', { text: 'Operate on your terms' }), 'Helm, Argo CD, and your own connected services.'))])));
+  root.append(el('div', { class: 'welcome-grid' }, panel('Choose a cluster', choices, badge(`${state.contexts.length} context${state.contexts.length === 1 ? '' : 's'}`)), panel('Built for the work you do', [el('div', { class: 'feature-row' }, el('span', { text: '▦' }), el('div', {}, el('strong', { text: 'See the whole cluster' }), 'Workloads, networking, storage, access, and custom resources.')), el('div', { class: 'feature-row' }, el('span', { text: '›_' }), el('div', {}, el('strong', { text: 'Troubleshoot in context' }), 'Live logs, interactive terminals, metrics, and port forwarding.')), el('div', { class: 'feature-row' }, el('span', { text: '⑂' }), el('div', {}, el('strong', { text: 'Operate on your terms' }), 'Helm, and add-ons for Argo CD, RabbitMQ, SeaweedFS and more.'))])));
   // With clusters to choose from, importing another kubeconfig is a secondary task: keep it folded.
   const imports = el('div', { class: 'welcome-import-body' }, importPanels(() => openView('clusters')));
   root.append(state.contexts.length ? el('details', { class: 'welcome-import' }, el('summary', {}, el('strong', { text: 'Add a cluster from another kubeconfig' }), el('span', { class: 'muted', text: ' · paste it or pick a file; Rubban keeps a private copy and never changes yours' })), imports) : el('div', { style: 'margin-top:18px' }, imports));
@@ -952,11 +962,14 @@ async function render() {
   try {
     let node;
     switch (tab.section) {
-      case 'overview': node = await overview(); break;
+      case 'overview': node = addons.withHint(await overview()); break;
       case 'applications': node = await applicationsPage(); break;
       case 'topology': node = topologyPage({ liveList, liveBadge, consumeResync, refreshView }); break;
       case 'argocd': node = argoManagerPage({ liveList, liveBadge, consumeResync, refreshView, tickAges }); break;
       case 'rabbitmq': node = rabbitmqPage(); break;
+      case 'addons': node = addons.addonsPage(); break;
+      case 'addon': node = addons.addonPage(tab); break;
+      case 'console': node = addons.addonConsolePage(tab); break;
       case 'fleet': node = fleetPage(); break;
       case 'capacity': node = capacityPage({ liveList, liveBadge, consumeResync, refreshView }); break;
       case 'workloads': node = await workloadsPage(); break;
@@ -978,7 +991,7 @@ async function render() {
       default: node = empty('View not available', 'Select a view from the sidebar.');
     }
     if (id === state.renderId) {
-      $('#main').replaceChildren(node);
+      $('#main').replaceChildren(...[addons.notAddedLine(tab), node].filter(Boolean));
       if (state.scrollTarget) { document.getElementById(state.scrollTarget)?.scrollIntoView(); state.scrollTarget = ''; }
       // The problems inbox starts watching a cluster once a tab on it has been drawn.
       if (state.context) problemsStore.contextRendered(state.context);
@@ -1224,6 +1237,14 @@ function usageStrip(resource, items, ctx) {
     part('CPU', formatCPU, total.cpu, total.cpuRequest, total.cpuLimit, total.cpuAllocatable, total.cpuMeasuredAllocatable),
     part('Memory', formatBytes, total.memory, total.memoryRequest, total.memoryLimit, total.memoryAllocatable, total.memoryMeasuredAllocatable), ...notes];
 }
+// A row's menu with the actions of the add-ons' catalog (Renew now, Suspend …) before Edit, unless the
+// menu has them already.
+function menuOf(resource, item) {
+  const menu = rowMenu(resource, item); const more = hooks.addonItems(resource, item, state.context);
+  if (!more.length || menu.some(entry => entry.addon)) return menu;
+  const edit = menu.findIndex(entry => entry.label === 'Edit');
+  return [...menu.slice(0, Math.max(0, edit)), ...more, ...(edit > 0 ? [] : ['-']), ...menu.slice(Math.max(0, edit))];
+}
 async function resourcePage(tab) {
   const signal = state.pageAbort.signal;
   const status = liveBadge();
@@ -1241,7 +1262,7 @@ async function resourcePage(tab) {
   const strip = el('div', { class: 'usage-strip' });
   // Volume claims also take their fill into account (from /api/volumes, once it arrives).
   const toneOf = resource === 'persistentvolumeclaims' ? item => healthTone(resource, item, { fill: volumeFill(ctx.volumes?.get(item.metadata?.namespace, item.metadata?.name))?.level || '' }) : item => healthTone(resource, item);
-  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.shows(item)}` : liveStamp, pending: true, menu: item => rowMenu(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${tab.title.toLowerCase().replace(/\bargo cd\b/, 'Argo CD')}…` });
+  const view = table([], columnsFor(resource, ctx), item => showResource(item, resource), { id: `resource:${resource}`, key: liveKey, stamp: withUsage || withPods ? item => `${liveStamp(item)}|${ctx.shows(item)}` : liveStamp, pending: true, menu: item => menuOf(resource, item), bulk: bulkActions(resource), searchText: searchTextFor(resource), rowTone: toneOf, facets: healthFacets(resource, resource === 'persistentvolumeclaims' ? toneOf : null), sortBy: resource === 'events' ? 'lastSeen' : null, placeholder: `Filter ${addons.titleInSentence(tab.title)}…` });
   root.append(strip, view);
   // `received`: the list has arrived once. Until then a pods or usage refresh must not draw the
   // empty list, which said "No resources found" and "0 items" while the first page was on its way.
@@ -2011,7 +2032,7 @@ function commandResults(input) {
   const query = commandBar.update(input);
   const needle = query.toLowerCase();
   const choices = (query || !input.trim() ? allNav() : []).filter(item => `${item.title} ${item.tabTitle || ''} ${item.resource || ''} ${item.trail.map(node => node.title).join(' ')}`.toLowerCase().includes(needle));
-  $('#command-results').replaceChildren(...choices.slice(0, 80).map(item => button([icon(item.icon || item.trail[0]?.icon || 'overview', 'command-svg'), el('span', { text: item.title }), el('small', { text: item.trail.map(node => node.title).join(' › ') || 'Workspace' })], () => { $('#command-dialog').close(); openView(item.section, item.resource, item.tabTitle || item.title); }, 'command-option')));
+  $('#command-results').replaceChildren(...choices.slice(0, 80).map(item => button([icon(item.icon || item.trail[0]?.icon || 'overview', 'command-svg'), el('span', { text: item.crumbs ? item.tabTitle : item.title }), el('small', { text: item.trail.map(node => node.title).join(' › ') || 'Workspace' })], () => { $('#command-dialog').close(); openView(item.section, item.resource, item.tabTitle || item.title, { from: item.crumbs ? item : null }); }, 'command-option')));
   if ('take the tour onboarding help'.includes(needle) && needle) $('#command-results').prepend(button([icon('overview', 'command-svg'), el('span', { text: 'Take the tour' }), el('small', { text: 'Help' })], () => { $('#command-dialog').close(); takeTour(); }, 'command-option'));
   if (!choices.length && !$('#command-results').children.length && !searchable(query) && query === input) $('#command-results').append(el('p', { class: 'list-note', style: 'padding:12px', text: 'No matching views.' }));
   const snapshotChoice = snapshotCommand(needle, { icon, close: () => $('#command-dialog').close() }); if (snapshotChoice) $('#command-results').prepend(snapshotChoice);
@@ -2045,7 +2066,7 @@ const waitFor = async (test, ms = 6000) => { const end = Date.now() + ms; while 
 const tourSteps = () => [
   { id: 'cluster', target: () => $('#context-switcher'), placement: 'right', title: 'Pick a cluster', body: 'Rubban reads your kubeconfig and never changes it. Pin clusters here for one-click switching, or import a kubeconfig from the Clusters page.' },
   { id: 'namespace', target: () => $('#namespace'), placement: 'bottom', title: 'Namespaces', body: 'Scope every view to one namespace, or keep all namespaces.' },
-  { id: 'navigation', target: () => $('#navigation'), placement: 'right', title: 'The sidebar', body: 'Workloads, config, network, storage, Helm, Argo CD, RabbitMQ and custom resources are all here. Press / to filter.' },
+  { id: 'navigation', target: () => $('#navigation'), placement: 'right', title: 'The sidebar', body: 'Workloads, config, network, storage, Helm and custom resources are all here. Add-ons has the pages of Argo CD, RabbitMQ and other products that run in the cluster. Press / to filter.' },
   { id: 'command', target: () => $('#command-open'), placement: 'bottom', title: 'Jump anywhere', body: `${MOD}+K opens any view or resource. ${MOD}+Shift+K switches cluster.` },
   { id: 'problems', target: () => $('#problems-button'), placement: 'right', title: 'Problems', body: 'What is failing in every cluster you have open, most severe first; the badge counts it. Open a row for its Diagnosis: what is wrong, the evidence, and the next step.' },
   { id: 'row', when: ctx => ctx.cluster, before: async () => { openView('resource', 'pods'); await waitFor(() => $('#main table tbody tr:not(.table-spacer)')); }, target: () => $('#main table tbody tr:not(.table-spacer)'), placement: 'bottom', title: 'Details on click', body: 'Click a row for its overview, metrics, YAML and events.' },
@@ -2079,15 +2100,20 @@ async function init() {
     const svgIcon = icon(node.dataset.icon, node.classList.contains('rail-button') ? 'rail-svg' : 'ui-svg');
     if (node.tagName === 'SPAN') node.replaceWith(svgIcon); else if (node.childElementCount || node.textContent.trim()) node.prepend(svgIcon); else node.replaceChildren(svgIcon);
   });
-  navigation(); renderTabs(); $('#main').replaceChildren(loading());
-  // The theme does not wait for the contexts, which wait for kubectl.
-  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), loadPreferences().then(saved => applyTheme(saved.theme || 'system')), get('/api/addons/catalog')]);
+  renderTabs(); $('#main').replaceChildren(loading());
+  // The theme and the sidebar do not wait for the contexts, which wait for kubectl. The sidebar is drawn
+  // once the add-ons of the cluster that opens next are known, so that no entry comes in between later.
+  const saved = readStore(TABS_STORE, null); startContext = saved?.tabs?.[saved.active]?.context || '';
+  const preferences = loadPreferences().then(loaded => applyTheme(loaded.theme || 'system'));
+  const catalog = get('/api/addons/catalog').then(answer => { state.addonCatalog = answer.items || []; });
+  Promise.allSettled([preferences, catalog]).then(navigation);
+  const results = await Promise.allSettled([get('/api/health'), get('/api/contexts'), preferences, catalog]);
   if (results[0].status === 'fulfilled') { state.health = results[0].value; $('#app-version').textContent = `Rubban ${state.health.version || 'Desktop'}`; }
   if (results[1].status === 'fulfilled') { state.contexts = results[1].value.contexts || []; credentials.load(state.contexts); }
   else state.contextsError = results[1].reason.message;
-  if (results[3].status === 'fulfilled') state.addonCatalog = results[3].value.items || [];
   renderFavorites();
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
+  startContext = '';
   restoreTabs();
   // The installer's first run copies the settings of the layout it replaced; say so once.
   if (state.health?.migratedFrom && readStore('rubban.migratedToast', '') !== state.health.migratedFrom) { toast(`Settings copied from ${state.health.migratedFrom}.`); writeStore('rubban.migratedToast', state.health.migratedFrom); }
@@ -2141,6 +2167,7 @@ document.addEventListener('keydown', event => { if ((event.ctrlKey || event.meta
   else if (tabAction === 'next' || tabAction === 'previous') cycleTab(tabAction === 'previous' ? -1 : 1);
 });
 setupRollouts({ liveList });
+addons.setupAddons({ cacheOf, drawSidebar: navigation, openGroup: id => { state.navOpen.add(id); saveNavOpen(); navigation(); }, icon, liveList, rowMenu });
 Object.assign(hooks, {
   signIn: context => signIn(context).catch(error => toast(error.message, true)),
   openSwitcher: () => openSwitcher(),

@@ -49,7 +49,9 @@ async function waitFor(what, test, timeoutMs, logs) {
 // clusters: one fake API server per entry, each with its own context name and extra flags; the
 // default is the single `fakeapi` cluster with the incidents scenario, Helm and Argo CD, Prometheus, and
 // the add-ons and their consoles.
-export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops', '-prometheus', '-addons'] }], extraKubeconfig = '' } = {}) {
+// addons: the sidebar of every cluster has each add-on that is found in it, so that their views are
+// among the ones the phases open. false: as a new user finds it.
+export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops', '-prometheus', '-addons'] }], extraKubeconfig = '', addons = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rubban-e2e-'));
   const home = join(dir, 'home'); const data = join(dir, 'data');
   mkdirSync(home); mkdirSync(data);
@@ -118,7 +120,18 @@ export async function startStack({ pods = 300, namespaces = 8, churn = 5, cluste
       await gone;
       stack.token = await startRubban();
     };
-    const stack = { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, clearUiState, restartRubban, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
+    const headers = () => ({ 'X-Rubban-Token': stack.token, 'Content-Type': 'application/json' });
+    // What a cluster's sidebar shows of the add-ons ({ added, removed, seen }); null: nothing chosen yet.
+    const setAddons = async (context, choice) => {
+      const res = await fetch(url + 'api/preferences/merge', { method: 'POST', headers: headers(), body: JSON.stringify({ changes: [{ path: ['addonsByContext', context], value: choice }] }) });
+      if (!res.ok) throw new Error(`the add-ons of ${context} could not be chosen: HTTP ${res.status} ${await res.text()}`);
+    };
+    const findAddons = async context => {
+      const res = await fetch(`${url}api/addons?context=${encodeURIComponent(context)}`, { headers: headers() });
+      return res.ok ? Object.keys((await res.json()).found) : null;
+    };
+    const stack = { url, apiUrls, apiUrl: apiUrls[clusters[0].name], token, fakeBin, stop, logs, clearUiState, setAddons, findAddons, restartRubban, kubeconfigs: Object.fromEntries(clusters.map((c, i) => [c.name, kubeconfigs[i]])) };
+    if (addons) for (const name of names) await setAddons(name, { added: await waitFor(`the add-ons of ${name}`, () => findAddons(name), 30000, logs) });
     return stack;
   } catch (error) {
     stop();

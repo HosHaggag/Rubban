@@ -46,10 +46,20 @@ export function drive(page) {
     await click('#main tbody td.name', name);
     await drawerShows(name);
   }
+  // The sidebar entry of an add-on's view, as a selector, with the groups around it opened.
+  async function addonEntry(addon, section, resource = '') {
+    for (const group of ['addons', `addon:${addon}`]) {
+      const closed = `#navigation [data-group="${group}"][aria-expanded="false"]`;
+      if (await page.count(closed)) { await page.click(closed); await page.waitForFunction(`!document.querySelector(${JSON.stringify(closed)})`); }
+    }
+    const entry = `#navigation .nav-children [data-section="${section}"]${resource ? `[data-resource="${resource}"]` : ''}`;
+    await page.waitFor(entry);
+    return entry;
+  }
   const drawerShows = name => page.waitForFunction(`!document.querySelector('#drawer').classList.contains('hidden') && document.querySelector('#drawer-name').textContent === ${JSON.stringify(name)} && !!document.querySelector('#drawer-content .detail-tabs')`);
   const toasts = () => page.eval(`[...document.querySelectorAll('#toast-region .toast')].map(node => node.dataset.message)`);
   const clearToasts = () => page.eval(`document.querySelectorAll('#toast-region .toast').forEach(node => node.remove())`);
-  return { find, click, until, openView, openDetails, drawerShows, toasts, clearToasts };
+  return { find, click, until, openView, openDetails, addonEntry, drawerShows, toasts, clearToasts };
 }
 
 // Reads and writes objects on the fake API server itself, past Rubban. `path` is the object's or its collection's.
