@@ -47,6 +47,9 @@ func (s *fwdState) savedConsoles() map[string]savedConsole {
 		s.b.Logger().Warn("Could not read the ports of the consoles: "+err.Error(), nil)
 		return map[string]savedConsole{}
 	}
+	if saved == nil { // the file holds null
+		return map[string]savedConsole{}
+	}
 	return saved
 }
 
