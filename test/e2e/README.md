@@ -128,6 +128,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | `scenarios/details.mjs` | Details opened by links: a missing object says so whatever its name is, Try again asks for it again, and they follow what is done to their object. |
 | `scenarios/keyboard.mjs` | The / key goes to the sidebar's filter, also when the sidebar is folded away. |
 | `scenarios/lists.mjs` | On a list that changes several times a second, health chips and bulk actions take every click and the keyboard and a typed filter stay. |
+| `scenarios/tabs.mjs` | The tabs come back after a restart, with the view opened last in front. |
 | `scenarios/menus.mjs` | An open menu closes when a key brings another tab, cluster or view to the front. |
 | `scenarios/editors.mjs` | A RoleBinding's subjects and the data of a ConfigMap and a Secret, changed several times in a row in their details. |
 | `scenarios/live-views.mjs` | What the user is in the middle of stays while the views redraw. |
