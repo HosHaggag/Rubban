@@ -2124,6 +2124,7 @@ Object.assign(hooks, {
   showResource,
   openView,
   render,
+  refreshView,
   afterMutation,
   openLogs,
   openTerminal,

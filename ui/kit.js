@@ -4,6 +4,8 @@ import { windowRange, covers, planColumns, rowTarget } from './virtual.js';
 import { explainError } from './errors.js';
 import { loadingText } from './feed-staging.js';
 import { readStore, writeStore } from './store.js';
+import { placeMenu, columnMenu, listMenu } from './menus-core.js';
+import { returnTo, keepFocus } from './focus.js';
 export const $ = (selector, root = document) => root.querySelector(selector);
 const TOKEN = document.querySelector('meta[name="rubban-token"]')?.content || '';
 
@@ -74,7 +76,7 @@ export function socketURL(path, query) {
 
 // What the page remembers (tabs, sorting, hidden columns, dock height …) lives in store.js; re-exported
 // here because every feature module reads it from the kit.
-export { readStore, writeStore };
+export { readStore, writeStore, keepFocus };
 
 export function age(timestamp) {
   if (!timestamp) return '—';
@@ -96,49 +98,120 @@ export { statusOf } from './status.js';
 export const liveKey = item => item.metadata?.uid || `${item.metadata?.namespace || ''}/${item.metadata?.name || ''}`;
 export const liveStamp = item => item.metadata?.resourceVersion || '';
 
-// ---- Popup menus (row actions, column chooser) -----------------------------------------------
-let openMenu = null; let menuAnchor = null;
-export function closeMenus() { openMenu?.remove(); openMenu = null; }
-export function popupMenu(anchor, items) {
+// ---- Popup menus (row actions, right-click menus, column chooser) -----------------------------
+// The open menu: its node, the boxes its object lies in (scrolling one of them takes the object away from
+// the menu) and the way back for the keyboard.
+let openMenu = null;
+export function closeMenus() { openMenu?.node.remove(); openMenu = null; }
+// at = { x, y } opens the menu at the pointer instead of beside the anchor. A menu with nothing to
+// choose is not shown.
+export function popupMenu(anchor, items, at) {
   closeMenus();
+  const list = tidy(items);
+  if (!list.length) return null;
   const menu = el('div', { class: 'popup-menu', role: 'menu' });
-  for (const item of items.filter(Boolean)) {
+  for (const item of list) {
     if (item === '-') { menu.append(el('div', { class: 'menu-sep' })); continue; }
-    if (item.heading) { menu.append(el('div', { class: 'menu-heading', text: item.heading })); continue; }
+    if (item.heading) { menu.append(el('div', { class: 'menu-heading', text: item.heading, title: item.title })); continue; }
     if (item.checkbox) { menu.append(el('label', { class: 'menu-item check' }, el('input', { type: 'checkbox', checked: item.checked, onchange: event => item.onChange(event.target.checked) }), item.label)); continue; }
-    menu.append(el('button', { type: 'button', class: `menu-item${item.danger ? ' danger' : ''}`, role: 'menuitem', disabled: item.disabled, title: item.title || '', onclick: event => { event.stopPropagation(); closeMenus(); item.action(); } }, el('span', { class: 'menu-icon', text: item.icon || '' }), item.label));
+    // The keyboard goes back to the object first: a dialog or details the item opens return there too.
+    menu.append(el('button', { type: 'button', class: `menu-item${item.danger ? ' danger' : ''}`, role: 'menuitem', disabled: item.disabled, title: item.title || '', onclick: event => { event.stopPropagation(); const back = openMenu?.back; closeMenus(); back?.(); item.action(); } }, el('span', { class: 'menu-icon', text: item.icon || '' }), item.label));
   }
-  return popup(anchor, menu);
+  return popup(anchor, menu, at);
 }
-// Shows any node as a fixed popup next to an anchor (on the body, so panel overflow never clips
-// it); closes on outside click, Escape or window blur like the menus.
-export function popup(anchor, menu) {
+// No separator at the ends, none twice, and nothing at all when only headings are left.
+function tidy(items) {
+  const list = (items || []).filter(Boolean).filter((item, index, all) => item !== '-' || (index > 0 && all[index - 1] !== '-'));
+  while (list.at(-1) === '-') list.pop();
+  return list.some(item => item !== '-' && !item.heading) ? list : [];
+}
+// Shows any node as a fixed popup next to an anchor (on the body, so panel overflow never clips it, or on
+// the open dialog the anchor is in, behind which the body cannot be clicked). Closes on a click elsewhere,
+// Escape, window blur, and when a box around the anchor scrolls. With `at`, see placeMenu.
+export function popup(anchor, menu, at) {
   closeMenus();
   menu.classList.add('popup-menu');
   menu.addEventListener('mousedown', event => event.stopPropagation());
-  document.body.append(menu); openMenu = menu; menuAnchor = anchor;
+  menu.addEventListener('contextmenu', event => { if (keepsNative(event)) return; event.preventDefault(); event.stopPropagation(); });
+  const boxes = new Set([document]); for (let box = anchor.parentElement; box; box = box.parentElement) boxes.add(box);
+  const back = returnTo(anchor);
+  (anchor.closest('dialog[open]') || document.body).append(menu); openMenu = { node: menu, boxes, back };
   const rect = anchor.getBoundingClientRect(); const size = menu.getBoundingClientRect();
-  const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, rect.right - size.width));
-  const below = rect.bottom + 4 + size.height < window.innerHeight;
-  menu.style.left = `${left}px`; menu.style.top = `${below ? rect.bottom + 4 : Math.max(8, rect.top - size.height - 4)}px`;
-  menu.querySelector('button, input')?.focus();
+  if (at) {
+    const place = placeMenu(at, size, { width: window.innerWidth, height: window.innerHeight });
+    menu.style.left = `${place.left}px`; menu.style.top = `${place.top}px`;
+    if (place.height) menu.style.maxHeight = `${place.height}px`;
+  } else {
+    const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, rect.right - size.width));
+    const below = rect.bottom + 4 + size.height < window.innerHeight;
+    menu.style.left = `${left}px`; menu.style.top = `${below ? rect.bottom + 4 : Math.max(8, rect.top - size.height - 4)}px`;
+  }
+  menu.querySelector('button:not([disabled]), input')?.focus({ preventScroll: true });
   return menu;
 }
 document.addEventListener('mousedown', closeMenus);
-// Escape closes only the menu (not the drawer behind it) and puts focus back on what opened it.
+document.addEventListener('scroll', event => { if (openMenu?.boxes.has(event.target)) closeMenus(); }, { capture: true, passive: true });
+// Escape closes only the menu (not the drawer or the dialog behind it) and puts focus back on what
+// opened it.
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || !openMenu) return;
-  const anchor = menuAnchor; const inside = openMenu.contains(document.activeElement);
+  const { back, node } = openMenu; const inside = node.contains(document.activeElement) || document.activeElement === document.body;
   closeMenus(); event.preventDefault();
-  if (inside && anchor?.isConnected) anchor.focus();
+  if (inside) back();
 });
+// ---- Right-click -------------------------------------------------------------------------------
+// Where the web view's own menu stays: with Shift held, in text fields and terminals, and on selected
+// text. On a Mac a right press selects the word under it, so what counts is the selection before it.
+const TEXT_FIELD = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [contenteditable], .xterm';
+const byPointer = event => event.button === 2 || (event.button === 0 && event.ctrlKey);
+let pressedSelection = false;
+function onSelection(event) {
+  const selection = document.getSelection?.();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  if (event.target.closest?.('pre') && range.intersectsNode(event.target)) return true;
+  return [...range.getClientRects()].some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
+}
+document.addEventListener('mousedown', event => { if (byPointer(event)) pressedSelection = onSelection(event); }, { capture: true });
+function keepsNative(event) {
+  if (event.target.closest?.(TEXT_FIELD)) return true;
+  return byPointer(event) && (event.shiftKey || pressedSelection);
+}
+// Gives what matches `selector` under `root` (or `root` itself, without one) a menu: items(node, event)
+// answers its list, or nothing when it has none there. `root` lives as long as the view, its children come
+// and go. The innermost match wins, also between several calls on one root and between nested roots.
+// Shift+F10 and the Menu key come without a pointer and open the menu beside the element.
+const menuRoots = new WeakMap();
+export function contextMenu(root, selector, items) {
+  const known = menuRoots.get(root);
+  if (known) { known.push({ selector, items }); return; }
+  const entries = [{ selector, items }]; menuRoots.set(root, entries);
+  root.addEventListener('contextmenu', event => {
+    if (event.defaultPrevented || keepsNative(event)) return;
+    for (let node = event.target; node; node = node === root ? null : node.parentElement) {
+      for (const entry of entries) {
+        if (entry.selector ? node === root || !node.matches?.(entry.selector) : node !== root) continue;
+        const list = tidy(entry.items(node, event));
+        if (!list.length) continue;
+        event.preventDefault();
+        popupMenu(node, list, byPointer(event) ? { x: event.clientX, y: event.clientY } : undefined);
+        return;
+      }
+    }
+  });
+}
+// Where Rubban has no menu a right-click does nothing: the web view's own offers Refresh, Save as and
+// Print, and its Refresh reloads the whole app.
+document.addEventListener('contextmenu', event => { if (!event.defaultPrevented && !keepsNative(event)) event.preventDefault(); });
+
 // A menu (role=menu: row actions, Columns, the log dock's More) moves between its items with the
 // arrow keys, Home and End, as a menu does everywhere else; Tab still works. Other popups (a field
 // with its help) keep their keys.
 document.addEventListener('keydown', event => {
-  if (!openMenu || openMenu.getAttribute('role') !== 'menu' || !openMenu.contains(document.activeElement)) return;
+  const menu = openMenu?.node;
+  if (!menu || menu.getAttribute('role') !== 'menu' || !menu.contains(document.activeElement)) return;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
-  const items = [...openMenu.querySelectorAll('button:not([disabled]), input:not([disabled])')];
+  const items = [...menu.querySelectorAll('button:not([disabled]), input:not([disabled])')];
   if (!items.length) return;
   const at = items.indexOf(document.activeElement);
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
@@ -239,11 +312,12 @@ export function table(items, columns, onRow, options = {}) {
     }
     let tone = '';
     if (options.rowTone) { try { tone = options.rowTone(item) || ''; } catch { tone = ''; } }
-    const tr = el('tr', { class: [onRow ? 'clickable' : '', tone ? `tone-${tone}` : ''].filter(Boolean).join(' '), ...(onRow ? { onclick: () => onRow(item), tabindex: '0', onkeydown: event => { if (event.key === 'Enter' && event.target === tr) onRow(item); } } : {}) }, cells);
-    if (options.menu) tr.addEventListener('contextmenu', event => { event.preventDefault(); const trigger = tr.querySelector('.row-menu'); if (trigger) popupMenu(trigger, options.menu(item)); });
-    tr._check = check;
+    const tr = el('tr', { class: [onRow ? 'clickable' : '', tone ? `tone-${tone}` : ''].filter(Boolean).join(' '), ...(onRow ? { onclick: () => onRow(item), tabindex: '0', onkeydown: event => { if (event.key === 'Enter' && event.target === tr) onRow(item); } } : options.menu ? { tabindex: '0' } : {}) }, cells);
+    tr._item = item; tr._check = check;
     return tr;
   }
+  function sortTo(id, descending) { sortBy = id; sortDesc = descending; persist(); header(); rows(); }
+  const resetWidth = id => { delete widthsById[id]; persist(); fitted = ''; fit(); };
   function header() {
     const cells = [];
     if (selectable) {
@@ -260,10 +334,7 @@ export function table(items, columns, onRow, options = {}) {
         th.tabIndex = 0;
         th.addEventListener('click', event => {
           if (event.target.closest('.column-resize-handle')) return;
-          if (!sorted) { sortBy = id; sortDesc = Boolean(column.sortDesc); } else if (sortDesc === Boolean(column.sortDesc)) sortDesc = !sortDesc; else { sortBy = null; sortDesc = false; }
-          persist(); header(); rows();
-          // The header row is rebuilt: keep the keyboard on the column just sorted.
-          if (event.detail === 0) [...thead.rows[0].cells].find(cell => cell.dataset.column === id)?.focus();
+          if (!sorted) sortTo(id, Boolean(column.sortDesc)); else if (sortDesc === Boolean(column.sortDesc)) sortTo(id, !sortDesc); else sortTo(null, false);
         });
         th.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === th) { event.preventDefault(); th.click(); } });
       }
@@ -271,7 +342,7 @@ export function table(items, columns, onRow, options = {}) {
       cells.push(th);
     }
     if (options.menu) cells.push(el('th', { class: 'menu-col' }));
-    thead.replaceChildren(el('tr', {}, cells));
+    keepFocus(thead, () => thead.replaceChildren(el('tr', {}, cells)));
     rowCache = new Map(); fitted = '';
   }
   // Checkbox state of the rendered rows and the select-all box.
@@ -380,7 +451,7 @@ export function table(items, columns, onRow, options = {}) {
       widths[th.cellIndex] = Math.round(Math.max(48, Math.min(4096, width)));
       widthsById[id] = widths[th.cellIndex]; applyWidths(widths);
     };
-    const reset = () => { delete widthsById[id]; persist(); fitted = ''; fit(); handle.setAttribute('aria-valuenow', String(Math.round(th.getBoundingClientRect().width))); };
+    const reset = () => { resetWidth(id); handle.setAttribute('aria-valuenow', String(Math.round(th.getBoundingClientRect().width))); };
     handle.addEventListener('click', event => event.stopPropagation());
     handle.addEventListener('dblclick', event => { event.preventDefault(); event.stopPropagation(); reset(); });
     handle.addEventListener('focus', () => handle.setAttribute('aria-valuenow', String(Math.round(th.getBoundingClientRect().width))));
@@ -546,16 +617,20 @@ export function table(items, columns, onRow, options = {}) {
     chooser.textContent = fitHidden.size ? `Columns · ${fitHidden.size} hidden` : 'Columns';
     chooser.title = fitHidden.size ? `No room for ${columns.filter(column => fitHidden.has(columnId(column))).map(column => column.title).join(', ')} at this width. Widen the window, or pick columns here.` : 'Show or hide columns';
   }
+  function showColumn(id, on) {
+    if (on) { hidden.delete(id); if (fitHidden.has(id)) pinned.add(id); } else { hidden.add(id); pinned.delete(id); }
+    persist(); header(); rows();
+  }
+  function chooseColumns() {
+    popupMenu(chooser, [{ heading: 'Columns' }, ...columns.filter(column => !column.locked).map(column => {
+      const id = columnId(column); const squeezed = fitHidden.has(id);
+      // A column hidden to fit the window is unticked and says so; ticking it keeps it for this view.
+      return { checkbox: true, label: squeezed ? `${column.title || column.id} · hidden to fit` : column.title || column.id, checked: !hidden.has(id) && !squeezed, onChange: on => showColumn(id, on) };
+    })]);
+  }
   if (options.id && columns.length > 3) {
     chooser = el('button', { type: 'button', class: 'quiet compact column-chooser', title: 'Show or hide columns', text: 'Columns' });
-    chooser.addEventListener('click', event => {
-      event.stopPropagation();
-      popupMenu(chooser, [{ heading: 'Columns' }, ...columns.filter(column => !column.locked).map(column => {
-        const id = columnId(column); const squeezed = fitHidden.has(id);
-        // A column hidden to fit the window is unticked and says so; ticking it keeps it for this view.
-        return { checkbox: true, label: squeezed ? `${column.title || column.id} · hidden to fit` : column.title || column.id, checked: !hidden.has(id) && !squeezed, onChange: on => { if (on) { hidden.delete(id); if (squeezed) pinned.add(id); } else { hidden.add(id); pinned.delete(id); } persist(); header(); rows(); } };
-      })]);
-    });
+    chooser.addEventListener('click', event => { event.stopPropagation(); chooseColumns(); });
     toolbarExtra.push(chooser);
   }
   const root = el('section', { class: 'panel table-panel' },
@@ -573,6 +648,21 @@ export function table(items, columns, onRow, options = {}) {
   // Re-render the rows on screen (ages and other time-based text).
   root.refresh = () => { rowCache = new Map(); paint(); };
   root.items = () => current;
+  // Shows only the rows that match, as if typed into the filter box; '' shows them all again.
+  root.filter = text => { search.value = text; rows(); if (virtual) scroller.scrollTop = 0; };
+  // Right-click: a row has the menu of its ⋮ (menu(item, cell), with the cell under the pointer), a column
+  // its sorting and width, and the rest of the panel what goes for the whole list.
+  if (options.menu) contextMenu(body, 'tr', (tr, event) => tr._item !== undefined && options.menu(tr._item, event.target.closest('td')));
+  contextMenu(root, 'th[data-column]', th => {
+    const column = columns.find(entry => columnId(entry) === th.dataset.column);
+    if (!column) return null;
+    const id = th.dataset.column;
+    return columnMenu({ title: column.title, sortable: Boolean(column.sort), sorted: sortBy === id ? (sortDesc ? 'descending' : 'ascending') : '', hideable: Boolean(chooser) && !column.locked, resized: widthsById[id] !== undefined, chooser: Boolean(chooser) },
+      { sort: descending => sortTo(id, descending), hide: () => showColumn(id, false), reset: () => resetWidth(id), choose: chooseColumns });
+  });
+  contextMenu(root, '', (node, event) => (event.target.closest('tr')?._item !== undefined ? null
+    : listMenu({ refresh: Boolean(hooks.refreshView && root.closest('#main')), filtered: Boolean(search.value.trim() || facet), chooser: Boolean(chooser) },
+      { refresh: () => hooks.refreshView(), clear: () => { facet = ''; root.filter(''); }, choose: chooseColumns })));
   // ↑ ↓ PageUp PageDown Home End move the keyboard between rows, only while a row has focus. A
   // windowed list scrolls first so the target row exists.
   body.addEventListener('focusout', event => { if (event.relatedTarget && !body.contains(event.relatedTarget)) keyboardRow = ''; });

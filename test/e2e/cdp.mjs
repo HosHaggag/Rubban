@@ -75,7 +75,7 @@ const KEYS = {
   Delete: [46, 'Delete'], Space: [32, 'Space', ' '], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'],
   ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], Home: [36, 'Home'], End: [35, 'End'],
   PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'],
-  F1: [112, 'F1'], F2: [113, 'F2'], F5: [116, 'F5'],
+  F1: [112, 'F1'], F2: [113, 'F2'], F5: [116, 'F5'], F10: [121, 'F10'], ContextMenu: [93, 'ContextMenu'],
 };
 const MODS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Shift: 8 };
 
