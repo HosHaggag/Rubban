@@ -44,15 +44,37 @@ func TestAFirstStartOnASmallScreenIsMaximisedAndFits(t *testing.T) {
 func TestAFirstStartOnARoomyScreenKeepsTheDefaultSize(t *testing.T) {
 	p := PlanWindow(oneDisplay(1920, 1032), nil)
 	want := Rect{190, 31, 1540, 970}
-	if p.Bounds != want || p.Maximised || p.MinWidth != 800 || p.MinHeight != 560 {
+	if p.Bounds != want || p.Maximised {
 		t.Fatalf("plan %+v, want bounds %+v", p, want)
 	}
 }
 
-func TestAWorkAreaSmallerThanTheMinimumLowersTheMinimum(t *testing.T) {
-	p := PlanWindow(oneDisplay(700, 500), nil)
-	if p.MinWidth != 700 || p.MinHeight != 500 || p.Bounds != (Rect{0, 0, 700, 500}) || !p.Maximised {
-		t.Fatalf("plan %+v", p)
+// Snapped to a half or a third of the width and half of the height, a window has to get that small:
+// one that may not is wider than its place and hangs over the right edge, with its buttons.
+func TestTheMinimumLeavesRoomToSnapTheWindow(t *testing.T) {
+	for _, c := range []struct {
+		name                          string
+		width, height                 int // the work area
+		minWidth, minHeight           int
+		halves, thirds, halfTheHeight bool // what it can be snapped to
+	}{
+		{"3840x2160 at 100%", 3840, 2112, 800, 560, true, true, true},
+		{"2560x1440 at 100%", 2560, 1392, 800, 560, true, true, true},
+		{"1920x1080 at 100%", 1920, 1032, 640, 516, true, true, true},
+		{"1920x1080 at 125%", 1536, 816, 540, 480, true, false, false},
+		{"1366x768 at 100%", 1366, 720, 540, 480, true, false, false},
+		{"1920x1080 at 150%", 1280, 672, 540, 480, true, false, false},
+		{"1920x1080 at 175%", 1097, 569, 540, 480, true, false, false},
+		{"1366x768 at 150%", 911, 464, 540, 464, false, false, false},
+		{"smaller than any window", 500, 400, 500, 400, false, false, false},
+	} {
+		width, height := minimumOn(Rect{0, 0, c.width, c.height})
+		if width != c.minWidth || height != c.minHeight {
+			t.Errorf("%s: minimum %dx%d, want %dx%d", c.name, width, height, c.minWidth, c.minHeight)
+		}
+		if halves, thirds, half := width <= c.width/2, width <= c.width/3, height <= c.height/2; halves != c.halves || thirds != c.thirds || half != c.halfTheHeight {
+			t.Errorf("%s: fits a half %v, a third %v, half of the height %v", c.name, halves, thirds, half)
+		}
 	}
 }
 
@@ -100,12 +122,17 @@ func TestALaterStartUsesTheRememberedPlace(t *testing.T) {
 		{"far away: centred, the size kept", oneDisplay(1920, 1032), at(50000, 50000, 1000, 700, false),
 			WindowPlan{Bounds: Rect{460, 166, 1000, 700}, Display: "main"}},
 		{"smaller than the minimum: grown to it", oneDisplay(1920, 1032), at(10, 10, 300, 200, false),
-			WindowPlan{Bounds: Rect{10, 10, 800, 560}, Display: "main", Restored: true}},
+			WindowPlan{Bounds: Rect{10, 10, 640, 516}, Display: "main", Restored: true}},
 		{"snapped to the left half: the invisible frame no longer hangs over the edge", oneDisplay(1920, 1032), at(-7, 0, 974, 1039, false),
 			WindowPlan{Bounds: Rect{0, 0, 974, 1032}, Display: "main", Restored: true}},
 	}
 	for _, c := range cases {
-		c.want.MinWidth, c.want.MinHeight, c.want.Positioned = 800, 560, true
+		c.want.Positioned = true
+		for _, d := range c.displays {
+			if d.ID == c.want.Display {
+				c.want.MinWidth, c.want.MinHeight = minimumOn(d.Work)
+			}
+		}
 		if got := PlanWindow(c.displays, c.saved); got != c.want {
 			t.Errorf("%s:\n got  %+v\n want %+v", c.name, got, c.want)
 		}
@@ -195,11 +222,11 @@ func TestAWindowIsMovedOnlyWhenItDoesNotFitItsDisplay(t *testing.T) {
 		{"too large for the laptop", laptopAndMonitor, 0, Rect{-100, 30, 1540, 970}, Rect{0, 0, 1280, 672}, true},
 		{"the right end of the title bar is off the screen", roomy, 0, Rect{1200, 60, 1000, 700}, Rect{920, 60, 1000, 700}, true},
 		{"the title bar is above the screen", roomy, 0, Rect{100, -40, 1000, 700}, Rect{100, 0, 1000, 700}, true},
-		{"smaller than the display allows", roomy, 0, Rect{1300, 600, 700, 500}, Rect{1120, 472, 800, 560}, true},
+		{"smaller than the display allows", roomy, 0, Rect{1300, 600, 600, 500}, Rect{1280, 516, 640, 516}, true},
 	}
 	for _, c := range cases {
 		got := FitWindow(c.bounds, c.displays[c.on], c.displays)
-		if got.Bounds != c.want || got.Move != c.move || got.MinWidth != 800 || got.MinHeight != 560 {
+		if width, height := minimumOn(c.displays[c.on].Work); got.Bounds != c.want || got.Move != c.move || got.MinWidth != width || got.MinHeight != height {
 			t.Errorf("%s: %+v, want %+v (move %v)", c.name, got, c.want, c.move)
 		}
 	}
@@ -207,7 +234,7 @@ func TestAWindowIsMovedOnlyWhenItDoesNotFitItsDisplay(t *testing.T) {
 	if got := FitWindow(Rect{10, 10, 900, 600}, roomy[0], nil); got.Move {
 		t.Errorf("moved without need: %+v", got)
 	}
-	if got := FitWindow(Rect{0, 0, 900, 464}, Display{ID: "tiny", Work: Rect{0, 0, 911, 464}}, nil); got.Move || got.MinWidth != 800 || got.MinHeight != 464 {
+	if got := FitWindow(Rect{0, 0, 900, 464}, Display{ID: "tiny", Work: Rect{0, 0, 911, 464}}, nil); got.Move || got.MinWidth != 540 || got.MinHeight != 464 {
 		t.Errorf("a display smaller than the minimum lowers it: %+v", got)
 	}
 }

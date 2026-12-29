@@ -19,7 +19,8 @@ import (
 
 const (
 	defaultWidth, defaultHeight = 1540, 970 // the size the interface was drawn for
-	minWidth, minHeight         = 800, 560  // the smallest window the page is laid out for
+	minWidth, minHeight         = 800, 560  // the smallest window where the display has room for others beside it
+	leastWidth, leastHeight     = 540, 480  // the smallest one the page is of use in
 
 	// Windows draws a window up to 8 pixels narrower than it says it is: the rest of its frame is an
 	// invisible strip for the mouse on the left, the right and the bottom. A window snapped to half
@@ -114,10 +115,13 @@ type WindowPlan struct {
 	Restored   bool   // the remembered position was used
 }
 
-// minimumOn is the smallest size the window may be dragged to on a display: never more than its work
-// area, or the window could not be made to fit there at all.
+// minimumOn is the smallest size the window may be given on a display: never more than its work area,
+// or it could not be made to fit there at all, and no more than Windows gives a window it snaps to a
+// half, a third or a quarter of the screen, as far as the page is of use in that. A window that may
+// not get as narrow as its place keeps its left edge there and hangs over the right one, and on a
+// 1280 wide screen that took the minimize, maximize and close buttons off it.
 func minimumOn(work Rect) (width, height int) {
-	return min(minWidth, work.Width), min(minHeight, work.Height)
+	return min(minWidth, work.Width, max(leastWidth, work.Width/3)), min(minHeight, work.Height, max(leastHeight, work.Height/2))
 }
 
 // displayFor is the display the remembered bounds are on (the one they overlap most, by enough to

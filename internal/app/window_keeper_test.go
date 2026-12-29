@@ -156,7 +156,7 @@ func TestTheWindowOverItsLife(t *testing.T) {
 	}
 	at := func(b Rect) WindowState { return WindowState{Version: 1, Bounds: b} }
 	maximisedAt := func(b Rect) WindowState { return WindowState{Version: 1, Bounds: b, Maximised: true} }
-	usual := [2]int{800, 560}
+	onLaptop, onMonitor := [2]int{540, 480}, [2]int{640, 516}
 	tiny := Display{ID: "tiny", Work: Rect{0, 0, 911, 464}, Scale: 1.5, Primary: true}
 
 	cases := []struct {
@@ -167,66 +167,66 @@ func TestTheWindowOverItsLife(t *testing.T) {
 		steps    []step
 	}{
 		{"first start on a small screen, restored, then closed", []Display{small}, nil,
-			step{bounds: Rect{64, 33, 1152, 605}, min: usual, file: maximisedAt(Rect{64, 33, 1152, 605})},
+			step{bounds: Rect{64, 33, 1152, 605}, min: onLaptop, file: maximisedAt(Rect{64, 33, 1152, 605})},
 			[]step{
-				{do: set(func(w *madeUpWindow) { w.maximised = false }), bounds: Rect{64, 33, 1152, 605}, min: usual, file: at(Rect{64, 33, 1152, 605})},
-				{do: func(w *madeUpWindow) { w.keeper.closing(); w.gone = true }, bounds: Rect{64, 33, 1152, 605}, min: usual, file: at(Rect{64, 33, 1152, 605})},
+				{do: set(func(w *madeUpWindow) { w.maximised = false }), bounds: Rect{64, 33, 1152, 605}, min: onLaptop, file: at(Rect{64, 33, 1152, 605})},
+				{do: func(w *madeUpWindow) { w.keeper.closing(); w.gone = true }, bounds: Rect{64, 33, 1152, 605}, min: onLaptop, file: at(Rect{64, 33, 1152, 605})},
 			}},
 		{"a move is remembered half a second after it ended", oneDisplay(1920, 1032), nil,
-			step{bounds: Rect{190, 31, 1540, 970}, min: usual, file: at(Rect{190, 31, 1540, 970})},
+			step{bounds: Rect{190, 31, 1540, 970}, min: onMonitor, file: at(Rect{190, 31, 1540, 970})},
 			[]step{
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{10, 10, 1200, 800}) }, wait: 400 * time.Millisecond, bounds: Rect{10, 10, 1200, 800}, min: usual, file: at(Rect{190, 31, 1540, 970})},
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{20, 20, 1200, 800}) }, wait: 400 * time.Millisecond, bounds: Rect{20, 20, 1200, 800}, min: usual, file: at(Rect{190, 31, 1540, 970})},
-				{do: func(w *madeUpWindow) {}, wait: 100 * time.Millisecond, bounds: Rect{20, 20, 1200, 800}, min: usual, file: at(Rect{20, 20, 1200, 800})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{10, 10, 1200, 800}) }, wait: 400 * time.Millisecond, bounds: Rect{10, 10, 1200, 800}, min: onMonitor, file: at(Rect{190, 31, 1540, 970})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{20, 20, 1200, 800}) }, wait: 400 * time.Millisecond, bounds: Rect{20, 20, 1200, 800}, min: onMonitor, file: at(Rect{190, 31, 1540, 970})},
+				{do: func(w *madeUpWindow) {}, wait: 100 * time.Millisecond, bounds: Rect{20, 20, 1200, 800}, min: onMonitor, file: at(Rect{20, 20, 1200, 800})},
 			}},
 		{"moved from the monitor to the laptop, which it is too large for", laptopAndMonitor, &WindowState{Version: 1, Bounds: Rect{1400, -300, 1540, 970}},
-			step{bounds: Rect{1400, -300, 1540, 970}, min: usual, file: at(Rect{1400, -300, 1540, 970})},
+			step{bounds: Rect{1400, -300, 1540, 970}, min: onMonitor, file: at(Rect{1400, -300, 1540, 970})},
 			[]step{
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{-200, 40, 1540, 970}) }, wait: 600 * time.Millisecond, bounds: Rect{-200, 40, 1540, 970}, min: usual, file: at(Rect{-200, 40, 1540, 970})},
-				{do: func(w *madeUpWindow) {}, bounds: Rect{0, 0, 1280, 672}, min: usual, file: at(Rect{0, 0, 1280, 672})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{-200, 40, 1540, 970}) }, wait: 600 * time.Millisecond, bounds: Rect{-200, 40, 1540, 970}, min: onMonitor, file: at(Rect{-200, 40, 1540, 970})},
+				{do: func(w *madeUpWindow) {}, bounds: Rect{0, 0, 1280, 672}, min: onLaptop, file: at(Rect{0, 0, 1280, 672})},
 				// There by now, so hanging over the edge is the user's own choice.
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{700, 300, 900, 600}) }, bounds: Rect{700, 300, 900, 600}, min: usual, file: at(Rect{700, 300, 900, 600})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{700, 300, 900, 600}) }, bounds: Rect{700, 300, 900, 600}, min: onLaptop, file: at(Rect{700, 300, 900, 600})},
 			}},
 		{"moved to a display it fits: only the minimum changes", []Display{tiny, {ID: "monitor", Work: Rect{911, 0, 1920, 1032}, Scale: 1}}, &WindowState{Version: 1, Bounds: Rect{1000, 60, 900, 600}},
-			step{bounds: Rect{1000, 60, 900, 600}, min: usual, file: at(Rect{1000, 60, 900, 600})},
+			step{bounds: Rect{1000, 60, 900, 600}, min: onMonitor, file: at(Rect{1000, 60, 900, 600})},
 			[]step{
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{0, 0, 900, 464}) }, bounds: Rect{0, 0, 900, 464}, min: [2]int{800, 464}, file: at(Rect{0, 0, 900, 464})},
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{1000, 60, 900, 464}) }, bounds: Rect{1000, 60, 900, 560}, min: usual, file: at(Rect{1000, 60, 900, 560})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{0, 0, 900, 464}) }, bounds: Rect{0, 0, 900, 464}, min: [2]int{540, 464}, file: at(Rect{0, 0, 900, 464})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{1000, 60, 900, 464}) }, bounds: Rect{1000, 60, 900, 516}, min: onMonitor, file: at(Rect{1000, 60, 900, 516})},
 			}},
 		{"dropped after a long hold: left alone while it is dragged", laptopAndMonitor, &WindowState{Version: 1, Bounds: Rect{1400, -300, 1540, 970}},
-			step{bounds: Rect{1400, -300, 1540, 970}, min: usual, file: at(Rect{1400, -300, 1540, 970})},
+			step{bounds: Rect{1400, -300, 1540, 970}, min: onMonitor, file: at(Rect{1400, -300, 1540, 970})},
 			[]step{
-				{do: func(w *madeUpWindow) { w.dragged = true; w.moveTo(Rect{-200, 40, 1540, 970}) }, bounds: Rect{-200, 40, 1540, 970}, min: usual, file: at(Rect{-200, 40, 1540, 970})},
-				{do: func(w *madeUpWindow) { w.dragged = false }, bounds: Rect{0, 0, 1280, 672}, min: usual, file: at(Rect{0, 0, 1280, 672})},
+				{do: func(w *madeUpWindow) { w.dragged = true; w.moveTo(Rect{-200, 40, 1540, 970}) }, bounds: Rect{-200, 40, 1540, 970}, min: onMonitor, file: at(Rect{-200, 40, 1540, 970})},
+				{do: func(w *madeUpWindow) { w.dragged = false }, bounds: Rect{0, 0, 1280, 672}, min: onLaptop, file: at(Rect{0, 0, 1280, 672})},
 			}},
 		{"moved to the laptop maximised, then restored there", laptopAndMonitor, &WindowState{Version: 1, Bounds: Rect{1400, -300, 1540, 970}, Maximised: true},
-			step{bounds: Rect{1400, -300, 1540, 970}, min: usual, file: maximisedAt(Rect{1400, -300, 1540, 970})},
+			step{bounds: Rect{1400, -300, 1540, 970}, min: onMonitor, file: maximisedAt(Rect{1400, -300, 1540, 970})},
 			[]step{
-				{do: set(func(w *madeUpWindow) { w.bounds = Rect{-130, -149, 1540, 970} }), bounds: Rect{-130, -149, 1540, 970}, min: usual, file: maximisedAt(Rect{-8, -8, 1296, 688})},
-				{do: set(func(w *madeUpWindow) { w.maximised = false }), bounds: Rect{0, 0, 1280, 672}, min: usual, file: at(Rect{0, 0, 1280, 672})},
+				{do: set(func(w *madeUpWindow) { w.bounds = Rect{-130, -149, 1540, 970} }), bounds: Rect{-130, -149, 1540, 970}, min: onMonitor, file: maximisedAt(Rect{-8, -8, 1296, 688})},
+				{do: set(func(w *madeUpWindow) { w.maximised = false }), bounds: Rect{0, 0, 1280, 672}, min: onLaptop, file: at(Rect{0, 0, 1280, 672})},
 			}},
 		{"the scale of its screen goes up", oneDisplay(1920, 1032), &WindowState{Version: 1, Bounds: Rect{190, 31, 1540, 970}},
-			step{bounds: Rect{190, 31, 1540, 970}, min: usual, file: at(Rect{190, 31, 1540, 970})},
+			step{bounds: Rect{190, 31, 1540, 970}, min: onMonitor, file: at(Rect{190, 31, 1540, 970})},
 			[]step{
 				{do: set(func(w *madeUpWindow) {
 					w.displays = []Display{{ID: "main", Work: Rect{0, 0, 1280, 672}, Scale: 1.5, Primary: true}}
 					w.bounds = Rect{126, 20, 1540, 970}
-				}), bounds: Rect{0, 0, 1280, 672}, min: usual, file: at(Rect{0, 0, 1280, 672})},
+				}), bounds: Rect{0, 0, 1280, 672}, min: onLaptop, file: at(Rect{0, 0, 1280, 672})},
 			}},
 		{"the monitor is unplugged while Rubban is closed, and back the next time", []Display{small}, &WindowState{Version: 1, Bounds: Rect{1400, -300, 1540, 970}},
-			step{bounds: Rect{0, 0, 1280, 672}, min: usual, file: at(Rect{1400, -300, 1540, 970})},
+			step{bounds: Rect{0, 0, 1280, 672}, min: onLaptop, file: at(Rect{1400, -300, 1540, 970})},
 			[]step{
-				{do: func(w *madeUpWindow) { w.keeper.closing(); w.gone = true }, bounds: Rect{0, 0, 1280, 672}, min: usual, file: at(Rect{1400, -300, 1540, 970})},
+				{do: func(w *madeUpWindow) { w.keeper.closing(); w.gone = true }, bounds: Rect{0, 0, 1280, 672}, min: onLaptop, file: at(Rect{1400, -300, 1540, 970})},
 			}},
 		{"closed right after a move, minimised", oneDisplay(1920, 1032), &WindowState{Version: 1, Bounds: Rect{100, 60, 1400, 900}},
-			step{bounds: Rect{100, 60, 1400, 900}, min: usual, file: at(Rect{100, 60, 1400, 900})},
+			step{bounds: Rect{100, 60, 1400, 900}, min: onMonitor, file: at(Rect{100, 60, 1400, 900})},
 			[]step{
-				{do: func(w *madeUpWindow) { w.moveTo(Rect{200, 80, 1300, 800}) }, wait: 600 * time.Millisecond, bounds: Rect{200, 80, 1300, 800}, min: usual, file: at(Rect{200, 80, 1300, 800})},
-				{do: set(func(w *madeUpWindow) { w.minimised = true }), wait: time.Millisecond, bounds: Rect{200, 80, 1300, 800}, min: usual, file: at(Rect{200, 80, 1300, 800})},
-				{do: func(w *madeUpWindow) { w.keeper.closing(); w.gone = true }, bounds: Rect{200, 80, 1300, 800}, min: usual, file: at(Rect{200, 80, 1300, 800})},
+				{do: func(w *madeUpWindow) { w.moveTo(Rect{200, 80, 1300, 800}) }, wait: 600 * time.Millisecond, bounds: Rect{200, 80, 1300, 800}, min: onMonitor, file: at(Rect{200, 80, 1300, 800})},
+				{do: set(func(w *madeUpWindow) { w.minimised = true }), wait: time.Millisecond, bounds: Rect{200, 80, 1300, 800}, min: onMonitor, file: at(Rect{200, 80, 1300, 800})},
+				{do: func(w *madeUpWindow) { w.keeper.closing(); w.gone = true }, bounds: Rect{200, 80, 1300, 800}, min: onMonitor, file: at(Rect{200, 80, 1300, 800})},
 			}},
 		{"on the monitor from the start", laptopAndMonitor, &WindowState{Version: 1, Bounds: Rect{1300, -340, 1700, 1000}},
-			step{bounds: Rect{1300, -340, 1700, 1000}, min: usual, file: at(Rect{1300, -340, 1700, 1000})}, nil},
+			step{bounds: Rect{1300, -340, 1700, 1000}, min: onMonitor, file: at(Rect{1300, -340, 1700, 1000})}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -309,7 +309,7 @@ func TestOnMacOSTheWindowIsPlannedAgainOnceItExists(t *testing.T) {
 	window.keeper = newWindowKeeper(window, plan, func(s WindowState) error { return WriteWindowState(dir, s) })
 	window.keeper.after = clock.after
 	window.keeper.start(plan, nil, "darwin", false)
-	if want := (Rect{75, 81, 1361, 787}); window.bounds != want || !window.maximised || window.minWidth != 800 || window.minHeight != 560 {
+	if want := (Rect{75, 81, 1361, 787}); window.bounds != want || !window.maximised || window.minWidth != 540 || window.minHeight != 480 {
 		t.Fatalf("the window is at %+v (maximised %v, minimum %dx%d), want %+v and maximised", window.bounds, window.maximised, window.minWidth, window.minHeight, want)
 	}
 	if !slices.Equal(window.told, []string{"moved", "maximised"}) {
@@ -333,7 +333,7 @@ func TestTheSmokeTestReadsWindowJSONAndNeverWritesOrShows(t *testing.T) {
 		t.Error("maximising shows a hidden window")
 	}
 	report, screen, problem := window.keeper.report()
-	if problem != "" || report["insideWorkArea"] != true || report["bounds"] != (Rect{0, 0, 1024, 720}) || report["maximised"] != false || report["minWidth"] != 800 || report["minHeight"] != 560 {
+	if problem != "" || report["insideWorkArea"] != true || report["bounds"] != (Rect{0, 0, 1024, 720}) || report["maximised"] != false || report["minWidth"] != 540 || report["minHeight"] != 480 {
 		t.Errorf("report %v, problem %q", report, problem)
 	}
 	if screen["scale"] != 1.0 || screen["workArea"] != (Rect{0, 0, 1024, 720}) {
