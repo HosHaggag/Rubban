@@ -51,6 +51,9 @@ import (
 //     page is given, and fills the form, so credentials never appear in an address;
 //   - request paths are forwarded byte for byte (RabbitMQ encodes the default vhost as %2F);
 //   - the Host header must name this proxy, which blocks DNS-rebinding pages.
+//
+// All of this holds on the proxy's port only. The tunnel behind it is a kubectl port-forward with a
+// port of its own on 127.0.0.1, which checks nothing: whoever finds it goes past every rule above.
 
 const embedBridgePath = "/__rubban/bridge.js"
 
