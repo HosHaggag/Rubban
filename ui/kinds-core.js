@@ -49,6 +49,14 @@ export function nodeCondition(item) {
   parts.push(...nodeTroubles(item));
   return [parts.join(', '), ready?.status !== 'True' ? 'bad' : parts.length > 1 ? 'warn' : 'good'];
 }
+// A Job's status in a word and a tone, the same in its list and its details.
+export function jobStatus(item) {
+  const is = type => (item.status?.conditions || []).some(c => c.type === type && c.status === 'True');
+  if (is('Complete')) return ['Complete', 'good'];
+  if (is('Failed')) return ['Failed', 'bad'];
+  if (item.spec?.suspend) return ['Suspended', 'warn'];
+  return item.status?.active ? ['Running', 'info'] : ['Pending', 'warn'];
+}
 // Condition types that are a problem when True (MemoryPressure, LowConfidence, …); the others are one when False.
 export const badWhenTrue = type => /Pressure|Unavailable|Failed|Stalled|ReplicaFailure|ScalingLimited|LowConfidence|NoPodsMatched|Degraded|Terminating/.test(type);
 const LACKING = { ScalingActive: 'Not scaling', AbleToScale: 'Cannot scale', RecommendationProvided: 'No recommendation' };

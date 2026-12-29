@@ -3,7 +3,7 @@
 import { el, badge, age, statusOf, liveKey, liveStamp, state, link, hooks } from './kit.js';
 import { parseQuantity, parseCPU, parseMemory, formatCPU, formatBytes, formatPercent, podResources, matchesSelector, selectorText, formatDuration, jsonPath, eventLastSeen } from './format.js';
 export { jsonPath };
-import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, conditionMarks, badWhenTrue } from './kinds-core.js';
+import { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, jobStatus, conditionMarks, badWhenTrue } from './kinds-core.js';
 export { CORE_KINDS, resourceForKindIn, kindOf, controllerOf, podRestarts, podReady, containerState, nodeRoles, isControlPlane, nodeCondition, hpaMetrics, badWhenTrue };
 import { indexPods } from './usage.js';
 import { workloadState, replicaCounts } from './health.js';
@@ -158,6 +158,14 @@ function podColumns(ctx) {
 const desiredOf = item => item.spec?.replicas ?? 1;
 // Workload state in words ("Healthy", "Rolling out", "Unavailable") with ready/desired, sorted worst first.
 const STATE_RANK = { bad: 0, warn: 1, '': 2, good: 3 };
+// The word and tone at the top of an object's details: what its row in the list says. A Deployment stays
+// Available, which reads as Ready, while its old pods serve and its new rollout is stuck.
+export function detailStatus(item) {
+  if (item.kind === 'Job' && !item.metadata?.deletionTimestamp) return jobStatus(item);
+  if (!['Deployment', 'StatefulSet', 'DaemonSet'].includes(item.kind)) return statusOf(item);
+  const { label, tone } = workloadState(CORE_KINDS[item.kind], item);
+  return [label, tone];
+}
 const workloadStateColumn = resource => ({ id: 'state', title: 'Status', render: item => { const value = workloadState(resource, item); return el('span', { class: `state-pill ${value.tone || 'neutral'}`, title: value.detail || '' }, el('i'), value.label); }, sort: item => STATE_RANK[workloadState(resource, item).tone] ?? 2 });
 function replicaColumns(kind) {
   const resource = kind === 'DaemonSet' ? 'daemonsets' : kind === 'StatefulSet' ? 'statefulsets' : 'deployments';
@@ -188,7 +196,7 @@ const jobColumns = ctx => [nameColumn, namespaceColumn,
   { id: 'completions', title: 'Completions', render: item => `${item.status?.succeeded || 0}/${item.spec?.completions ?? 1}`, sort: item => item.status?.succeeded || 0 },
   { id: 'duration', title: 'Duration', render: item => { const ms = jobDuration(item); return Number.isFinite(ms) ? formatDuration(ms) : '—'; }, sort: jobDuration },
   controlledByColumn, ...aggregateUsageColumns(ctx), ageColumn,
-  { id: 'status', title: 'Status', render: item => conditionTrue(item, 'Complete') ? badge('Complete', 'good') : conditionTrue(item, 'Failed') ? badge('Failed', 'bad') : item.spec?.suspend ? badge('Suspended', 'warn') : item.status?.active ? badge('Running', 'info') : badge('Pending', 'warn'), sort: item => conditionTrue(item, 'Complete') ? 2 : conditionTrue(item, 'Failed') ? 0 : 1 }];
+  { id: 'status', title: 'Status', render: item => badge(...jobStatus(item)), sort: item => conditionTrue(item, 'Complete') ? 2 : conditionTrue(item, 'Failed') ? 0 : 1 }];
 export function cronNext(item) { return nextRunOf(item); }
 const cronJobColumns = () => [nameColumn, namespaceColumn,
   { id: 'schedule', title: 'Schedule', class: 'mono-cell', render: item => item.spec?.schedule || '—', sort: item => item.spec?.schedule },

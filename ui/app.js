@@ -46,7 +46,7 @@ import { setupSidebar } from './small.js';
 import { setupUpdates, updatesPanel } from './updates.js';
 import { formatCPU, formatBytes, formatPercent, parseCPU, parseMemory, eventLastSeen } from './format.js';
 import { lineChart, meter } from './charts.js';
-import { kindColumns, pageContext, needsPods, usesUsage, podScopeFor, searchTextFor, eventColumns, eventTime, involved, usageCell, controllerOf, resourceForKind, isControlPlane, nodeCondition } from './kinds.js';
+import { kindColumns, pageContext, needsPods, usesUsage, podScopeFor, searchTextFor, eventColumns, eventTime, involved, usageCell, controllerOf, resourceForKind, isControlPlane, nodeCondition, detailStatus } from './kinds.js';
 import { rowMenu, bulkActions, logsFor, openExternal as openExternalLink } from './ops.js';
 import { kindOverview, kindMetrics, detailActions, metricsView } from './details.js';
 import { openLogs, openTerminal, setupDock, toggleDock, localShellTarget } from './dock.js';
@@ -1660,7 +1660,7 @@ function drawerBack() {
 }
 function overviewContent(selected) {
   const item = selected.item;
-  const [statusText, statusLevel] = statusOf(item);
+  const [statusText, statusLevel] = detailStatus(item);
   return el('div', {}, el('div', { class: 'drawer-status' }, statusText !== '—' ? badge(statusText, statusLevel) : null, item.metadata?.creationTimestamp ? el('span', { class: 'muted', text: `created ${age(item.metadata.creationTimestamp)} ago` }) : ''), diagnosisCard(selected), isArgoApplication(item) ? argoDetails(selected) : null, kindOverview(selected));
 }
 function resourceDetails(selected) {
