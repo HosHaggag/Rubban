@@ -110,6 +110,8 @@ type fwdState struct {
 	// request waits for it (tests).
 	consolePause func(failures int) time.Duration
 	consoleWait  time.Duration
+	// tunnelAnswer replaces the time a new console tunnel has to answer (tests).
+	tunnelAnswer time.Duration
 
 	persistMu sync.Mutex // serialises writes of forwards.json; taken before mu
 }
@@ -735,7 +737,12 @@ func (s *fwdState) statusOf(f *portForward) string {
 // ready returns a ready forward for the target: an existing live one (but never avoid), or a new
 // kubectl started now.
 func (s *fwdState) ready(ctx context.Context, spec Spec, avoid *portForward) (*portForward, error) {
-	f, err := s.startOrReuse(spec, 0, false, true, avoid)
+	return s.readyTunnel(ctx, spec, true, avoid)
+}
+
+// readyTunnel is ready; without reuse it is always a kubectl of its own.
+func (s *fwdState) readyTunnel(ctx context.Context, spec Spec, reuse bool, avoid *portForward) (*portForward, error) {
+	f, err := s.startOrReuse(spec, 0, false, reuse, avoid)
 	if err != nil {
 		return nil, err
 	}

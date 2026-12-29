@@ -230,8 +230,10 @@ type embedProxyOptions struct {
 	// responseTimeout bounds the wait for the console's response headers (default 30 s). A stream
 	// of the port forward can stall without closing; a request on it would otherwise wait forever.
 	responseTimeout time.Duration
-	// probeTimeout bounds the question whether the console answers at all (default 5 s).
+	// probeTimeout bounds the question whether the console answers at all (default 4 s), and slow is
+	// how long a request may go without an answer before that is asked (default 4 s).
 	probeTimeout time.Duration
+	slow         time.Duration
 	// credentials, when set, enables /__rubban/login for the page's bridge; login is the form the
 	// bridge fills with them, and pageScript what else it does there (ConsoleSpec).
 	credentials func(ctx context.Context) (any, error)
@@ -258,6 +260,9 @@ type embedProxy struct {
 	transport  *http.Transport
 	lostAt     atomic.Int64 // when the tunnel last failed a request (Unix milliseconds), 0 for never
 
+	askMu  sync.Mutex
+	asking map[int]*tunnelQuestion
+
 	loadsMu sync.Mutex
 	loaded  string // the address the console's page was last loaded at, and when, for its loops
 	loads   []time.Time
@@ -275,7 +280,10 @@ func newEmbedProxy(opts embedProxyOptions) (*embedProxy, error) {
 		opts.responseTimeout = 30 * time.Second
 	}
 	if opts.probeTimeout <= 0 {
-		opts.probeTimeout = 5 * time.Second
+		opts.probeTimeout = 4 * time.Second
+	}
+	if opts.slow <= 0 {
+		opts.slow = 4 * time.Second
 	}
 	p := &embedProxy{opts: opts}
 	if opts.credentials != nil {
@@ -555,8 +563,10 @@ func (p *embedProxy) loop(address string) bool {
 
 // forward sends the request upstream with its path untouched. A request without a body is sent once
 // more, over a fresh connection to whatever target names by then, when nothing answered at all: a
-// kept-alive socket the console closed just now, or a forward that died. When it only took too long,
-// the console is asked for anything at all first: a tunnel that answers nothing is replaced.
+// kept-alive socket the console closed just now, or a forward that died. When the answer is slow or the
+// request is cut off, the console is asked for anything at all: a tunnel that answers nothing is
+// replaced, and the request goes through the new one. kubectl cuts a request off itself after 30
+// seconds on such a tunnel and goes on running, so neither its exit nor a timeout here would tell.
 func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 	idempotent := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if !strings.HasPrefix(r.RequestURI, "/") {
@@ -591,29 +601,41 @@ func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 			Header: header,
 			Proto:  "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 		}
-		out = out.WithContext(r.Context())
+		attemptCtx, giveUp := context.WithCancel(r.Context())
+		out = out.WithContext(attemptCtx)
 		if idempotent {
 			out.Body = http.NoBody
 		} else {
 			out.Body = r.Body
 			out.ContentLength = r.ContentLength
 		}
+		var answered atomic.Bool
+		watch := time.AfterFunc(p.opts.slow, func() {
+			if p.dead(port) && !answered.Load() {
+				giveUp()
+			}
+		})
 		resp, err := p.transport.RoundTrip(out)
+		answered.Store(true)
+		watch.Stop()
 		if err == nil {
 			p.respond(w, r, resp)
+			giveUp()
 			return
 		}
+		given := attemptCtx.Err() != nil && r.Context().Err() == nil
+		giveUp()
 		ctx := r.Context()
-		var late net.Error
-		if p.opts.stalled != nil && ctx.Err() == nil && errors.As(err, &late) && late.Timeout() && p.probe(ctx, port) != nil {
-			p.opts.stalled(port)
+		if given {
+			err = errors.New("the tunnel took the request and gave no answer")
+		} else if ctx.Err() == nil && !dialFailed(err) {
+			p.dead(port)
 		}
 		if !idempotent || attempt > 0 || ctx.Err() != nil {
 			p.fail(w, r, err)
 			return
 		}
-		var dial *net.OpError
-		if errors.As(err, &dial) && dial.Op == "dial" {
+		if dialFailed(err) {
 			// Nobody listens there any more: the news that kubectl ended is a moment behind.
 			select {
 			case <-time.After(150 * time.Millisecond):
@@ -621,6 +643,46 @@ func (p *embedProxy) forward(w *embedWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func dialFailed(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// dead asks whether the tunnel on port answers at all and has it replaced when it does not. The
+// requests of a page that hang together share one question.
+func (p *embedProxy) dead(port int) bool {
+	if p.opts.stalled == nil {
+		return false
+	}
+	p.askMu.Lock()
+	q := p.asking[port]
+	if q == nil {
+		q = &tunnelQuestion{done: make(chan struct{})}
+		if p.asking == nil {
+			p.asking = map[int]*tunnelQuestion{}
+		}
+		p.asking[port] = q
+		p.askMu.Unlock()
+		if err := p.probe(context.Background(), port); err != nil && !dialFailed(err) {
+			q.dead = true
+			p.opts.stalled(port)
+		}
+		p.askMu.Lock()
+		delete(p.asking, port)
+		p.askMu.Unlock()
+		close(q.done)
+		return q.dead
+	}
+	p.askMu.Unlock()
+	<-q.done
+	return q.dead
+}
+
+type tunnelQuestion struct {
+	done chan struct{}
+	dead bool
 }
 
 func (p *embedProxy) respond(w *embedWriter, r *http.Request, resp *http.Response) {

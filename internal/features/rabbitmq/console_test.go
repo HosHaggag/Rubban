@@ -119,7 +119,9 @@ func TestEmbeddedConsoleOutlivesItsPortForward(t *testing.T) {
 	hits := 0
 	mgmt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		hits++
+		if r.Method != http.MethodHead { // the question whether the tunnel answers
+			hits++
+		}
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))

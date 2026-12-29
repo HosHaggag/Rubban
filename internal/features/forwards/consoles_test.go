@@ -376,55 +376,145 @@ func TestClosingAConsoleStopsItsTunnel(t *testing.T) {
 	})
 }
 
-// A tunnel whose streams stall takes requests and answers none. The console is asked for anything at
-// all, and when that gets no answer either the tunnel is replaced and the request answered.
-func TestAConsoleReplacesAStalledTunnel(t *testing.T) {
-	f, spawner := fwdFixture(t, nil)
-	s := stateOf(f.B)
-	s.consolePause = func(int) time.Duration { return 0 }
-	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
-	t.Cleanup(stalled.Close)
-	good := consoleUpstream(t)
-	opened := consoleOpened(t, f, spawner, embedPortOf(t, stalled.URL))
-	s.mu.Lock()
-	proxy := s.consoles[0].embed
-	s.mu.Unlock()
-	proxy.transport.ResponseHeaderTimeout, proxy.opts.probeTimeout = 100*time.Millisecond, 100*time.Millisecond
-
-	answers := make(chan string, 2)
-	for range 2 {
-		go func() { _, body := embedTestGet(t, opened.Origin+"/api/overview", nil); answers <- body }()
-	}
-	fwdWaitFor(t, "another kubectl", func() bool { return spawner.count() == 2 })
-	if !spawner.child(0).wasKilled() {
-		t.Fatal("the stalled kubectl still runs")
-	}
-	spawner.child(1).up(good)
-	for range 2 {
-		if body := <-answers; body != "GET /api/overview" {
-			t.Fatalf("answered %q", body)
+// stallingUpstream is a console behind a tunnel that can go bad: hang takes a request and answers
+// nothing, cut ends it without an answer, as kubectl does after 30 seconds while it goes on running.
+func stallingUpstream(t *testing.T) (port int, mode *atomic.Value) {
+	t.Helper()
+	mode = &atomic.Value{}
+	mode.Store("")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case "hang":
+			<-r.Context().Done()
+		case "cut":
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			_ = conn.Close()
+		default:
+			_, _ = w.Write([]byte("bad tunnel, while it was good"))
 		}
-	}
-	if spawner.count() != 2 {
-		t.Fatalf("%d kubectl runs", spawner.count())
+	}))
+	t.Cleanup(srv.Close)
+	return embedPortOf(t, srv.URL), mode
+}
+
+func quickQuestions(s *fwdState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	proxy := s.consoles[len(s.consoles)-1].embed
+	proxy.opts.slow, proxy.opts.probeTimeout = 100*time.Millisecond, 100*time.Millisecond
+}
+
+// A tunnel that goes bad takes requests and answers none, or cuts them off, while its kubectl runs on.
+// The console is asked for anything at all, and when that gets no answer either the tunnel is
+// replaced and the request answered through the new one.
+func TestAConsoleReplacesATunnelThatHangsOrCutsRequestsOff(t *testing.T) {
+	for _, how := range []string{"hang", "cut"} {
+		f, spawner := fwdFixture(t, nil)
+		s := stateOf(f.B)
+		s.consolePause = func(int) time.Duration { return 0 }
+		bad, mode := stallingUpstream(t)
+		good := consoleUpstream(t)
+		opened := consoleOpened(t, f, spawner, bad)
+		quickQuestions(s)
+		mode.Store(how)
+
+		answers := make(chan string, 2)
+		for range 2 {
+			go func() { _, body := embedTestGet(t, opened.Origin+"/api/overview", nil); answers <- body }()
+		}
+		fwdWaitFor(t, how+": another kubectl", func() bool { return spawner.count() == 2 })
+		if !spawner.child(0).wasKilled() {
+			t.Fatalf("%s: the bad kubectl still runs", how)
+		}
+		spawner.child(1).up(good)
+		for range 2 {
+			if body := <-answers; body != "GET /api/overview" {
+				t.Fatalf("%s: answered %q", how, body)
+			}
+		}
+		if spawner.count() != 2 {
+			t.Fatalf("%s: %d kubectl runs", how, spawner.count())
+		}
 	}
 
 	// The user's own forward is not Rubban's to replace: the console gets one beside it.
 	g, spawner := fwdFixture(t, nil)
 	id := g.Post("/api/forwards", map[string]any{"context": "dev", "namespace": "mq", "resource": "services", "name": "orders", "localPort": 0, "remotePort": 15672}).Value["id"].(string)
-	spawner.child(0).up(embedPortOf(t, stalled.URL))
+	bad, mode := stallingUpstream(t)
+	spawner.child(0).up(bad)
 	mine := <-consoleOpen(g, context.Background(), consoleTestSpec)
-	s = stateOf(g.B)
-	s.mu.Lock()
-	proxy = s.consoles[0].embed
-	s.mu.Unlock()
-	proxy.transport.ResponseHeaderTimeout, proxy.opts.probeTimeout = 100*time.Millisecond, 100*time.Millisecond
+	quickQuestions(stateOf(g.B))
+	mode.Store("hang")
+	answers := make(chan string, 1)
 	go func() { _, body := embedTestGet(t, mine.Origin+"/api/overview", nil); answers <- body }()
 	fwdWaitFor(t, "the console's own kubectl", func() bool { return spawner.count() == 2 })
-	spawner.child(1).up(good)
+	spawner.child(1).up(consoleUpstream(t))
 	if body := <-answers; body != "GET /api/overview" || spawner.child(0).wasKilled() || fwdItem(t, g, id)["status"] != "ready" {
 		t.Fatalf("answered %q, the user's kubectl killed: %v", body, spawner.child(0).wasKilled())
 	}
+}
+
+// A request that only takes long, on a tunnel that answers others, is left to finish.
+func TestASlowRequestOnAGoodTunnelIsLeftToFinish(t *testing.T) {
+	f, spawner := fwdFixture(t, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			time.Sleep(500 * time.Millisecond)
+		}
+		_, _ = w.Write([]byte("at last"))
+	}))
+	t.Cleanup(srv.Close)
+	opened := consoleOpened(t, f, spawner, embedPortOf(t, srv.URL))
+	quickQuestions(stateOf(f.B))
+	if _, body := embedTestGet(t, opened.Origin+"/api/queues", nil); body != "at last" || spawner.count() != 1 {
+		t.Fatalf("answered %q after %d kubectl runs", body, spawner.count())
+	}
+}
+
+// "Forwarding from" says that kubectl listens, not that the pod can be reached: the first tunnel that
+// brings an answer is the console's, and the silent ones go.
+func TestAConsoleOpensOnATunnelThatAnswers(t *testing.T) {
+	f, spawner := fwdFixture(t, nil)
+	s := stateOf(f.B)
+	s.tunnelAnswer = 50 * time.Millisecond
+	bad, mode := stallingUpstream(t)
+	mode.Store("hang")
+	opening := consoleOpen(f, context.Background(), consoleTestSpec)
+	fwdWaitFor(t, "a kubectl", func() bool { return spawner.count() == 1 })
+	spawner.child(0).up(bad)
+	fwdWaitFor(t, "a rival", func() bool { return spawner.count() == 2 })
+	spawner.child(1).up(consoleUpstream(t))
+	opened := <-opening
+	if opened.err != nil {
+		t.Fatal(opened.err)
+	}
+	if _, body := embedTestGet(t, opened.Origin+"/api/overview", nil); body != "GET /api/overview" {
+		t.Fatalf("answered %q", body)
+	}
+	fwdWaitFor(t, "the silent tunnel to go", func() bool {
+		return spawner.child(0).wasKilled() && len(f.Get("/api/forwards").Value["items"].([]any)) == 1
+	})
+	if spawner.child(1).wasKilled() {
+		t.Fatal("the good tunnel went too")
+	}
+}
+
+// A console that is only starting answers on no tunnel: it opens all the same, on one of them, and its
+// page says what it waits for.
+func TestAConsoleOpensWhenNoTunnelAnswersYet(t *testing.T) {
+	f, spawner := fwdFixture(t, nil)
+	stateOf(f.B).tunnelAnswer = 20 * time.Millisecond
+	bad, mode := stallingUpstream(t)
+	mode.Store("cut")
+	opening := consoleOpen(f, context.Background(), consoleTestSpec)
+	for i := range tunnelRivals {
+		fwdWaitFor(t, "another try", func() bool { return spawner.count() == i+1 })
+		spawner.child(i).up(bad)
+	}
+	if opened := <-opening; opened.err != nil {
+		t.Fatal(opened.err)
+	}
+	fwdWaitFor(t, "one tunnel to be left", func() bool { return len(f.Get("/api/forwards").Value["items"].([]any)) == 1 })
 }
 
 func TestAConsoleThatCannotStartSaysWhyAndLeavesNothingBehind(t *testing.T) {

@@ -2,9 +2,11 @@ package forwards
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"reflect"
 	"slices"
 	"time"
@@ -27,7 +29,122 @@ const (
 	consoleIdle   = 15 * time.Minute // used within this time, a console gets its tunnel back unasked
 	consoleWait   = 10 * time.Second // the longest a request waits for the tunnel
 	consoleSteady = 10 * time.Second // a tunnel that dies sooner counts as a failed start
+
+	tunnelAnswer = 2500 * time.Millisecond // a new tunnel that is silent for this long gets a rival
+	tunnelRivals = 4                       // tunnels tried for one start
 )
+
+// answering starts a tunnel and returns the first one that brings an answer from the console.
+//
+// "Forwarding from" only says that kubectl listens. The API server reaches the pod through one of
+// several relays in the cluster and a port forward keeps the one it got for life, so where one relay
+// hangs (its node is overloaded) a tunnel is good or bad from the start: every request on a bad one is
+// cut off after half a minute, while the next tunnel answers at once. When none answers in time the
+// last one is returned: the console may be starting, and its page then says what it waits for.
+func (s *fwdState) answering(ctx context.Context, spec ConsoleSpec, avoid *portForward) (*portForward, error) {
+	type try struct {
+		f        *portForward
+		err      error
+		answered bool
+	}
+	silent := tunnelAnswer
+	if s.tunnelAnswer > 0 {
+		silent = s.tunnelAnswer
+	}
+	tries := make(chan try, tunnelRivals)
+	begin := func(first bool) {
+		// The first may be a forward that runs already; a rival has to be a tunnel of its own.
+		f, err := s.readyTunnel(ctx, spec.Spec, first, avoid)
+		if err != nil {
+			tries <- try{err: err}
+			return
+		}
+		tries <- try{f: f, answered: tunnelAnswers(ctx, f.localPort, spec.Scheme == "https", silent*tunnelRivals)}
+	}
+	go begin(true)
+	started, waiting := 1, 1
+	var silentOnes []*portForward
+	var last error
+	// A rival starts when the newest tunnel had its time to connect and to answer.
+	next := time.NewTimer(silent + 2*time.Second)
+	defer next.Stop()
+	finish := func(chosen *portForward) *portForward {
+		drop := func(f *portForward) {
+			if f == nil || f == chosen || f.keep {
+				return
+			}
+			s.mu.Lock()
+			used := slices.ContainsFunc(s.consoles, func(c *fwdConsole) bool { return c.forward == f })
+			s.mu.Unlock()
+			if !used { // stopping a forward closes its console
+				_ = s.stop(context.Background(), f.id)
+			}
+		}
+		for _, f := range silentOnes {
+			drop(f)
+		}
+		go func(left int) {
+			for ; left > 0; left-- {
+				drop((<-tries).f)
+			}
+		}(waiting)
+		return chosen
+	}
+	for {
+		select {
+		case t := <-tries:
+			waiting--
+			switch {
+			case t.answered:
+				return finish(t.f), nil
+			case t.f != nil:
+				silentOnes = append(silentOnes, t.f)
+			default:
+				last = t.err
+			}
+			if waiting > 0 {
+				continue
+			}
+			if n := len(silentOnes); n > 0 && started >= tunnelRivals {
+				chosen := silentOnes[n-1]
+				return finish(chosen), nil
+			}
+			if len(silentOnes) == 0 {
+				return nil, last // kubectl itself did not start it: the caller's pause applies
+			}
+		case <-next.C:
+		}
+		if started < tunnelRivals {
+			started++
+			waiting++
+			go begin(false)
+			next.Reset(silent + time.Second)
+		}
+	}
+}
+
+// tunnelAnswers reports whether anything at all comes back through the tunnel. A port nobody listens
+// on is not silence (kubectl has just ended, and its exit is news of its own): that counts as yes.
+func tunnelAnswers(ctx context.Context, port int, useTLS bool, limit time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	scheme, transport := "http", &http.Transport{DisableKeepAlives: true}
+	if useTLS {
+		scheme = "https"
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // #nosec G402 -- as in newEmbedProxy
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fmt.Sprintf("%s://127.0.0.1:%d/", scheme, port), nil)
+	if err != nil {
+		return true
+	}
+	res, err := transport.RoundTrip(req)
+	if err != nil {
+		var op *net.OpError
+		return errors.As(err, &op) && op.Op == "dial" && ctx.Err() == nil
+	}
+	_ = res.Body.Close()
+	return true
+}
 
 // consolePause is the wait before the next start after n failed ones in a row.
 func consolePause(failures int) time.Duration {
@@ -158,7 +275,7 @@ func (s *fwdState) openConsole(ctx context.Context, server string, spec ConsoleS
 
 func (s *fwdState) runOpening(o *consoleOpening) {
 	defer close(o.done)
-	forward, err := s.ready(context.Background(), o.spec.Spec, nil)
+	forward, err := s.answering(context.Background(), o.spec, nil)
 	defer func() {
 		if o.console != nil {
 			s.rememberConsole(o.console)
@@ -301,7 +418,7 @@ func (s *fwdState) startTunnel(c *fwdConsole, start *consoleStart, pause time.Du
 	moved := err != nil
 	var next *portForward
 	if !moved {
-		next, err = s.ready(context.Background(), c.spec.Spec, avoid)
+		next, err = s.answering(context.Background(), c.spec, avoid)
 	}
 	s.mu.Lock()
 	c.start = nil
