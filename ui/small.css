@@ -19,7 +19,7 @@
   .dock-row>.dock-select{max-width:110px}
   .dock-row>.dock-search{flex:1 1 90px;width:90px;max-width:220px}
   .dock-row>.dock-search.narrow{flex:0 1 76px;width:76px}
-  .access-table td{white-space:normal}
+  .access-table td{white-space:normal;overflow-wrap:anywhere}
   /* An Argo CD error in a narrow column was one letter to a line: it is one line, cut at the end, whole in the tooltip. */
   main td .argo-problem{display:flex}
   main td .argo-message{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -33,6 +33,7 @@
   #app,#app.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}
   .sidebar{position:fixed;z-index:21;left:0;top:46px;bottom:0;width:248px;padding-top:10px;border-right-color:var(--line-strong);box-shadow:16px 0 40px var(--shadow-drawer)}
   .sidebar .brand{display:none}
+  .advisor-header{grid-template-columns:minmax(0,1fr)}
 }
 
 /* Lower than 620: the heading and the filters give their room to the list. */

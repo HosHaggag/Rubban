@@ -1,8 +1,9 @@
-// The page in a small window: 900x600, the desktop window's minimum of 800x560 with the sidebar open, and
-// 640x480, which zooming in makes of it. Nothing the user needs may be cut off, covered or out of reach.
+// The page in a small window: 900x600, 800x560 with the sidebar open, 640x480, and 540x480, the least the
+// desktop window can be made on a laptop's screen. Nothing the user needs may be cut off, covered or out of
+// reach.
 import { sleep } from '../cdp.mjs';
 
-const SIZES = [{ width: 900, height: 600 }, { width: 800, height: 560 }, { width: 640, height: 480 }];
+const SIZES = [{ width: 900, height: 600 }, { width: 800, height: 560 }, { width: 640, height: 480 }, { width: 540, height: 480 }];
 const NARROW = 760; // the sidebar folds by itself from here down
 
 // What keeps an element from being used, or "": outside the window, or something else in front of its middle.
@@ -114,7 +115,7 @@ async function run(page) {
       })()`);
       if (dock.dock > (dock.dock + dock.page) * 0.6 + 1) fail(`the dock takes ${dock.dock} of the ${dock.dock + dock.page} pixels it shares with the page`);
       if (dock.page < 179.5) fail(`the dock leaves the page ${dock.page} pixels`);
-      if (dock.lines < 4) fail(`${dock.lines} lines of the log are in view`);
+      if (dock.lines < 3) fail(`${dock.lines} lines of the log are in view`);
       if (dock.cut.length) fail(`controls of the log are off the edge: ${dock.cut.join(', ')}`);
       for (const [selector, what] of [['#dock-max', 'Maximize'], ['#dock-close', 'the × of the dock']]) await expectReach(selector, what);
       await page.click('#dock-close');

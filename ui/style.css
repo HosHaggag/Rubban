@@ -488,7 +488,7 @@ th.menu-col,td.menu-col{width:30px;padding:0 6px;text-align:right;position:stick
 th.menu-col{z-index:2}
 td.menu-col{background:var(--panel)}
 tr.selected-row td.menu-col{background:linear-gradient(var(--accent-soft) 0 0),var(--panel)}
-tr.tone-bad>td.menu-col{background:linear-gradient(color-mix(in srgb,var(--bad) 7%,transparent) 0 0),var(--panel)}
+tr.tone-bad>td.menu-col{background:color-mix(in srgb,var(--bad) 7%,var(--panel))}
 tr.clickable:hover td.menu-col{background:var(--hover)}
 .row-menu{background:transparent;border:0;color:var(--cell);padding:2px 7px;font-size:16px;line-height:1;border-radius:2px}
 .row-menu:hover{background:var(--line-strong);color:var(--strong)}
