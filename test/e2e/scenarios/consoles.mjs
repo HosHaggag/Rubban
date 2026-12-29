@@ -1,5 +1,7 @@
-// Embedded consoles against the stand-in for RabbitMQ's (internal/live/livetest/consoles): what a user
-// does around a console leaves it as it is, and what goes wrong behind it is put right in place.
+// Embedded consoles against the stand-ins of internal/live/livetest/consoles.go, for RabbitMQ's and for
+// one whose server signs in: what a user does around a console leaves it as it is, and what goes wrong
+// behind it is put right in place.
+import { readFileSync, writeFileSync } from 'node:fs';
 import { sleep } from '../cdp.mjs';
 import { drive } from '../drive.mjs';
 import { followFrames } from '../frames.mjs';
@@ -202,6 +204,52 @@ async function run(page, { url, apiUrl, stack }) {
     await pick(ORDERS);
   });
 
+  // The SeaweedFS admin (FormConsole of internal/live/livetest), drawn the way the add-ons draw theirs.
+  const files = { pod: 'seaweedfs/seaweedfs-admin-0:12535', user: 'files-admin', secret: `${apiUrl}/api/v1/namespaces/seaweedfs/secrets/seaweedfs-admin` };
+  const drawFiles = () => page.eval(`(async () => {
+    const [{ consolePage, leaveConsoles }, { get, post, state }] = await Promise.all([import('/consoles.js'), import('/kit.js')]);
+    const kind = { addon: 'seaweedfs', console: 'admin', context: state.context };
+    const target = instance => ({ ...kind, namespace: instance.namespace, service: instance.service });
+    leaveConsoles();
+    document.querySelector('#main').replaceChildren(consolePage({ id: 'seaweedfs/admin', title: 'SeaweedFS', emptyTitle: 'No SeaweedFS admin found', emptyText: '',
+      list: signal => get('/api/addons/consoles', { ...kind, namespace: state.namespace }, { signal }),
+      open: (instance, signal) => post('/api/addons/console/open', target(instance), { signal }),
+      credentials: (instance, signal) => post('/api/addons/console/credentials', target(instance), { signal }) }));
+  })()`);
+  await step('a console whose server signs in: once, then back at its place; a refused login is not sent again', async () => {
+    const n = await mark(); const mine = origin;
+    const posts = async after => (await requests(files, after)).filter(r => r === 'POST /login').length;
+    const password = text => fetch(files.secret, { method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ data: { password: Buffer.from(text).toString('base64') } }) });
+    const { data } = await (await fetch(files.secret)).json();
+    await drawFiles();
+    await says(`Signed in as ${files.user}`);
+    origin = (await shown()).origin;
+    await frames.evalIn(origin, `(location.href = '/files?path=/photos', true)`);
+    await inside(`document.querySelector('#path')?.textContent === '/photos'`);
+    if (await inside('document.cookie') !== 'theme=auto') fail(`the page of the console sees the cookies ${await inside('document.cookie')}`);
+    await sidebar('Nodes'); await sleep(500); await drawFiles(); await sleep(500);
+    await click('.console-bar button', '↻ Reload console');
+    await sleep(500); await says(`Signed in as ${files.user}`);
+    await inside(`document.querySelector('#path')?.textContent === '/photos'`);
+    if (await posts(n) !== 1) fail(`the login was sent ${await posts(n)} times for one session`);
+    // The session ends, and the login in the Secret is not the right one any more.
+    await password('changed since');
+    await page.send('Network.deleteCookies', { name: `rbn${new URL(origin).port}_session`, url: origin });
+    const refusedFrom = await mark();
+    await click('.console-bar button', '↻ Reload console');
+    await says('SeaweedFS refused the login from Secret seaweedfs-admin. Sign in by hand.');
+    await frames.evalIn(origin, '(location.reload(), true)'); await sleep(1500);
+    await says('SeaweedFS refused the login');
+    if (await posts(refusedFrom) !== 1) fail(`a login that was refused was sent ${await posts(refusedFrom)} times`);
+    await password(Buffer.from(data.password, 'base64').toString());
+    await click('.console-bar button', '↻ Reload console');
+    await says(`Signed in as ${files.user}`);
+    await inside(`document.querySelector('#path')?.textContent === '/photos'`, { what: 'the place of the console after the sign-in' });
+    origin = mine;
+    await sidebar('RabbitMQ');
+    await says(`Signed in as ${ORDERS.user}`);
+  });
+
   await step('Rubban starts again: the same address and place, still signed in', async () => {
     await stack.restartRubban();
     await page.goto(url);
@@ -235,9 +283,86 @@ async function run(page, { url, apiUrl, stack }) {
     if (await page.eval(`getComputedStyle(document.querySelector('#console-host')).visibility`) !== 'hidden') fail('the place of the console is still on screen');
   });
 
-  const leaked = [...await requests(ORDERS, start), ...await requests(BILLING, start)].filter(r => /password|-mq-pass/.test(r));
+  const leaked = [...await requests(ORDERS, start), ...await requests(BILLING, start), ...await requests(files, start)].filter(r => /password=|-mq-pass/.test(r));
   if (leaked.length) fail(`a password was in an address: ${leaked[0].replace(/password=[^&#]*/, 'password=…')}`); else done.push('no address ever held a password');
   return { failures, done };
 }
 
-export const scenarios = [{ name: 'consoles', run }];
+// The same RabbitMQ in two clusters, as staging and production have it: a console belongs to its cluster,
+// goes with the cluster's last tab, and does not follow a context name to another cluster.
+async function twoClusters(page, { apiUrls, kubeconfigs, url, stack }) {
+  const failures = []; const done = [];
+  const fail = text => failures.push(`[consoles-clusters] ${text}`);
+  const step = async (label, check) => { try { const before = failures.length; await check(); if (failures.length === before) done.push(label); } catch (error) { fail(`${label}: ${error.message}`); } };
+  const frames = await followFrames(page);
+  const ui = drive(page);
+  const status = () => page.eval(`document.querySelector('.console-status')?.textContent || ''`);
+  const says = async (text, timeout = 20000) => { const now = await ui.until(status, value => value.includes(text), { timeout }); if (!now.includes(text)) throw new Error(`the bar says "${now}", not "${text}"`); };
+  const shown = () => page.eval(`(() => { const f = document.querySelector('.console-box.front iframe'); return f ? new URL(f.src).origin : ''; })()`);
+  const front = async cluster => { const now = await ui.until(() => page.eval(`document.querySelector('#context-switcher .context-name')?.textContent`), name => name === cluster); if (now !== cluster) throw new Error(`${now} is in front, not ${cluster}`); };
+  const seq = async cluster => (await (await fetch(`${apiUrls[cluster]}/_fakeapi/requests?after=999999999`)).json()).next;
+  const asked = async (cluster, after, test) => (await (await fetch(`${apiUrls[cluster]}/_fakeapi/requests?after=${after}`)).json()).items.filter(i => test.test(i.path)).map(i => `${i.method} ${i.path.split('?')[0]}`);
+  const forwards = async () => (await (await fetch(`${url}api/forwards`, { headers: { 'X-Rubban-Token': stack.token } })).json()).items;
+  const tab = cluster => ui.find('#tabbar .tab', new RegExp(`${cluster}.*RabbitMQ|RabbitMQ.*${cluster}`));
+  const POD = /^\/_fakeapi\/pods\/mq\/orders-mq/;
+  const CONSOLE = /_fakeapi\/pods\/|portforward|secrets\/orders-mq/; // what a console asks a cluster for
+  const openOrders = async () => {
+    await ui.click('#navigation .nav-item', 'RabbitMQ');
+    await page.waitFor('.console-bar select');
+    await page.eval(`(() => { const s = document.querySelector('.console-bar select'); s.value = '${ORDERS.id}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await says(`Signed in as ${ORDERS.user}`);
+    return shown();
+  };
+  let prod = ''; let staging = '';
+  const kept = async what => { if (await shown() !== prod || !(await frames.evalIn(prod, `window.__mark === 'prod' && location.hash === '${PLACE}'`))) fail(`${what}: the console of prod is not as it was left`); };
+
+  await step('each cluster has a console of its own', async () => {
+    await ui.click('.context-choice strong', 'prod'); await front('prod');
+    prod = await openOrders();
+    await frames.evalIn(prod, `(location.hash = '${PLACE}', window.__mark = 'prod', true)`);
+    const n = await seq('prod');
+    await page.press('Control+t'); await ui.click('#switcher-list .switcher-main strong', 'staging'); await front('staging');
+    staging = await openOrders();
+    if (staging === prod) fail('staging shows the console of prod');
+    const wrong = (await asked('prod', n, CONSOLE)).filter(r => /portforward|secrets/.test(r));
+    if (wrong.length) fail(`opening the console of staging asked prod for ${wrong.join(', ')}`);
+    if (!(await asked('staging', 0, POD)).length) fail('the console of staging never reached the pod of staging');
+    await page.click(await tab('prod')); await front('prod');
+    await kept('back from staging');
+  });
+
+  await step('consoles close with the last tab of their cluster, and only those', async () => {
+    for (const _ of [1, 2]) await page.click(`${await ui.find('#tabbar .tab', /staging/)} .tab-close`);
+    const left = await ui.until(forwards, items => !items.some(f => f.context === 'staging'));
+    if (left.some(f => f.context === 'staging')) fail('a port forward to a console of staging is still there');
+    if (!left.some(f => f.context === 'prod' && f.name === 'orders-mq')) fail('the port forward of prod is gone as well');
+    await page.click(await ui.find('#tabbar .tab', /RabbitMQ/)); await front('prod');
+    await kept('without staging');
+  });
+
+  await step('a context that points at another cluster now does not take its console there', async () => {
+    const original = readFileSync(kubeconfigs.prod, 'utf8');
+    try {
+      const n = await seq('staging');
+      writeFileSync(kubeconfigs.prod, original.replace(apiUrls.prod, apiUrls.staging));
+      await says('“prod” now points at another cluster in your kubeconfig');
+      await kept('its name points elsewhere');
+      await fetch(`${apiUrls.prod}/_fakeapi/faults?sessions=1`, { method: 'POST' });
+      const text = await ui.until(status, now => /not started again|another cluster/.test(now) && !/still connected/.test(now), { timeout: 15000 });
+      if (/still connected/.test(text) || !/another cluster/.test(text)) fail(`without its connection the bar says "${text}"`);
+      await sleep(4000);
+      const followed = await asked('staging', n, CONSOLE);
+      if (followed.length) fail(`the console went on in the other cluster: ${followed.join(', ')}`);
+      if (await shown() !== prod) fail('the console is another one without being asked');
+      // Only when the user asks for it.
+      await ui.click('.console-bar button', '↻ Reload console');
+      await sleep(500);
+      await says(`Signed in as ${ORDERS.user}`);
+      if (await shown() === prod) fail('the console of the other cluster is at the address of the first one, with its login and cookies');
+      if (!(await asked('staging', n, POD)).length) fail('Reload console did not open the console of the cluster the name points at now');
+    } finally { writeFileSync(kubeconfigs.prod, original); }
+  });
+  return { failures, done };
+}
+
+export const scenarios = [{ name: 'consoles', run }, { name: 'consoles-clusters', clusters: 2, run: twoClusters }];

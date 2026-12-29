@@ -70,11 +70,14 @@ dark theme:
   answers through its local port, and when the fake server drops every session the forward comes
   back by itself on the same local port. The fake server speaks exec and attach over WebSocket
   (`v5.channel.k8s.io`) and port-forward as SPDY/3.1 inside a WebSocket, as kubectl 1.31 and later do;
-- embedded consoles (`consoles`), against the fake server's stand-in for RabbitMQ's (`-consoles`): with a
+- embedded consoles (`consoles`), against the fake server's stand-ins for them (`-addons`): with a
   half-written message on a deep page, another view, tab or namespace and every Refresh leave the same
   document on screen; off screen it asks for nothing; a reload of Rubban, a restart of it on the same
   data folder and a lost port forward bring it back at its place, still signed in; signing out of one
-  console leaves the other alone; and no request ever carries a password in its address;
+  console leaves the other alone; one whose server signs in (the SeaweedFS admin) is signed in once,
+  and a login it refuses is not sent again; and no request ever carries a password in its address. With
+  the same RabbitMQ in two clusters (`consoles-clusters`), each cluster has a console of its own, which
+  closes with the cluster's last tab and does not follow a context name that points elsewhere;
 - the editors in the details (`editors`): a RoleBinding's subjects removed and added one after the other,
   with somebody else's change in between, and the data of a ConfigMap and a Secret changed, changed back,
   removed and added again, read back from the fake API server after every step;
@@ -135,7 +138,7 @@ interrupted) it stops the processes it started, with their children, and removes
 | File | What it does |
 |---|---|
 | `run.mjs` | Entry point: starts the stack, runs the phases, prints failures. |
-| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus -consoles`) and `rubban web`, isolated; `restartRubban()` starts Rubban again on the same data folder. |
+| `stack.mjs` | Builds and starts the fake API servers (`-incidents -gitops -prometheus -addons`) and `rubban web`, isolated; `restartRubban()` starts Rubban again on the same data folder. |
 | `gitops.mjs` | Two clusters: Helm and Argo CD dialogs, bulk delete and a drawer race, checked in each server's request log. |
 | `views.mjs` | Opens every view and the pod logs. |
 | `snapshot.mjs` | Snapshot of a workload full of credentials: none may reach the Markdown. |

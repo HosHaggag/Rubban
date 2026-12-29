@@ -47,9 +47,9 @@ async function waitFor(what, test, timeoutMs, logs) {
 
 // extraKubeconfig (tests of the refusal only): one more kubeconfig in the list.
 // clusters: one fake API server per entry, each with its own context name and extra flags; the
-// default is the single `fakeapi` cluster with the incidents scenario, Helm and Argo CD, Prometheus and
-// two RabbitMQ consoles.
-export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops', '-prometheus', '-consoles'] }], extraKubeconfig = '' } = {}) {
+// default is the single `fakeapi` cluster with the incidents scenario, Helm and Argo CD, Prometheus, and
+// the add-ons and their consoles.
+export async function startStack({ pods = 300, namespaces = 8, churn = 5, clusters = [{ name: 'fakeapi', flags: ['-incidents', '-gitops', '-prometheus', '-addons'] }], extraKubeconfig = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rubban-e2e-'));
   const home = join(dir, 'home'); const data = join(dir, 'data');
   mkdirSync(home); mkdirSync(data);

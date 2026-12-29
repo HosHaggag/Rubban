@@ -174,7 +174,7 @@ try {
   }
   if (runs('clusters') || scenarios.some(s => s.clusters === 2 && runs(s.name))) {
     // Phase two: two clusters, prod and staging with drift, in one light-theme browser.
-    stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents', '-gitops'] }, { name: 'staging', flags: ['-variant', 'staging', '-gitops'] }] });
+    stack = await startStack({ clusters: [{ name: 'prod', flags: ['-incidents', '-gitops', '-consoles'] }, { name: 'staging', flags: ['-variant', 'staging', '-gitops', '-consoles'] }] });
     console.log(`two clusters up at ${stack.url} (contexts: prod, staging only)`);
     await runScenarios(stack, 2);
     if (runs('clusters')) {
