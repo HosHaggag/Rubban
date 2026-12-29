@@ -28,6 +28,10 @@ func (b *Backend) initLive() {
 	if cfg.Starter == nil {
 		cfg.Starter = kubectlProxyStarter{b}
 	}
+	cfg.SignedOut = func(message string) bool {
+		_, failed := classifyAuthFailure(message)
+		return failed
+	}
 	b.live = live.New(cfg)
 }
 

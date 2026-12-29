@@ -30,6 +30,9 @@ type Config struct {
 	FlushInterval time.Duration
 	// MaxBackoff caps the reconnect backoff (default 30 seconds).
 	MaxBackoff time.Duration
+	// SignedOut says whether an error message means that the context's credentials no longer work, so
+	// that its watches wait for a sign-in instead of all trying on (default: never).
+	SignedOut func(message string) bool
 }
 
 // Live is the facade the backend uses.
@@ -40,6 +43,8 @@ type Live struct {
 	tm        timings
 	root      context.Context
 	cancel    context.CancelFunc
+	signedOut func(message string) bool
+	signIns   signIns
 
 	mu      sync.Mutex
 	watches map[string]*ResourceWatch
@@ -55,8 +60,13 @@ func New(cfg Config) *Live {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
+	signedOut := cfg.SignedOut
+	if signedOut == nil {
+		signedOut = func(string) bool { return false }
+	}
 	return &Live{
-		pool: pool, tx: tx, root: root, cancel: cancel, watches: map[string]*ResourceWatch{},
+		signedOut: signedOut,
+		pool:      pool, tx: tx, root: root, cancel: cancel, watches: map[string]*ResourceWatch{},
 		discovery: newDiscoveryCache(root, pool, tx, ttl),
 		tm:        timings{StreamIdle: cfg.StreamIdle, Linger: cfg.WatchLinger, Poll: cfg.PollInterval, Flush: cfg.FlushInterval, MaxBackoff: cfg.MaxBackoff}.withDefaults(),
 	}
@@ -102,6 +112,9 @@ func (l *Live) withConnection(ctx context.Context, kubeContext string, fn func(*
 	err = fn(lease)
 	if e, ok := asError(err); ok && e.ConnectionLost {
 		lease.Invalidate()
+	}
+	if err == nil {
+		l.answered(kubeContext)
 	}
 	return err
 }
@@ -397,6 +410,7 @@ func (l *Live) Watch(ctx context.Context, kubeContext, resource, namespace strin
 				}
 				l.mu.Unlock()
 			})
+			entry.signIns, entry.signedOut, entry.answered = &l.signIns, l.signedOut, func() { l.answered(kubeContext) }
 			if !target.hasVerb("watch") {
 				entry.mode = "poll"
 			}
@@ -429,12 +443,14 @@ func selectors2map(pairs []kv) map[string]string {
 }
 
 // Invalidate discards a context's proxy so the next request starts a new one, for example after the
-// user signed in again.
+// user signed in again. Watches that sit out a retry delay try again at once.
 func (l *Live) Invalidate(kubeContext string) {
 	if l == nil {
 		return
 	}
 	l.pool.InvalidateContext(kubeContext)
+	l.signIns.done(kubeContext)
+	l.wake(kubeContext)
 }
 
 // Forget drops everything the live layer holds for a context because the kubeconfig behind its name
@@ -449,15 +465,8 @@ func (l *Live) Forget(kubeContext string) {
 	}
 	l.pool.InvalidateContext(kubeContext)
 	l.discovery.forget(kubeContext)
-	l.mu.Lock()
-	var watches []*ResourceWatch
-	for _, w := range l.watches {
-		if w.context == kubeContext {
-			watches = append(watches, w)
-		}
-	}
-	l.mu.Unlock()
-	for _, w := range watches {
+	l.signIns.done(kubeContext)
+	for _, w := range l.watchesOf(kubeContext) {
 		w.forget()
 	}
 }

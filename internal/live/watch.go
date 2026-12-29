@@ -28,6 +28,7 @@ const (
 	defaultMaxBackoff    = 30 * time.Second
 	defaultSettled       = 10 * time.Second
 	defaultWatchRetry    = 5 * time.Minute
+	defaultSignInProbe   = time.Minute
 	shortWatch           = time.Second // a watch that ends sooner without an event did not work (client-go's rule)
 )
 
@@ -107,6 +108,7 @@ type timings struct {
 	StreamIdle, Linger, Poll, Flush, MaxBackoff time.Duration
 	Settled                                     time.Duration // a stream open this long has recovered
 	WatchRetry                                  time.Duration // how often a list polled after a 403 tries its watch again
+	SignInProbe                                 time.Duration // the longest pause between two tries while a context waits for a sign-in
 }
 
 func (t timings) withDefaults() timings {
@@ -122,6 +124,7 @@ func (t timings) withDefaults() timings {
 	def(&t.MaxBackoff, defaultMaxBackoff)
 	def(&t.Settled, defaultSettled)
 	def(&t.WatchRetry, defaultWatchRetry)
+	def(&t.SignInProbe, defaultSignInProbe)
 	return t
 }
 
@@ -193,6 +196,11 @@ type ResourceWatch struct {
 	secret    bool
 	path      string
 
+	// Shared with the other watches of the context (Live.Watch sets them; see signin.go).
+	signIns   *signIns
+	signedOut func(message string) bool // whether an error says that the credentials no longer work
+	answered  func()                    // called, without the lock, when the cluster answered
+
 	root     context.Context
 	stopRoot context.CancelFunc
 
@@ -218,6 +226,8 @@ type ResourceWatch struct {
 	// refused: the last request was answered with 401. kubectl proxy gets a new token for the next one.
 	refused        bool
 	polledSince    time.Time // when the watch was last refused with 403
+	backingOff     bool      // in the pause before a retry
+	retryNow       bool      // wake: the next such pause, or the one it is in, is skipped
 	pendingUpserts *omap[Object]
 	pendingDeletes *omap[struct{}]
 	flushTimer     *time.Timer
@@ -229,6 +239,7 @@ func newResourceWatch(parent context.Context, key, kubeContext string, target Re
 	w := &ResourceWatch{
 		key: key, context: kubeContext, target: target, namespace: namespace, selectors: selectors, pool: pool, tx: tx, tm: tm,
 		onStopped: onStopped, secret: isSecretTarget(target), path: collectionPath(target, namespace),
+		signIns: &signIns{}, signedOut: func(string) bool { return false }, answered: func() {},
 		root: root, stopRoot: cancel,
 		listeners: map[*listenerEntry]struct{}{}, items: newOmap[Object](), mode: "watch",
 		status:         Status{State: "connecting", Message: "Connecting to the cluster…"},
@@ -376,6 +387,7 @@ func (w *ResourceWatch) stopWhen(idleOnly bool) {
 	w.listeners = map[*listenerEntry]struct{}{}
 	w.mu.Unlock()
 	w.stopRoot()
+	w.signIns.leave(w)
 	if w.onStopped != nil {
 		w.onStopped(w)
 	}
@@ -394,6 +406,36 @@ func (w *ResourceWatch) newAbort() context.Context {
 	ctx, cancel := context.WithCancel(w.root)
 	w.abort = cancel
 	return ctx
+}
+
+// backOff is the pause before a retry: d, or until resync, forget, stop or wake wants the watch to go
+// on at once. It reports whether the whole time has passed.
+func (w *ResourceWatch) backOff(d time.Duration) bool {
+	w.mu.Lock()
+	if w.resyncRequested || w.retryNow {
+		w.retryNow = false
+		w.mu.Unlock()
+		return false
+	}
+	ctx := w.newAbort()
+	w.backingOff = true
+	w.mu.Unlock()
+	sleep(ctx, d)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.backingOff, w.retryNow = false, false
+	return ctx.Err() == nil
+}
+
+// wake ends the pause before a retry: what was in the way may be gone.
+func (w *ResourceWatch) wake() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.attempt = 0
+	w.retryNow = true
+	if w.backingOff {
+		w.abort()
+	}
 }
 
 // pause sleeps for d, or until resync, forget or stop wants the watch to go on at once.
@@ -467,13 +509,20 @@ func (w *ResourceWatch) loop() {
 		if (e.ConnectionLost || e.Interrupted) && attempt == 1 {
 			delay = 250 * time.Millisecond
 		}
-		secs := int(math.Round(delay.Seconds()))
-		if secs < 1 {
-			secs = 1
+		if !e.Unauthorized && w.signedOut(e.Message) {
+			w.setStatus("reconnecting", e.Message+" Waiting for you to sign in.", attempt)
+			w.mu.Unlock()
+			w.waitForSignIn(attempt)
+		} else {
+			secs := int(math.Round(delay.Seconds()))
+			if secs < 1 {
+				secs = 1
+			}
+			w.setStatus("reconnecting", fmt.Sprintf("%s Retrying in %ds.", e.Message, secs), attempt)
+			w.mu.Unlock()
+			w.signIns.leave(w)
+			w.backOff(delay)
 		}
-		w.setStatus("reconnecting", fmt.Sprintf("%s Retrying in %ds.", e.Message, secs), attempt)
-		w.mu.Unlock()
-		w.pause(delay)
 		w.mu.Lock()
 		w.resyncRequested = false
 		w.mu.Unlock()
@@ -506,6 +555,7 @@ func (w *ResourceWatch) cycle() (err error) {
 		if err = w.list(lease, epoch); err != nil {
 			return err
 		}
+		w.answered()
 	}
 	if w.isStopped() {
 		return nil
@@ -740,6 +790,7 @@ func (w *ResourceWatch) watch(lease *Lease) error {
 	w.refused = false
 	settled := w.tm.Settled
 	w.mu.Unlock()
+	w.answered()
 	opened := time.Now()
 	defer func() {
 		// A stream that held is over what broke the one before: its own end is a first failure again.

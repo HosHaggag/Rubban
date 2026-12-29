@@ -80,7 +80,7 @@ func TestForgetAsTheRetryPauseBeginsIsNotLost(t *testing.T) {
 	w := configMapsWatch(h)
 	w.forget()
 	t0 := time.Now()
-	w.pause(5 * time.Second)
+	w.backOff(5 * time.Second)
 	if d := time.Since(t0); d > time.Second {
 		t.Fatalf("slept %v although the context had moved", d)
 	}
@@ -338,7 +338,9 @@ func TestAPolledListTriesTheWatchAgain(t *testing.T) {
 	rec, unsub := h.watch("configmaps", "default", WatchOptions{})
 	defer unsub()
 	_, pos := rec.next(t, 0, isState("polling"))
-	watches := func() int { return h.api.Count(func(r string) bool { return strings.Contains(r, "configmaps?watch=1") }) }
+	watches := func() int {
+		return h.api.Count(func(r string) bool { return strings.Contains(r, "configmaps?watch=1") })
+	}
 	waitFor(t, "a second try", func() bool { return watches() >= 3 })
 	for _, e := range rec.snapshot()[pos:] {
 		if e.kind == "status" || e.kind == "fatal" {
@@ -348,4 +350,108 @@ func TestAPolledListTriesTheWatchAgain(t *testing.T) {
 	h.api.ForbidWatch("configmaps", false)
 	rec.next(t, pos, isState("live"))
 	waitFor(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+}
+
+// While a sign-in has expired every request runs the credential plugin once more, so one watch of the
+// context goes on trying and the others wait. As soon as a request works, whoever made it, all go on.
+func TestOneWatchTriesWhileAContextIsSignedOut(t *testing.T) {
+	const failure = "getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1"
+	var expired atomic.Bool
+	var refused atomic.Int32
+	var front *httptest.Server
+	h := newHarness(t, func(c *Config) {
+		c.SignedOut = func(message string) bool { return strings.Contains(message, "getting credentials") }
+		c.Starter = StarterFunc(func(context.Context, string) (Proxy, error) { return newFakeProxy(front.URL), nil })
+	})
+	h.live.tm.SignInProbe = 300 * time.Millisecond
+	pass := newCutFront(t, h.api, "").Config.Handler
+	front = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if expired.Load() {
+			refused.Add(1)
+			http.Error(w, failure, 500)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	defer func() { front.CloseClientConnections(); front.Close() }()
+	kinds := []string{"configmaps", "secrets", "pods", "events", "namespaces", "deployments"}
+	var recs []*recorder
+	for _, kind := range kinds {
+		rec, unsub := h.watch(kind, "*", WatchOptions{})
+		defer unsub()
+		rec.next(t, 0, isState("live"))
+		recs = append(recs, rec)
+	}
+	signOut := func() (from []int) {
+		waitFor(t, "every watch open", func() bool { return h.api.Watchers() == len(kinds) })
+		for _, rec := range recs {
+			from = append(from, len(rec.snapshot()))
+		}
+		expired.Store(true)
+		h.api.DropWatches()
+		for i, rec := range recs {
+			st, _ := rec.next(t, from[i], isState("reconnecting"))
+			if !strings.Contains(st.status.Message, "Waiting for you to sign in") {
+				t.Fatalf("%s: %s", kinds[i], st.status.Message)
+			}
+		}
+		return from
+	}
+	live := func(what string, from []int) {
+		t.Helper()
+		t0 := time.Now()
+		for i, rec := range recs {
+			_, _ = rec.next(t, from[i], isState("live"))
+		}
+		if d := time.Since(t0); d > time.Second {
+			t.Fatalf("%s: live after %v", what, d)
+		}
+	}
+
+	from := signOut()
+	before := refused.Load()
+	time.Sleep(1200 * time.Millisecond)
+	if n := refused.Load() - before; n < 2 || n > 7 {
+		t.Fatalf("%d requests of %d watches in 1.2 s, with a try every 0.3 s", n, len(kinds))
+	}
+	expired.Store(false)
+	live("the try that worked", from)
+
+	h.live.tm.SignInProbe = time.Hour // read by new watches only: these have theirs
+	for _, w := range h.live.watchesOf("fake") {
+		w.mu.Lock()
+		w.tm.SignInProbe = time.Hour
+		w.mu.Unlock()
+	}
+	from = signOut()
+	expired.Store(false)
+	h.live.Invalidate("fake") // the user signed in and pressed Retry
+	live("Invalidate", from)
+
+	from = signOut()
+	expired.Store(false)
+	if _, err := h.live.Raw(context.Background(), "fake", "/version", RawOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	live("another request that worked", from)
+}
+
+// The watch that tries for the others may be closed with its page: another one takes over.
+func TestTheWaitForASignInOutlivesTheWatchThatTries(t *testing.T) {
+	var s signIns
+	a, b := &ResourceWatch{context: "c"}, &ResourceWatch{context: "c"}
+	if !s.probes(a) || s.probes(b) || !s.probes(a) {
+		t.Fatal("one watch tries")
+	}
+	s.leave(b)
+	if s.probes(b) {
+		t.Fatal("only the one that tries can hand over")
+	}
+	s.leave(a)
+	if !s.probes(b) || s.probes(a) {
+		t.Fatal("the next one takes over")
+	}
+	if !s.done("c") || s.done("c") {
+		t.Fatal("done ends the wait once")
+	}
 }
