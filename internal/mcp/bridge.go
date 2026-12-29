@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/version"
@@ -58,7 +59,9 @@ type toolResult struct {
 
 // Bridge is the MCP session state machine plus the HTTP client for the Rubban API.
 type Bridge struct {
-	conn   Connection
+	mu     sync.Mutex
+	conn   Connection                 // guarded by mu
+	reload func() (Connection, error) // reads the connection again; nil when there is nothing to read
 	client *http.Client
 	phase  string // new -> initializing -> ready
 }
@@ -201,9 +204,30 @@ type initializeResult struct {
 	Instructions    string       `json:"instructions"`
 }
 
-// api performs one authenticated GET against the Rubban API and returns the compact JSON body.
+// api answers one tool call. The bridge outlives the Rubban it was started with: a Rubban that was closed
+// and opened again, or has updated itself, has a new token and sometimes another port. So a call that
+// fails is asked once more when the connection file names another one by now.
 func (b *Bridge) api(ctx context.Context, r request) (string, error) {
-	target := b.conn.URL + r.path
+	b.mu.Lock()
+	conn := b.conn
+	b.mu.Unlock()
+	body, err := b.get(ctx, conn, r)
+	if err == nil || b.reload == nil {
+		return body, err
+	}
+	now, loadErr := b.reload()
+	if loadErr != nil || now == conn {
+		return "", err
+	}
+	b.mu.Lock()
+	b.conn = now
+	b.mu.Unlock()
+	return b.get(ctx, now, r)
+}
+
+// get performs one authenticated GET against the Rubban API and returns the compact JSON body.
+func (b *Bridge) get(ctx context.Context, conn Connection, r request) (string, error) {
+	target := conn.URL + r.path
 	if len(r.params) > 0 {
 		target += "?" + r.params.Encode()
 	}
@@ -214,7 +238,7 @@ func (b *Bridge) api(ctx context.Context, r request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+b.conn.Token)
+	req.Header.Set("Authorization", "Bearer "+conn.Token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := b.client.Do(req)
 	if err != nil {

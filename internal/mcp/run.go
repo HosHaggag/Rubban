@@ -29,7 +29,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out io.Writer, errOut
 		fmt.Fprintln(errOut, err.Error())
 		return 1
 	}
-	Serve(ctx, NewBridge(conn, nil), in, out)
+	bridge := NewBridge(conn, nil)
+	bridge.reload = func() (Connection, error) { return LoadConnection(args, env) }
+	Serve(ctx, bridge, in, out)
 	return 0
 }
 

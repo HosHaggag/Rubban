@@ -498,7 +498,7 @@ Rubban never writes to your own kubeconfig; imported kubeconfigs are separate co
 go run ./cmd/rubban mcp --connection-file ./data/connection.json
 ```
 
-`RUBBAN_CONNECTION_FILE` can replace the flag, and `RUBBAN_API_URL` (`http://127.0.0.1:<port>/`) with `RUBBAN_API_TOKEN` override the file. Only the literal `127.0.0.1` host is accepted; on macOS and Linux the connection file must not be readable by other users. A stale file from a previous Rubban session cannot authenticate to a new one.
+`RUBBAN_CONNECTION_FILE` can replace the flag, and `RUBBAN_API_URL` (`http://127.0.0.1:<port>/`) with `RUBBAN_API_TOKEN` override the file. Only the literal `127.0.0.1` host is accepted; on macOS and Linux the connection file must not be readable by other users. A stale file from a previous Rubban session cannot authenticate to a new one. Rubban writes the file again at every start, and a bridge that is already running picks it up, so closing, reopening or updating Rubban does not break the AI tool's session.
 
 The bridge offers four tools, all read-only: `list_contexts`, `list_resources` (`context`, `resource`, optional `namespace`), `resource_details` (plus `name`) and `metrics` (`context`, optional `namespace`). Secrets are not among the resources it can list. Returned objects may contain application configuration, so use a Kubernetes identity scoped to what the AI tool should see. It implements the MCP 2025-06-18 stdio transport and tools specification and also negotiates with 2024-11-05 and 2025-03-26 clients; there are no prompts, resources, subscriptions or remote transport. Diagnostics go to stderr; stdout carries only protocol messages.
 

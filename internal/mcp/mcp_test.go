@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -756,6 +757,99 @@ func TestRunReportsConnectionProblemsOnStderrOnly(t *testing.T) {
 	if code2 != 0 || len(replies) != 2 || be.requests[0].Auth != "Bearer filetoken" {
 		t.Errorf("file session: code %d replies %v reqs %v", code2, replies, be.requests)
 	}
+}
+
+// An AI tool keeps the bridge running for as long as it runs itself, and Rubban is closed, opened again or
+// updated meanwhile. Each start has a new token, and another port when the old one is taken.
+func TestTheBridgeFollowsARubbanThatWasStartedAgain(t *testing.T) {
+	var accepted sync.Map // the token of the Rubban that listens at an address
+	rubban := func(token string) *backend {
+		b := newBackend(t, func(w http.ResponseWriter, r *http.Request) {
+			if want, _ := accepted.Load(r.Host); r.Header.Get("Authorization") != "Bearer "+want.(string) {
+				http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"contexts":[]}`))
+		})
+		accepted.Store(strings.TrimPrefix(b.URL, "http://"), token)
+		return b
+	}
+	file := filepath.Join(t.TempDir(), "connection.json")
+	write := func(b *backend, token string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(`{"url":"`+b.URL+`/","token":"`+token+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := rubban("first")
+	write(first, "first")
+
+	in, toBridge := newPipe()
+	var out safeBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(context.Background(), []string{"--connection-file", file}, in, &out, &bytes.Buffer{}, envOf(nil))
+	}()
+	_, _ = toBridge.Write([]byte(initLines))
+	id := 10
+	// call reports whether one tool call worked.
+	call := func() bool {
+		t.Helper()
+		id++
+		_, _ = toBridge.Write([]byte(rpc(id, "tools/call", map[string]any{"name": "list_contexts"})))
+		var line string
+		waitFor(t, func() bool {
+			for _, l := range strings.Split(out.String(), "\n") {
+				if strings.Contains(l, `"id":`+strconv.Itoa(id)+`,`) {
+					line = l
+					return true
+				}
+			}
+			return false
+		})
+		return !strings.Contains(line, `"isError":true`)
+	}
+	if !call() {
+		t.Fatalf("before any restart: %s", out.String())
+	}
+
+	// The same port, a new token.
+	accepted.Store(strings.TrimPrefix(first.URL, "http://"), "second")
+	write(first, "second")
+	if !call() {
+		t.Error("started again on the same port: the bridge still uses the old token")
+	}
+	// Closed: the file is gone, and calls fail until Rubban is back, here on another port.
+	first.Close()
+	_ = os.Remove(file)
+	if call() {
+		t.Error("Rubban is closed: the call cannot work")
+	}
+	second := rubban("third")
+	write(second, "third")
+	if !call() {
+		t.Error("started again on another port: the bridge still asks the old one")
+	}
+
+	// A call that Rubban refuses is asked once while the file says nothing new.
+	accepted.Store(strings.TrimPrefix(second.URL, "http://"), "something else")
+	second.mu.Lock()
+	before := len(second.requests)
+	second.mu.Unlock()
+	if call() {
+		t.Error("refused call reported as working")
+	}
+	second.mu.Lock()
+	asked := len(second.requests) - before
+	second.mu.Unlock()
+	if asked != 1 {
+		t.Errorf("asked %d times, want 1", asked)
+	}
+	if strings.Contains(out.String(), "second") || strings.Contains(out.String(), "third") {
+		t.Error("a token was written to the output")
+	}
+	_ = toBridge.Close()
+	<-done
 }
 
 func TestRunStopsWhenContextIsCancelled(t *testing.T) {
