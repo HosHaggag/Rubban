@@ -122,7 +122,7 @@ Secret values never appear in resource lists. They are fetched when you press **
 
 Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
-Drag a table header's right-hand divider to resize that column. Widths are remembered per view. Double-click the divider to restore automatic sizing; focused dividers also support arrow keys and Home. Pods no longer shows a Controlled by column.
+Drag a table header's right-hand divider to resize that column. Widths, sorting and hidden columns are remembered per view. Double-click the divider to restore automatic sizing; focused dividers also support arrow keys and Home. Pods no longer shows a Controlled by column.
 
 ---
 
@@ -261,7 +261,7 @@ To turn the start-up check off, set `RUBBAN_SKIP_SHELL_ENV=1` (for example with 
    - Namespaces, Capacity (node fill, pod tiles and the drain simulator), Events, Timeline, Helm and Access Control;
    - Flux, Gateway API and Custom Resources.
    Ctrl-click (⌘-click on macOS) opens a view in a new tab.
-4. **Tabs work like a browser's.** Each tab remembers its cluster, namespace and view, so two clusters can be open side by side. **+** at the end of the tab bar (or Ctrl+T) opens another cluster in a new tab; the selector at the top left switches the *current* tab's cluster. Last session's tabs come back on the next launch.
+4. **Tabs work like a browser's.** Each tab remembers its cluster, namespace and view, so two clusters can be open side by side. **+** at the end of the tab bar (or Ctrl+T) opens another cluster in a new tab; the selector at the top left switches the *current* tab's cluster. Last session's tabs come back on the next launch, and so do the sidebar's open groups, filters and list settings, also when Rubban had to start on another port ([section 7](#7-where-rubban-keeps-its-data)).
 5. **Problems.** The triangle button at the bottom of the left rail lists what is wrong in every cluster you have open, with a red or amber count on the button and a dot on each affected cluster's tab. Click a row to open the resource (switching the current tab to that cluster), or use **Logs** and **Snooze 1 h**. Closing the last tab of a cluster removes its problems.
    **Timeline** in the sidebar lists what changed in the tab's cluster and namespace, newest first. Pick 1h, 6h, 24h or 7d, click a bar of the strip to jump there, toggle categories with the chips (Alt-click shows one category only), and click an entry for its detail or the pod-template diff. **Likely related only** keeps the changes that came shortly before warnings or restarts on a workload they affect, and those warnings.
 6. **Fleet.** **Fleet** in the sidebar shows every workload of the clusters you have open side by side (or the clusters you pick with **Clusters…**): image tags, ready replicas, and **drift**, **missing** and **scale differs** marked, plus Helm releases and Argo CD applications. Filter by text, namespace or kind, tick **Only drift**, or sort by drift; click a cell to open it in its cluster, or **Compare…** for the YAML of the two clusters that differ. It refreshes every 30 seconds.
@@ -438,16 +438,18 @@ Argo CD actions do not need an Argo CD login. Rubban updates the Application obj
 
 This folder holds:
 
-- `preferences.json`: settings, pinned clusters and Prometheus choices;
+- `preferences.json`: settings, pinned clusters, cluster labels, colours and environment tags, and each cluster's Prometheus and add-on choices;
+- `ui-state.json`: what the page remembers: open tabs, the sidebar's open groups, sorting, hidden columns and widths, filters, snoozed problems, hidden Advisor findings, rightsizing prices, the dock's height and log options;
+- `window.json`: the window's size and position;
 - `forwards.json`: the port forwards you created, restored (on the same local ports) the next time Rubban starts;
-- `port`: the loopback port Rubban reuses on each launch, so settings the page keeps in the browser (column widths, dock height, log options) survive restarts;
+- `port`: the loopback port of the last launch, used again when it is free. Nothing depends on it: on another port Rubban starts with the same tabs and settings;
 - `update-state.json` and `updates/`: the last update check and downloaded updates;
 - `window.json`: the size and place of the desktop window, and whether it was maximized;
 - `connection.json`: the local API address and token, written while Rubban runs, for the MCP bridge;
 - `kubeconfigs/`: private copies of kubeconfigs you imported (mode 0600), one file each plus `index.json`;
 - `logs/rubban.log`: errors and start-up problems as JSON lines (rotated at 5 MB, three old files kept). Open its folder with **Settings › Help › Open log folder** (on macOS also **Help › Open log folder** in the menu bar).
 
-Rubban never writes to your own kubeconfig; imported kubeconfigs are separate copies that Rubban merges into the `KUBECONFIG` of the kubectl and helm processes it starts. Deleting the folder resets Rubban.
+Rubban never writes to your own kubeconfig; imported kubeconfigs are separate copies that Rubban merges into the `KUBECONFIG` of the kubectl and helm processes it starts. When `preferences.json` or `ui-state.json` is damaged, Rubban sets it aside with `.bad` after its name and starts a new one. Deleting the folder resets Rubban; with `rubban web`, the browser also keeps a copy of `ui-state.json` until you clear its data for Rubban's address.
 
 ---
 
