@@ -1,6 +1,7 @@
 // Health of one list row, in a word and a tone ('good' | 'warn' | 'bad' | ''), so every list can
 // tint the rows that need attention and offer "Healthy · Warning · Failing" filters. Pure: no DOM.
 import { certExpiry } from './certs-core.js';
+import { nodeTroubles } from './kinds-core.js';
 
 const WAITING_BAD = /BackOff|Err|Error|OOMKilled|Invalid|CreateContainerConfigError|DeadlineExceeded/;
 
@@ -61,11 +62,8 @@ export function healthTone(resource, item, { fill = '' } = {}) {
     return (item.status?.failed || 0) > 0 ? 'warn' : '';
   }
   if (resource === 'nodes') {
-    const conditions = item.status?.conditions || [];
-    const ready = conditions.find(c => c.type === 'Ready');
-    if (!ready || ready.status !== 'True') return 'bad';
-    if (conditions.some(c => c.type !== 'Ready' && c.status === 'True')) return 'warn';
-    return item.spec?.unschedulable ? 'warn' : 'good';
+    if ((item.status?.conditions || []).find(c => c.type === 'Ready')?.status !== 'True') return 'bad';
+    return item.spec?.unschedulable || nodeTroubles(item).length ? 'warn' : 'good';
   }
   if (resource === 'persistentvolumeclaims') {
     if (item.status?.phase === 'Lost' || fill === 'critical') return 'bad';

@@ -2,6 +2,7 @@
 // native sidecars, pod overhead), node facts, a squarified treemap for pod tiles, and a
 // scheduler-like placement used to answer "what if I drain this node?". Unit tested in Node.
 import { parseCPU, parseMemory, formatCPU, formatBytes } from './format.js';
+import { nodeTroubles } from './kinds-core.js';
 
 // ---- Requests -----------------------------------------------------------------------------------
 const quantity = (resources, key, parse) => {
@@ -103,7 +104,7 @@ export function nodeFacts(node) {
     zone: label(labels, 'topology.kubernetes.io/zone', 'failure-domain.beta.kubernetes.io/zone'),
     instanceType: label(labels, 'node.kubernetes.io/instance-type', 'beta.kubernetes.io/instance-type'),
     ready: ready?.status === 'True', cordoned: Boolean(node?.spec?.unschedulable),
-    pressures: conditions.filter(c => c.type !== 'Ready' && c.status === 'True').map(c => c.type),
+    pressures: nodeTroubles(node),
     taints: node?.spec?.taints || [],
     allocatable: { cpu: parseCPU(allocatable.cpu) || 0, memory: parseMemory(allocatable.memory) || 0, pods: Number(allocatable.pods) || 0 },
     node,

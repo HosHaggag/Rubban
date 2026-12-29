@@ -3,6 +3,7 @@
 // model and its Markdown, with no DOM and no requests; snapshot.js collects the data and draws.
 import { diagnosePod, diagnosePods } from './diagnose.js';
 import { healthTone, workloadState, replicaCounts } from './health.js';
+import { nodeTroubles } from './kinds-core.js';
 import { matchesSelector, parseCPU, parseMemory, formatCPU, formatBytes, eventLastSeen } from './format.js';
 
 export const MASK = '‹redacted›';
@@ -523,7 +524,7 @@ export function buildSnapshot(raw) {
   const nodeRows = nodes.filter(node => podsPerNode.has(node.metadata?.name) || raw.allNodes).map(node => {
     const conditions = node.status?.conditions || [];
     const ready = conditions.find(c => c.type === 'Ready');
-    return { name: node.metadata?.name, ready: ready ? ready.status : 'Unknown', readyMessage: ready && ready.status !== 'True' ? t(ready.message || ready.reason || '') : '', pressure: conditions.filter(c => c.type !== 'Ready' && c.status === 'True').map(c => c.type), cordoned: Boolean(node.spec?.unschedulable), taints: (node.spec?.taints || []).map(taint => `${taint.key}${taint.value ? `=${taint.value}` : ''}:${taint.effect}`), kubelet: node.status?.nodeInfo?.kubeletVersion || '', cpu: formatCPU(parseCPU(node.status?.allocatable?.cpu)), memory: formatBytes(parseMemory(node.status?.allocatable?.memory)), pods: podsPerNode.get(node.metadata?.name) || 0 };
+    return { name: node.metadata?.name, ready: ready ? ready.status : 'Unknown', readyMessage: ready && ready.status !== 'True' ? t(ready.message || ready.reason || '') : '', pressure: nodeTroubles(node), cordoned: Boolean(node.spec?.unschedulable), taints: (node.spec?.taints || []).map(taint => `${taint.key}${taint.value ? `=${taint.value}` : ''}:${taint.effect}`), kubelet: node.status?.nodeInfo?.kubeletVersion || '', cpu: formatCPU(parseCPU(node.status?.allocatable?.cpu)), memory: formatBytes(parseMemory(node.status?.allocatable?.memory)), pods: podsPerNode.get(node.metadata?.name) || 0 };
   }).sort((a, b) => (a.ready === 'True' ? 1 : 0) - (b.ready === 'True' ? 1 : 0) || b.pods - a.pods || a.name.localeCompare(b.name));
 
   // Logs, each redacted as a whole (a private key spans lines) and cut to the requested tail.

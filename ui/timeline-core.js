@@ -15,6 +15,7 @@
 //   diff      { before, after, beforeLabel, afterLabel } YAML texts of a pod-template change
 
 import { eventLastSeen } from './format.js';
+import { trueWhenHealthy } from './kinds-core.js';
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -650,7 +651,7 @@ export function nodeEntries(nodes = []) {
     if (Number.isFinite(created)) out.push({ ...base, id: `node|${name}|joined`, time: created, severity: 'info', title: `Node ${name} joined`, summary: [node.status?.nodeInfo?.kubeletVersion, node.status?.nodeInfo?.osImage].filter(Boolean).join(' · '), detail: [] });
     for (const c of node.status?.conditions || []) {
       const time = ms(c.lastTransitionTime);
-      if (!Number.isFinite(time)) continue;
+      if (!Number.isFinite(time) || (c.type !== 'Ready' && trueWhenHealthy(c.type))) continue;
       const healthy = c.type === 'Ready' ? c.status === 'True' : c.status !== 'True';
       if (healthy && Number.isFinite(created) && time - created < 5 * MINUTE) continue;
       if (c.type !== 'Ready' && !PRESSURE.has(c.type) && healthy) continue;

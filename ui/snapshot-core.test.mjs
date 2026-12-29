@@ -226,6 +226,13 @@ test('namespace snapshots list what is in the namespace', () => {
   assert.equal(model.containers.length, 2);
 });
 
+test('the Pressure column of the Nodes table leaves out conditions that are True on a healthy node', () => {
+  const eks = { ...node, status: { ...node.status, conditions: [{ type: 'Ready', status: 'True' }, { type: 'KernelReady', status: 'True' }, { type: 'StorageReady', status: 'True' }] } };
+  assert.deepEqual(buildSnapshot(workloadRaw({ nodes: [eks] })).nodes[0].pressure, []);
+  const full = { ...eks, status: { ...eks.status, conditions: [...eks.status.conditions, { type: 'DiskPressure', status: 'True' }] } };
+  assert.deepEqual(buildSnapshot(workloadRaw({ nodes: [full] })).nodes[0].pressure, ['DiskPressure']);
+});
+
 test('logTargets reads the worst pods first, with the crashed run before the current one', () => {
   const healthy = { metadata: { name: 'ok' }, spec: { containers: [{ name: 'app' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', ready: true, restartCount: 0, state: { running: {} } }] } };
   const { targets, chosen, skipped } = logTargets([healthy, crashingPod('a', 2), crashingPod('b', 5)], { maxPods: 2 });

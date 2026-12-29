@@ -59,6 +59,32 @@ test('node roles, control planes and conditions', () => {
   assert.deepEqual(nodeCondition(conditions({ type: 'Ready', status: 'False' })), ['NotReady', 'bad']);
 });
 
+// Conditions that a healthy node has as True: EKS' node monitoring agent and k3s or RKE2 servers add them.
+test('a condition that is True on a healthy node is not trouble; a pressure or one of node-problem-detector is', async () => {
+  const { nodeTroubles } = await import('./kinds-core.js');
+  const { healthTone } = await import('./health.js');
+  const { nodeFacts } = await import('./capacity-core.js');
+  const { nodeEntries } = await import('./timeline-core.js');
+  const at = '2026-12-01T00:00:00Z';
+  const node = (...types) => ({ metadata: { name: 'n1', creationTimestamp: at }, status: { conditions: ['Ready', ...types].map(type => ({ type, status: 'True', lastTransitionTime: '2026-12-01T00:20:00Z' })) } });
+  for (const types of [['KernelReady', 'ContainerRuntimeReady', 'StorageReady', 'NetworkingReady', 'AcceleratedHardwareReady'], ['EtcdIsVoter']]) {
+    const healthy = node(...types);
+    assert.deepEqual(nodeTroubles(healthy), []);
+    assert.deepEqual(nodeCondition(healthy), ['Ready', 'good']);
+    assert.equal(healthTone('nodes', healthy), 'good');
+    assert.deepEqual(nodeFacts(healthy).pressures, []);
+    assert.deepEqual(nodeEntries([healthy]).map(entry => entry.title), ['Node n1 joined', 'Node n1 became Ready'], 'and the Timeline has nothing to warn about');
+  }
+  for (const type of ['DiskPressure', 'NetworkUnavailable', 'KernelDeadlock', 'FrequentContainerdRestart']) {
+    const troubled = node('KernelReady', type);
+    assert.deepEqual(nodeTroubles(troubled), [type]);
+    assert.deepEqual(nodeCondition(troubled), [`Ready, ${type}`, 'warn']);
+    assert.equal(healthTone('nodes', troubled), 'warn');
+    assert.deepEqual(nodeFacts(troubled).pressures, [type]);
+    assert.ok(nodeEntries([troubled]).some(entry => entry.title === `${type} on n1` && entry.severity === 'warning'));
+  }
+});
+
 test('autoscaler metrics pair targets with current values, v2 and v1', () => {
   const v2 = { spec: { metrics: [
     { type: 'Resource', resource: { name: 'cpu', target: { type: 'Utilization', averageUtilization: 70 } } },

@@ -34,15 +34,19 @@ export function containerState(status) {
   if (status.state?.terminated) return [status.state.terminated.exitCode === 0 ? 'done' : 'bad', `${status.state.terminated.reason || 'Terminated'} (exit ${status.state.terminated.exitCode})`];
   return ['pending', 'Unknown'];
 }
+// The conditions a healthy node has as True: Ready, the like that EKS' node monitoring agent adds
+// (KernelReady, StorageReady, …), and EtcdIsVoter of a k3s or RKE2 server. Any other one that is True is
+// trouble: the kubelet's pressures, NetworkUnavailable and what node-problem-detector reports.
+export const trueWhenHealthy = type => /Ready$|^EtcdIsVoter$/.test(type);
+export const nodeTroubles = item => (item?.status?.conditions || []).filter(c => c.status === 'True' && !trueWhenHealthy(c.type)).map(c => c.type);
 export function nodeCondition(item) {
   if (!item.status?.conditions) return ['Unknown', 'warn'];
   const ready = item.status.conditions.find(c => c.type === 'Ready');
-  const pressures = item.status.conditions.filter(c => c.type !== 'Ready' && c.status === 'True').map(c => c.type);
   // Ready=Unknown is a node whose kubelet stopped reporting: kubectl prints "Unknown", which reads as
   // "Rubban does not know"; say that it is not ready and why.
   const parts = [ready?.status === 'True' ? 'Ready' : ready?.status === 'Unknown' ? 'NotReady · no heartbeat' : 'NotReady'];
   if (item.spec?.unschedulable) parts.push('SchedulingDisabled');
-  parts.push(...pressures);
+  parts.push(...nodeTroubles(item));
   return [parts.join(', '), ready?.status !== 'True' ? 'bad' : parts.length > 1 ? 'warn' : 'good'];
 }
 export function hpaMetric(metric, current) {
