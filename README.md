@@ -443,7 +443,6 @@ This folder holds:
 
 - `preferences.json`: settings, pinned clusters, cluster labels, colours and environment tags, and each cluster's Prometheus and add-on choices;
 - `ui-state.json`: what the page remembers: open tabs, the sidebar's open groups, sorting, hidden columns and widths, filters, snoozed problems, hidden Advisor findings, rightsizing prices, the dock's height and log options;
-- `window.json`: the window's size and position;
 - `forwards.json`: the port forwards you created, restored (on the same local ports) the next time Rubban starts;
 - `port`: the loopback port of the last launch, used again when it is free. Nothing depends on it: on another port Rubban starts with the same tabs and settings;
 - `update-state.json` and `updates/`: the last update check and downloaded updates;
