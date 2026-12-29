@@ -425,6 +425,9 @@ test('a log line cannot close its code block or its section', () => {
   assert.equal(parts[2].text.trim(), '## After');
 });
 
+// The time one redaction takes, as CPU time of this process: other work on the machine does not count against it.
+const redactionMs = text => { const before = process.cpuUsage(); redactText(text); const used = process.cpuUsage(before); return (used.user + used.system) / 1000; };
+
 // D-018: a hostile or very long line (a base64url blob, "-key-key-…", dotted words, "a://:…", a
 // 512 KiB tail of short base64 lines) is redacted in one pass, not in seconds.
 test('redaction takes no longer on a hostile or very long line than on a short one', () => {
@@ -435,9 +438,7 @@ test('redaction takes no longer on a hostile or very long line than on a short o
   // run stays inside it; the old rules took 1.8 s (base64) to 15 s (keys) on the same inputs.
   const budget = { mysql: 1500, schemes: 1500 };
   for (const [name, text] of Object.entries(inputs)) {
-    const started = performance.now();
-    redactText(text);
-    const took = performance.now() - started;
+    const took = redactionMs(text);
     assert.ok(took < (budget[name] ?? 300), `${name}: ${Math.round(took)} ms`);
   }
 });
@@ -565,9 +566,7 @@ test('a line that repeats the start of a secret costs one pass', () => {
     spaces: `--token${' '.repeat(300000)}`, redis: 'redis-cli '.repeat(45000), auth: 'redis-cli -a '.repeat(35000), short: ' -a'.repeat(150000), curl: 'curl '.repeat(90000), users: 'curl -u '.repeat(60000), pairs: `curl${' -u a:'.repeat(80000)}`, cluster: `curl -${'u'.repeat(300000)}`,
     jwt: 'eyJ--eyJ'.repeat(60000), dotted: 'eyJaaaaaaaa-.'.repeat(40000) + '-eyJ'.repeat(60000) };
   for (const [name, text] of Object.entries(inputs)) {
-    const started = performance.now();
-    redactText(text);
-    const took = performance.now() - started;
+    const took = redactionMs(text);
     assert.ok(took < 4000, `${name}: ${Math.round(took)} ms`);
   }
 });
