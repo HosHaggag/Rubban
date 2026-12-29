@@ -4,6 +4,7 @@ import { $, el, button, toast, task, socketURL, readStore, writeStore, download,
 import { currentTheme, onThemeChange } from './theme.js';
 import { chunkAt, cutLines, CHUNK_APPEND_LIMIT, podOf, parseFilter, passes, readableJson, parseSince, parseInstant, findLineAt, createPodColors, splitLines, parseAnsi, ANSI_STYLES, renderLines, shownText, kubectlLogsCommand, podsStatus, podUnread, containersOfPods } from './logs-util.js';
 import { createLogPatterns } from './logpatterns-view.js';
+import { inputPieces, PASTE_LIMIT } from './terminal-core.js';
 import { serverChangedText, serverChangedTitle } from './forwards.js';
 
 const sessions = [];
@@ -421,7 +422,12 @@ export async function openTerminal(target = {}) {
       else if (data.type === 'moved') { if (data.moved === false) clearMoved(session); else markMoved(session, 'Open a new terminal to reach the new one.'); }
       else if (data.type === 'exit') { session.exited = true; setStatus(session, `Exited${data.code !== undefined ? ` (${data.code})` : ''}`, 'done'); target.onExit?.(data.code); }
     });
-    terminal.onData(data => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'input', data })); });
+    // xterm hands over a paste as one string.
+    terminal.onData(data => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (data.length > PASTE_LIMIT) { toast(`Not pasted: a terminal takes ${PASTE_LIMIT.toLocaleString('en-US')} characters at once, and this is ${data.length.toLocaleString('en-US')}.`, true); return; }
+      for (const piece of inputPieces(data)) ws.send(JSON.stringify({ type: 'input', data: piece }));
+    });
     terminal.onResize(size => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', ...size })); });
     // The server closes right after it reports the exit: keep "Exited (7)" rather than "Session closed".
     ws.addEventListener('close', () => { if (socket === ws && !session.exited) setStatus(session, 'Session closed', 'done'); });
