@@ -17,7 +17,8 @@ import (
 // Argo CD application management through the Kubernetes API, using the same kubeconfig
 // credentials and RBAC as every other Rubban action (no separate Argo CD login):
 //   - refresh / hard refresh: the argocd.argoproj.io/refresh annotation the controller watches
-//   - sync and rollback: an `operation` written on the Application, as the Argo CD API server does
+//   - sync and rollback: an `operation` written on the Application, as the Argo CD API server does; the
+//     controller takes sync options and retry from the operation, so the application's own are copied in
 //   - terminate: operationState.phase = Terminating (the Application CRD has no status subresource)
 //   - auto-sync: spec.syncPolicy.automated
 //   - delete: the resources finalizer decides cascading (foreground/background) or not
@@ -30,7 +31,7 @@ const (
 )
 
 // argoSyncOptions maps the UI's boolean options to Argo CD sync option strings, in the order the
-// Node backend emitted them.
+// Node backend emitted them. An application may set others, which have no box in the UI.
 var argoSyncOptions = []struct{ key, value string }{
 	{"skipSchemaValidation", "Validate=false"},
 	{"createNamespace", "CreateNamespace=true"},
@@ -115,18 +116,68 @@ func argoResourceRef(entry any) (kobj.Obj, error) {
 
 var argoInitiatedBy = kobj.Obj{"username": "rubban"}
 
-func argoSyncOperation(options map[string]any) (kobj.Obj, error) {
-	var syncOptions []any
+// argoSyncPolicy is spec.syncPolicy: the application's own sync options, retry and automated sync.
+func argoSyncPolicy(app kobj.Obj) kobj.Obj { return kobj.ObjOf(kobj.ObjOf(app["spec"])["syncPolicy"]) }
+
+// argoOperationOptions are the sync options of an operation: the application's own, except those the
+// request decides (true or false; for the propagation policy a value, or "" for Argo CD's default).
+func argoOperationOptions(app kobj.Obj, options map[string]any) ([]any, error) {
+	name := func(option string) string { before, _, _ := strings.Cut(option, "="); return before }
+	decided := map[string]bool{}
+	var asked, out []any
 	for _, o := range argoSyncOptions {
-		if options[o.key] == true {
-			syncOptions = append(syncOptions, o.value)
+		if on, ok := options[o.key].(bool); ok {
+			decided[name(o.value)] = true
+			if on {
+				asked = append(asked, o.value)
+			}
 		}
 	}
-	if policy := options["prunePropagationPolicy"]; argoTruthy(policy) {
-		if policy != "foreground" && policy != "background" && policy != "orphan" {
-			return nil, apierr.Bad("Invalid prune propagation policy")
+	if policy := options["prunePropagationPolicy"]; policy != nil {
+		decided["PrunePropagationPolicy"] = true
+		if argoTruthy(policy) {
+			if policy != "foreground" && policy != "background" && policy != "orphan" {
+				return nil, apierr.Bad("Invalid prune propagation policy")
+			}
+			asked = append(asked, fmt.Sprintf("PrunePropagationPolicy=%v", policy))
 		}
-		syncOptions = append(syncOptions, fmt.Sprintf("PrunePropagationPolicy=%v", policy))
+	}
+	for _, v := range kobj.ListOf(argoSyncPolicy(app)["syncOptions"]) {
+		if own := kobj.StrOf(v); own != "" && !decided[name(own)] {
+			out = append(out, own)
+		}
+	}
+	return append(out, asked...), nil
+}
+
+// argoOperationRetry is the retry policy of an operation: the application's own unless the request turns
+// it off (false) or on (true), with a limit of its own if it names one. Nil is no retry.
+func argoOperationRetry(app kobj.Obj, options map[string]any) (kobj.Obj, error) {
+	own := kobj.ObjOf(argoSyncPolicy(app)["retry"])
+	switch options["retry"] {
+	case nil:
+		return own, nil
+	case true:
+		retry := kobj.Obj{"limit": 5, "backoff": kobj.Obj{"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+		for key, value := range own {
+			retry[key] = value
+		}
+		if options["retryLimit"] != nil {
+			limit, err := validate.Integer(options["retryLimit"], "retry limit", 1, 100, nil)
+			if err != nil {
+				return nil, err
+			}
+			retry["limit"] = limit
+		}
+		return retry, nil
+	}
+	return nil, nil
+}
+
+func argoSyncOperation(app kobj.Obj, options map[string]any) (kobj.Obj, error) {
+	syncOptions, err := argoOperationOptions(app, options)
+	if err != nil {
+		return nil, err
 	}
 	force := kobj.Obj{"force": options["force"] == true}
 	strategy := kobj.Obj{"hook": force}
@@ -160,12 +211,12 @@ func argoSyncOperation(options map[string]any) (kobj.Obj, error) {
 		}
 	}
 	operation := kobj.Obj{"initiatedBy": argoInitiatedBy, "sync": sync}
-	if options["retry"] == true {
-		limit, err := validate.Integer(options["retryLimit"], "retry limit", 1, 100, validate.Fallback(5))
-		if err != nil {
-			return nil, err
-		}
-		operation["retry"] = kobj.Obj{"limit": limit, "backoff": kobj.Obj{"duration": "5s", "factor": 2, "maxDuration": "3m"}}
+	retry, err := argoOperationRetry(app, options)
+	if err != nil {
+		return nil, err
+	}
+	if len(retry) > 0 {
+		operation["retry"] = retry
 	}
 	return operation, nil
 }
@@ -233,7 +284,7 @@ func run(ctx context.Context, kubectl server.Kubectl, body map[string]any) (any,
 			return nil, apierr.New(argoBusyMessage, 409)
 		}
 		options, _ := body["options"].(map[string]any)
-		operation, err := argoSyncOperation(options)
+		operation, err := argoSyncOperation(app, options)
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +309,7 @@ func run(ctx context.Context, kubectl server.Kubectl, body map[string]any) (any,
 		if app["operation"] != nil {
 			return nil, apierr.New(argoBusyMessage, 409)
 		}
-		if kobj.ObjOf(kobj.ObjOf(app["spec"])["syncPolicy"])["automated"] != nil {
+		if argoSyncPolicy(app)["automated"] != nil {
 			return nil, apierr.New(argoRollbackAutoMessage, 409)
 		}
 		id, err := validate.Integer(body["id"], "history id", 0, 1e9, nil)
@@ -275,7 +326,12 @@ func run(ctx context.Context, kubectl server.Kubectl, body map[string]any) (any,
 		if entry == nil {
 			return nil, apierr.New(fmt.Sprintf("History entry %d was not found", id), 404)
 		}
-		sync := kobj.Obj{"prune": body["prune"] == true, "dryRun": body["dryRun"] == true, "syncStrategy": kobj.Obj{"hook": kobj.Obj{}}}
+		// As Argo CD's own rollback: the application's sync options, and no hooks (an old version's
+		// migration Job is not run again).
+		sync := kobj.Obj{"prune": body["prune"] == true, "dryRun": body["dryRun"] == true, "syncStrategy": kobj.Obj{"apply": kobj.Obj{}}}
+		if own := kobj.ListOf(argoSyncPolicy(app)["syncOptions"]); len(own) > 0 {
+			sync["syncOptions"] = own
+		}
 		if revisions := kobj.ListOf(entry["revisions"]); len(revisions) > 0 {
 			sync["revisions"] = revisions
 			if entry["sources"] != nil {

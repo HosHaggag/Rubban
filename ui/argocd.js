@@ -4,6 +4,7 @@
 import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, link, popupMenu, empty } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { simpleTable, refLink, kindRef, conditionsList, muted } from './detail-common.js';
+import { SYNC_FLAGS, SYNC_OPTIONS, syncDefaults, syncOptionsSent } from './argocd-core.js';
 
 export const APPS = 'applications.argoproj.io';
 const short = value => String(value || '').slice(0, 7);
@@ -63,28 +64,20 @@ export async function terminate(app) {
   await call(app, { action: 'terminate' }, 'Termination requested.');
 }
 
-const OPTION_LABELS = [
-  ['prune', 'Prune', 'Delete resources that are no longer defined in Git'],
-  ['dryRun', 'Dry run', 'Preview the sync without changing the cluster'],
-  ['applyOnly', 'Apply only', 'Skip pre/post-sync hooks'],
-  ['force', 'Force', 'Delete and re-create resources that cannot be patched'],
-];
-const SYNC_OPTION_LABELS = [
-  ['skipSchemaValidation', 'Skip schema validation'], ['createNamespace', 'Auto-create namespace'], ['pruneLast', 'Prune last'],
-  ['applyOutOfSyncOnly', 'Apply out-of-sync only'], ['respectIgnoreDifferences', 'Respect ignore differences'],
-  ['serverSideApply', 'Server-side apply'], ['replace', 'Replace'],
-];
 const checkbox = (name, label, checked = false, title = '') => el('label', { class: 'check-option', title }, el('input', { type: 'checkbox', name, checked }), el('span', { text: label }));
-// Sync dialog for one application (with revision and resource selection) or several (shared options).
+// Sync dialog for one application (its own sync options ticked, a revision, a selection of resources) or
+// several (each keeps its own options, and what is ticked is added).
 export function syncDialog(apps, { preset = {} } = {}) {
   const list = bindAll(apps);
   const single = list.length === 1 ? list[0] : null;
   const form = el('form', { class: 'argo-sync-form' });
   const revision = el('input', { name: 'revision', placeholder: single ? `Target revision (${sourcesOf(single)[0]?.targetRevision || 'HEAD'})` : 'Each application’s target revision', disabled: !single, value: preset.revision || '' });
-  const options = el('div', { class: 'check-grid' }, OPTION_LABELS.map(([name, label, title]) => checkbox(name, label, Boolean(preset[name]), title)));
-  const syncOptions = el('div', { class: 'check-grid' }, SYNC_OPTION_LABELS.map(([name, label]) => checkbox(name, label, Boolean(preset[name]))));
+  const own = syncDefaults(single);
+  const options = el('div', { class: 'check-grid' }, SYNC_FLAGS.map(([name, label, title]) => checkbox(name, label, Boolean(preset[name]), title)));
+  const syncOptions = el('div', { class: 'check-grid' }, SYNC_OPTIONS.map(([name, label, option]) => checkbox(name, label, own.ticked[name], option)));
   const propagation = el('select', { name: 'prunePropagationPolicy', class: 'compact-select' }, el('option', { value: '', text: 'Prune propagation: default (foreground)' }), ['foreground', 'background', 'orphan'].map(value => el('option', { value, text: `Prune propagation: ${value}` })));
-  const retry = el('div', { class: 'inline-fields' }, checkbox('retry', 'Retry on failure'), el('input', { name: 'retryLimit', type: 'number', min: 1, max: 100, value: 5, class: 'narrow', 'aria-label': 'Retry limit' }), muted('attempts'));
+  propagation.value = own.prunePropagationPolicy;
+  const retry = el('div', { class: 'inline-fields' }, checkbox('retry', 'Retry on failure', own.retry), el('input', { name: 'retryLimit', type: 'number', min: 1, max: 100, value: own.retryLimit, placeholder: own.retryHint, class: 'narrow', 'aria-label': 'Retry limit' }), muted('attempts'));
   const resources = single ? (single.status?.resources || []) : [];
   const resourceChecks = resources.map(r => ({ r, box: el('input', { type: 'checkbox', checked: !preset.outOfSyncOnly || r.status === 'OutOfSync' }) }));
   const resourcePanel = single && resources.length ? section(`Resources (${resources.length})`, el('div', {},
@@ -93,16 +86,14 @@ export function syncDialog(apps, { preset = {} } = {}) {
   const status = el('span', { class: 'form-status' });
   const submit = el('button', { type: 'submit', class: 'primary', text: list.length > 1 ? `Sync ${list.length} applications` : 'Synchronize' });
   form.append(
-    single ? el('div', { class: 'field' }, el('label', { text: 'Revision' }), revision) : info(`Applies the same options to ${list.length} applications: ${list.slice(0, 6).map(a => a.metadata.name).join(', ')}${list.length > 6 ? ', …' : ''}.`),
+    single ? el('div', { class: 'field' }, el('label', { text: 'Revision' }), revision) : info(`Syncs ${list.length} applications: ${list.slice(0, 6).map(a => a.metadata.name).join(', ')}${list.length > 6 ? ', …' : ''}. Each keeps the sync options and retry it declares; what you tick here is added.`),
     el('div', { class: 'mini-title', text: 'Sync' }), options,
-    el('div', { class: 'mini-title', text: 'Sync options' }), syncOptions, el('div', { class: 'inline-fields' }, propagation), retry,
+    el('div', { class: 'mini-title', text: 'Sync options' }), syncOptions, own.others.length ? muted(`Also applies, as the application declares: ${own.others.join(', ')}.`) : '', el('div', { class: 'inline-fields' }, propagation), retry,
     resourcePanel, el('div', { class: 'form-actions' }, status, submit));
   form.addEventListener('submit', task(async event => {
     event.preventDefault();
     const data = new FormData(form);
-    const opts = Object.fromEntries([...OPTION_LABELS, ...SYNC_OPTION_LABELS].map(([name]) => [name, data.get(name) === 'on']));
-    opts.prunePropagationPolicy = data.get('prunePropagationPolicy') || undefined;
-    opts.retry = data.get('retry') === 'on'; opts.retryLimit = Number(data.get('retryLimit') || 5);
+    const opts = syncOptionsSent(data, Boolean(single));
     if (single && revision.value.trim()) opts.revision = revision.value.trim();
     if (resourceChecks.length) {
       const chosen = resourceChecks.filter(c => c.box.checked).map(({ r }) => ({ group: r.group || '', kind: r.kind, name: r.name, namespace: r.namespace || '' }));

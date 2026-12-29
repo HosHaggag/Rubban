@@ -130,7 +130,7 @@ func TestArgoCDActions(t *testing.T) {
 
 	post(map[string]any{"action": "rollback", "id": 3, "prune": true})
 	op = argoPatchOf(t, f.Last()).(map[string]any)["operation"].(map[string]any)["sync"]
-	wantRollback := map[string]any{"prune": true, "dryRun": false, "syncStrategy": map[string]any{"hook": map[string]any{}}, "revision": "abc123", "source": map[string]any{"repoURL": "https://git.example/apps.git", "path": "web"}}
+	wantRollback := map[string]any{"prune": true, "dryRun": false, "syncStrategy": map[string]any{"apply": map[string]any{}}, "revision": "abc123", "source": map[string]any{"repoURL": "https://git.example/apps.git", "path": "web"}}
 	if !reflect.DeepEqual(op, argoNorm(t, wantRollback)) {
 		t.Fatalf("rollback %v", op)
 	}
@@ -203,6 +203,62 @@ func TestArgoCDActions(t *testing.T) {
 	}
 	if r := f.Get("/api/argocd"); r.Status != 404 {
 		t.Fatalf("GET %d", r.Status)
+	}
+}
+
+// The Argo CD controller takes sync options and the retry policy from the operation it runs, never from
+// the application, so whoever writes an operation copies them in. One without them applied client-side,
+// or reset the replicas an autoscaler owns, for an application that declares ServerSideApply or
+// RespectIgnoreDifferences.
+func TestArgoCDOperationsCarryTheApplicationsOwnSyncPolicy(t *testing.T) {
+	retry := map[string]any{"limit": 3, "backoff": map[string]any{"duration": "10s", "factor": 3, "maxDuration": "10m"}}
+	source := map[string]any{"repoURL": "https://git.example/apps.git", "path": "web"}
+	app := map[string]any{
+		"metadata": map[string]any{"name": "web", "namespace": "argocd", "resourceVersion": "42"},
+		"spec": map[string]any{"source": source, "syncPolicy": map[string]any{"retry": retry,
+			"syncOptions": []any{"ServerSideApply=true", "SkipDryRunOnMissingResource=true", "RespectIgnoreDifferences=true", "PrunePropagationPolicy=background"}}},
+		"status": map[string]any{"history": []any{map[string]any{"id": 3, "revision": "abc123", "source": source}}},
+	}
+	f := servertest.NewArgs(t, func(args []string, _ server.RunOptions) server.Result {
+		if slices.Contains(args, "get") {
+			return servertest.Out(app, 0)
+		}
+		return servertest.Out("done", 0)
+	})
+	operation := func(body map[string]any) map[string]any {
+		t.Helper()
+		body["context"], body["namespace"], body["name"] = "dev", "argocd", "web"
+		if r := f.Post("/api/argocd", body); r.Status != 200 {
+			t.Fatalf("%d %s", r.Status, r.Raw)
+		}
+		return argoPatchOf(t, f.Last()).(map[string]any)["operation"].(map[string]any)
+	}
+	own := []any{"ServerSideApply=true", "SkipDryRunOnMissingResource=true", "RespectIgnoreDifferences=true", "PrunePropagationPolicy=background"}
+	for name, c := range map[string]struct {
+		options   map[string]any
+		sync      []any
+		wantRetry any
+	}{
+		"nothing asked":              {nil, own, retry},
+		"only a prune":               {map[string]any{"prune": true}, own, retry},
+		"an option added":            {map[string]any{"createNamespace": true}, append(append([]any{}, own...), "CreateNamespace=true"), retry},
+		"options turned off":         {map[string]any{"serverSideApply": false, "respectIgnoreDifferences": true, "replace": false, "prunePropagationPolicy": "", "retry": false}, []any{"SkipDryRunOnMissingResource=true", "RespectIgnoreDifferences=true"}, nil},
+		"another propagation policy": {map[string]any{"prunePropagationPolicy": "orphan", "retry": true}, []any{"ServerSideApply=true", "SkipDryRunOnMissingResource=true", "RespectIgnoreDifferences=true", "PrunePropagationPolicy=orphan"}, retry},
+		"another retry limit":        {map[string]any{"retry": true, "retryLimit": 7}, own, map[string]any{"limit": 7, "backoff": retry["backoff"]}},
+	} {
+		op := operation(map[string]any{"action": "sync", "options": c.options})
+		if got := op["sync"].(map[string]any)["syncOptions"]; !reflect.DeepEqual(got, argoNorm(t, c.sync)) {
+			t.Errorf("%s: sync options %v, want %v", name, got, c.sync)
+		}
+		if got := op["retry"]; !reflect.DeepEqual(got, argoNorm(t, c.wantRetry)) {
+			t.Errorf("%s: retry %v, want %v", name, got, c.wantRetry)
+		}
+	}
+	// Argo CD's own rollback applies the old revision without its hooks: a PreSync migration of an old
+	// version must not run again.
+	sync := operation(map[string]any{"action": "rollback", "id": 3})["sync"].(map[string]any)
+	if !reflect.DeepEqual(sync["syncOptions"], argoNorm(t, own)) || !reflect.DeepEqual(sync["syncStrategy"], map[string]any{"apply": map[string]any{}}) {
+		t.Errorf("rollback %v", sync)
 	}
 }
 

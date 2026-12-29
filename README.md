@@ -422,7 +422,7 @@ Rubban acts with *your* Kubernetes identity, so cluster RBAC decides what works.
 
 **Settings › Access** checks all of these for you: it asks the cluster what your identity may do in the namespace you choose, and **Copy as text** gives you something to send to an administrator.
 
-Argo CD actions do not need an Argo CD login. Rubban updates the Application objects the same way the Argo CD API server does, so your cluster RBAC decides what you can do. If you cannot list Argo CD applications in all namespaces, Rubban falls back to the `argocd` namespace.
+Argo CD actions do not need an Argo CD login. Rubban updates the Application objects the same way the Argo CD API server does, so your cluster RBAC decides what you can do. A sync applies the sync options and the retry the application declares, which the Sync dialog shows ticked and can change for that one sync; a rollback applies the old revision with the same options and without its hooks. If you cannot list Argo CD applications in all namespaces, Rubban falls back to the `argocd` namespace.
 
 ---
 

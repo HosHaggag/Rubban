@@ -1,6 +1,7 @@
 // Helm and Argo CD forms with two clusters, checked at request level (the fake servers run with
 // -gitops): a bulk Hard refresh of Argo CD applications stays on staging when the prod tab comes to
-// the front half way, and the Upgrade dialog of one release never holds the values of another.
+// the front half way, a Sync and a Roll back carry the sync options the application declares, and the
+// Upgrade dialog of one release never holds the values of another.
 import { sleep } from '../cdp.mjs';
 
 async function run(page, { url, token, apiUrls }) {
@@ -48,6 +49,36 @@ async function run(page, { url, token, apiUrls }) {
     for (let i = 0; i < 40 && await refreshed('staging') + await refreshed('prod') < selected; i++) await sleep(250);
     const [staging, prod] = [await refreshed('staging'), await refreshed('prod')];
     if (prod || staging !== selected) throw new Error(`${staging} of ${selected} applications refreshed on staging and ${prod} on prod`);
+  });
+
+  await check('Argo CD: Sync and Roll back carry the sync options the application declares', async () => {
+    const path = `${apiUrls.staging}/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/storefront`;
+    const syncPolicy = { syncOptions: ['ServerSideApply=true', 'RespectIgnoreDifferences=true', 'SkipDryRunOnMissingResource=true'], retry: { limit: 3, backoff: { duration: '10s', factor: 3, maxDuration: '10m' } } };
+    await fetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ spec: { syncPolicy } }) });
+    // The fake's stand-in for the controller keeps the operation it ran in status.operationState.
+    const ran = async before => {
+      for (let i = 0; i < 40; i++) {
+        const { operation, status } = await (await fetch(path)).json();
+        if (!operation && status.operationState?.finishedAt && JSON.stringify(status.operationState.operation) !== before) return status.operationState.operation;
+        await sleep(250);
+      }
+      throw new Error('no operation ran');
+    };
+    const before = JSON.stringify((await (await fetch(path)).json()).status.operationState.operation);
+    await front('staging'); await sleep(1500); await nav('Manage'); await sleep(1500);
+    await go(`[...document.querySelectorAll('#main tbody tr')].find(r => r.innerText.split(/\\s+/).includes('storefront'))?.querySelector('button.row-menu')`, 'row menu of storefront'); await sleep(150);
+    await go(`[...document.querySelectorAll('.menu-item')].find(e => /Sync…$/.test(e.innerText.trim()))`, 'Sync… in the menu'); await sleep(300);
+    const ticked = await page.eval(`[...document.querySelectorAll('#action-dialog[open] .check-grid input:checked')].map(i => i.name).join(' ')`);
+    if (ticked !== 'respectIgnoreDifferences serverSideApply') throw new Error(`the dialog opened with "${ticked}" ticked`);
+    if (!/SkipDryRunOnMissingResource=true/.test(await page.eval(`document.querySelector('#action-dialog[open]').innerText`))) throw new Error('the dialog does not name the option it has no box for');
+    await go(`document.querySelector('#action-dialog[open] button[type=submit]')`, 'Synchronize');
+    const sync = await ran(before);
+    if (sync.sync.syncOptions?.length !== 3 || sync.retry?.limit !== 3 || sync.retry.backoff?.duration !== '10s') throw new Error(`Sync wrote ${JSON.stringify(sync)}`);
+    await page.eval(`[...document.querySelectorAll('#main tbody tr')].find(r => r.innerText.split(/\\s+/).includes('storefront'))?.click()`);
+    await page.waitForFunction(`[...document.querySelectorAll('#drawer button')].some(b => b.textContent.trim() === 'Roll back')`, { timeout: 8000 });
+    await go(`[...document.querySelectorAll('#drawer button')].find(b => b.textContent.trim() === 'Roll back')`, 'Roll back in the history');
+    const back = await ran(JSON.stringify(sync));
+    if (back.sync.syncOptions?.length !== 3 || !back.sync.syncStrategy?.apply) throw new Error(`Roll back wrote ${JSON.stringify(back)}`);
   });
 
   const repo = await helm({ action: 'repo-add', repo: 'fake', url: `${apiUrls.staging}/_fakeapi/charts/` });
