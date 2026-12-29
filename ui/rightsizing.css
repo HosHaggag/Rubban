@@ -60,7 +60,10 @@
 .rs-table td.rs-rec-col{min-width:170px;max-width:280px;font-size:11.5px;line-height:1.4}
 .rs-save{color:var(--good-text);font-variant-numeric:tabular-nums}
 .rs-cost-up{color:var(--warn-text);font-variant-numeric:tabular-nums}
-.rs-actions-col{width:1%;white-space:nowrap}
+/* As in every list, the ⋮ stays in view when the table is wider than its panel (td.menu-col in style.css). */
+.rs-actions-col{width:1%;white-space:nowrap;position:sticky;right:0}
+th.rs-actions-col{z-index:2}
+td.rs-actions-col{background:var(--panel)}
 .rs-row-actions{display:inline-flex;align-items:center;gap:2px}
 
 .rs-detail td{height:auto;padding:0;max-width:none;white-space:normal;background:var(--panel-2)}

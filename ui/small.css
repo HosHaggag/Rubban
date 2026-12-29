@@ -49,7 +49,7 @@
   main .usage-strip{display:block;margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   main .strip-item{margin-right:12px}
   /* A row is one line, as in every list of more than 120: the whole text is in the cell's tooltip and in the details. */
-  main .table-scroll td.wrap{white-space:nowrap;padding-top:0;padding-bottom:0}
+  main .table-scroll td.wrap:not(.rs-rec-col){white-space:nowrap;padding-top:0;padding-bottom:0}
   main .table-scroll :is(.tags,.condition-list,.container-squares){flex-wrap:nowrap}
   /* Review and Apply stay in view under the editor of a dialog. */
   .action-dialog .editor{min-height:max(140px,calc(88vh - 270px))}

@@ -95,7 +95,14 @@ async function run(page) {
       }
     });
 
+    await step('the row menu of Rightsizing', async () => {
+      await openView('rightsizing'); await page.waitFor('.rs-table tbody tr.rs-row .row-menu', { timeout: 20000, visible: false }); await sleep(300);
+      const menu = await page.eval(`(() => { document.querySelector('.rs-table').scrollIntoView({ block: 'start' }); const head = document.querySelector('.rs-table thead').getBoundingClientRect().bottom; const row = [...document.querySelectorAll('.rs-table tbody tr.rs-row')].find(tr => tr.getBoundingClientRect().top >= head); return ${REACH}(row?.querySelector('.row-menu')); })()`);
+      if (menu) fail(`the ⋮ of a workload is ${menu}`);
+    });
+
     await step('the details, dialogs and the palette', async () => {
+      await pods();
       await press('#main tbody tr.clickable td.name');
       await page.waitFor('#drawer .detail-tabs', { timeout: 15000 }); await inWindow('#drawer', 'the details'); await expectReach('#drawer-close', 'the × of the details');
       await page.press('Escape'); await sleep(200);
