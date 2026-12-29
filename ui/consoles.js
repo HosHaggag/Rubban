@@ -19,7 +19,7 @@ let front = null; // the console on screen
 let paint = null; // draws the bar on screen again
 const pages = new Map(); // [context, console id] → { items, read, shown }: what its page drew last
 const closing = new Map(); // key → the request that closes it, which opening it again waits for
-const closedByHand = new Set(); // opened again, these sign in anew
+const closedByHand = new Set(); // keys: opened again, these sign in anew
 const host = () => $('#console-host');
 
 // ---- The host -----------------------------------------------------------------------------------
@@ -114,7 +114,6 @@ function closeConsole(entry) {
   entries.delete(entry.key);
   if (front === entry) leaveConsoles();
   entry.box.remove();
-  closedByHand.add(entry.key);
   if (!entry.opened) return; // still opening: closed when it is open
   const request = release(entry.port).finally(() => { if (closing.get(entry.key) === request) closing.delete(entry.key); });
   closing.set(entry.key, request);
@@ -264,7 +263,7 @@ function consoleBar(entry, items, { heading, pick, refresh }) {
   again.title = `Look for ${def.title} again. The console stays as it is.`; again.setAttribute('aria-label', `Refresh the list of ${def.title} instances`);
   const reload = button('↻ Reload console', () => load(entry, { fresh: true }), 'compact');
   reload.title = 'Load the console again, at the same place';
-  const close = button('✕ Close', () => { closeConsole(entry); if (def.away) def.away(); else hooks.openView('overview'); }, 'compact');
+  const close = button('✕ Close', () => { closedByHand.add(entry.key); closeConsole(entry); if (def.away) def.away(); else hooks.openView('overview'); }, 'compact');
   close.title = 'Close the console and its port forward';
   const note = def.note || instance.note;
   const node = el('div', {},

@@ -473,6 +473,12 @@ func TestEmbedProxyAsksToTryAgainWithoutATunnel(t *testing.T) {
 	}
 	mu.Unlock()
 
+	const notStarted = "The port forward to services/x:80 did not start: no pod"
+	_, other := embedTestProxy(t, embedProxyOptions{target: func(context.Context) (int, error) { return 0, errors.New(notStarted) }})
+	if _, body := embedTestGet(t, other+"/x", nil); body != notStarted {
+		t.Fatalf("%q", body)
+	}
+
 	for how, headers := range map[string]map[string]string{"a frame": {"Sec-Fetch-Dest": "iframe"}, "a browser that does not say": {"Accept": "text/html,*/*"}} {
 		res, body := embedTestGet(t, base+"/ui/", headers)
 		if res.StatusCode != 503 || res.Header.Get("Retry-After") != "2" || res.Header.Get("Cache-Control") != "no-store" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {

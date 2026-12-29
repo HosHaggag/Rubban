@@ -454,7 +454,10 @@ func (p *embedProxy) fail(w *embedWriter, r *http.Request, err error) {
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	reason := "The port forward is not answering: " + err.Error()
+	reason := err.Error()
+	if !strings.HasPrefix(reason, "The port forward ") { // one that did not start says so itself
+		reason = "The port forward is not answering: " + reason
+	}
 	var moved consoleMoved
 	if errors.As(err, &moved) {
 		reason = moved.text
