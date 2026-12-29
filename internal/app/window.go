@@ -118,8 +118,8 @@ type WindowPlan struct {
 // minimumOn is the smallest size the window may be given on a display: never more than its work area,
 // or it could not be made to fit there at all, and no more than Windows gives a window it snaps to a
 // half, a third or a quarter of the screen, as far as the page is of use in that. A window that may
-// not get as narrow as its place keeps its left edge there and hangs over the right one, and on a
-// 1280 wide screen that took the minimize, maximize and close buttons off it.
+// not get as narrow as its place keeps its left edge there and hangs over the right one: 800 pixels
+// on the right half of a 1280 wide screen leave its minimize, maximize and close buttons outside.
 func minimumOn(work Rect) (width, height int) {
 	return min(minWidth, work.Width, max(leastWidth, work.Width/3)), min(minHeight, work.Height, max(leastHeight, work.Height/2))
 }
