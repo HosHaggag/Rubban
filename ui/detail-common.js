@@ -1,6 +1,6 @@
 // Building blocks for resource detail drawers: object metadata, consumption meters, owned pods,
 // conditions, tolerations, metrics charts (Prometheus, or session history from metrics-server).
-import { hooks, el, button, badge, info, loading, mini, get, post, table, dl, link, chips, section, age, dateText, statusOf, liveKey, task } from './kit.js';
+import { state, hooks, el, button, badge, info, loading, mini, get, post, table, dl, link, chips, section, age, dateText, statusOf, liveKey, task } from './kit.js';
 import { formatCPU, formatBytes, formatPercent, selectorText } from './format.js';
 import { lineChart, meter } from './charts.js';
 import { kindColumns, pageContext, resourceForKind, controllerOf } from './kinds.js';
@@ -128,10 +128,16 @@ export function podsSection(selected, query, { filter, title = 'Pods', onSummary
 // ---- Metrics tab ------------------------------------------------------------------------------
 const providerCache = new Map();
 export const resetPrometheusProvider = context => { if (context) providerCache.delete(context); else providerCache.clear(); };
+// Every view of a cluster uses the answer, so the request does not end with the page that asked first,
+// and one that got no answer (cut off, Rubban unreachable) is not remembered as "no Prometheus".
 export async function prometheusProvider(context, refresh = false) {
   const cached = providerCache.get(context);
   if (!refresh && cached && Date.now() - cached.at < 120000) return cached.value;
-  const result = await get('/api/prometheus/provider', { context, refresh: refresh ? '1' : undefined }).catch(error => ({ provider: null, error: error.message }));
+  let result;
+  try { result = await get('/api/prometheus/provider', { context, refresh: refresh ? '1' : undefined }, { signal: new AbortController().signal }); } catch (error) {
+    result = { provider: null, error: error.message };
+    if (!error.status) return result;
+  }
   providerCache.set(context, { at: Date.now(), value: result });
   return result;
 }
@@ -148,12 +154,13 @@ export function metricsView(selected, spec) {
   const containerSelect = spec.containers?.length > 1 ? el('select', { class: 'compact-select', 'aria-label': 'Container' }, el('option', { value: '', text: 'All containers' }), spec.containers.map(name => el('option', { value: name, text: name }))) : null;
   containerSelect?.addEventListener('change', () => load());
   root.append(el('div', { class: 'metrics-toolbar' }, sourceBadge, el('span', { class: 'spacer' }), containerSelect, rangeSelect, refresh), grid);
-  let generation = 0;
+  let generation = 0; const page = state.pageAbort?.signal;
   async function load(force = false) {
     const id = ++generation;
     grid.replaceChildren(loading('Loading metrics…'));
     let provider = await prometheusProvider(selected.context, force);
-    if (id !== generation) return;
+    // Left meanwhile: nobody is there to read the charts.
+    if (id !== generation || (page?.aborted && !root.isConnected)) return;
     let fallbackReason = '';
     if (provider.provider) {
       const range = RANGES.find(r => r.id === rangeSelect.value) || RANGES[0];
