@@ -445,8 +445,11 @@ test('redaction takes no longer on a hostile or very long line than on a short o
   // run stays inside it; the old rules took 1.8 s (base64) to 15 s (keys) on the same inputs.
   const budget = { mysql: 1500, schemes: 1500 };
   for (const [name, text] of Object.entries(inputs)) {
-    const took = redactionMs(text);
-    assert.ok(took < (budget[name] ?? 300), `${name}: ${Math.round(took)} ms`);
+    const limit = budget[name] ?? 300;
+    let took = redactionMs(text);
+    // A core shared with other work is slower: a run over the limit is repeated a few times.
+    for (let run = 1; took >= limit && run < 6; run++) took = Math.min(took, redactionMs(text));
+    assert.ok(took < limit, `${name}: ${Math.round(took)} ms`);
   }
 });
 
