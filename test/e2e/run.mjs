@@ -66,8 +66,10 @@ async function chooseFakeapi(page) {
 async function openRubban(b, stack, { choose = true, settle = 1500 } = {}) {
   const page = await b.newPage();
   await page.goto(stack.url);
-  await page.waitFor('#context-switcher', { visible: false });
-  await sleep(1500);
+  await page.waitForFunction(`document.documentElement.dataset.ready === 'true'`, { timeout: 30000 });
+  // On a data folder that has not seen it, the tour opens 600 ms after the page is ready. It lies over
+  // everything, so one that came unnoticed would keep every click of the run from the page.
+  for (const end = Date.now() + 1500; Date.now() < end && !await page.count('.tour-card');) await sleep(100);
   if (await page.count('.tour-card')) {
     await page.eval(`[...document.querySelectorAll('.tour-card button')].find(b => b.innerText.trim() === 'Skip tour').click()`);
     await sleep(500);
