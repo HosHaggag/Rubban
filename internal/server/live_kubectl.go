@@ -76,7 +76,16 @@ type kubectlProxy struct {
 
 func (p *kubectlProxy) BaseURL() string       { return p.baseURL }
 func (p *kubectlProxy) Done() <-chan struct{} { return p.done }
-func (p *kubectlProxy) Stop()                 { p.once.Do(func() { procutil.Kill(p.cmd.Process) }) }
+
+// Stop ends the proxy. Once it has exited its process number can belong to another program, so there
+// is nothing left to signal.
+func (p *kubectlProxy) Stop() {
+	select {
+	case <-p.done:
+	default:
+		p.once.Do(func() { procutil.Kill(p.cmd.Process) })
+	}
+}
 
 // Start launches the proxy and waits for the line announcing its port.
 func (s kubectlProxyStarter) Start(ctx context.Context, kubeContext string) (live.Proxy, error) {

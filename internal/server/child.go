@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/procutil"
@@ -27,11 +28,18 @@ type ChildProc interface{ Kill() }
 type ChildSpawner func(command string, args, env []string, hooks ChildHooks) (ChildProc, error)
 
 type execChild struct {
-	proc *os.Process
-	once sync.Once
+	proc   *os.Process
+	once   sync.Once
+	exited atomic.Bool
 }
 
-func (c *execChild) Kill() { c.once.Do(func() { procutil.Kill(c.proc) }) }
+// Kill ends the child and what it started. It does nothing once the child has exited: a feature may
+// keep a finished child for hours, and its process number can belong to another program by then.
+func (c *execChild) Kill() {
+	if !c.exited.Load() {
+		c.once.Do(func() { procutil.Kill(c.proc) })
+	}
+}
 
 // SpawnChild is the real spawner: no shell, own process group, tracked so Backend.Close kills it.
 func (b *Backend) SpawnChild(command string, args, env []string, hooks ChildHooks) (ChildProc, error) {
@@ -58,6 +66,7 @@ func (b *Backend) SpawnChild(command string, args, env []string, hooks ChildHook
 		return nil, err
 	}
 	b.procs.add(cmd.Process)
+	child := &execChild{proc: cmd.Process}
 	var readers sync.WaitGroup
 	for _, stream := range []interface{ Read([]byte) (int, error) }{stdout, stderr} {
 		readers.Add(1)
@@ -84,8 +93,9 @@ func (b *Backend) SpawnChild(command string, args, env []string, hooks ChildHook
 				code = ee.ExitCode()
 			}
 		}
+		child.exited.Store(true)
 		b.procs.remove(cmd.Process)
 		hooks.Exited(code)
 	}()
-	return &execChild{proc: cmd.Process}, nil
+	return child, nil
 }

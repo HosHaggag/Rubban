@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
@@ -199,7 +200,7 @@ func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 		fail(websocket.StatusInternalError, "Log command failed", err)
 		return
 	}
-	defer b.TrackProcess(cmd.Process)()
+	untrack := b.TrackProcess(cmd.Process)
 	// Reading drives close detection; closing the socket kills kubectl.
 	go func() {
 		for {
@@ -209,7 +210,14 @@ func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	go func() { <-ctx.Done(); procutil.Kill(cmd.Process) }()
+	// A stream that ended by itself cancels too: by then the process number can belong to another program.
+	var exited atomic.Bool
+	go func() {
+		<-ctx.Done()
+		if !exited.Load() {
+			procutil.Kill(cmd.Process)
+		}
+	}()
 	var wmu sync.Mutex
 	var wg sync.WaitGroup
 	pipe := func(rd io.Reader) {
@@ -245,6 +253,8 @@ func serveLogs(b Backend, w http.ResponseWriter, r *http.Request) {
 	go pipe(stderr)
 	wg.Wait()
 	waitErr := cmd.Wait()
+	exited.Store(true)
+	untrack()
 	if ctx.Err() != nil {
 		_ = conn.CloseNow()
 		return
