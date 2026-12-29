@@ -146,12 +146,14 @@ export function formatPrice(value, currency = DEFAULT_PRICES.currency) {
 // ---- Which pods belong to a workload -----------------------------------------------------------
 // Pod names follow the controller: <deployment>-<template hash>-<5>, <statefulset>-<ordinal>,
 // <daemonset>-<5>. History outlives the pods it was recorded for, so it is matched by name.
+// The template hash is a 32-bit number that Kubernetes writes with 4-9, b, c, d and f only, so no word
+// passes for one: the pods of a Job or DaemonSet called <deployment>-migrate are not the Deployment's.
 const escapeRE = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function podPattern(kind, name) {
   const base = escapeRE(name);
   if (kind === 'StatefulSet') return new RegExp(`^${base}-\\d+$`);
   if (kind === 'DaemonSet') return new RegExp(`^${base}-[a-z0-9]{5}$`);
-  return new RegExp(`^${base}-[a-z0-9]{1,10}-[a-z0-9]{5}$`);
+  return new RegExp(`^${base}-[4-9bcdf]{5,10}-[a-z0-9]{5}$`);
 }
 export const podMatchesWorkload = (kind, name, podName) => podPattern(kind, name).test(podName);
 

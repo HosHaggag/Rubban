@@ -281,9 +281,12 @@ func normalTemplate(t any) any {
 	return out
 }
 
+// templateHash is a pod-template-hash as the Deployment controller writes it: a 32-bit hash in decimal
+// with each digit as one of 4-9, b, c, d and f (rand.SafeEncodeString). The UI knows a Deployment's
+// pods, when they are gone, by that part of their names.
 func templateHash(t Object) string {
 	raw, _ := json.Marshal(normalTemplate(t))
-	return fmt.Sprintf("%08x", fnvOf(string(raw))) + "b"
+	return strings.Map(func(digit rune) rune { return rune("456789bcdf"[digit-'0']) }, fmt.Sprint(fnvOf(string(raw))))
 }
 
 func fnvOf(s string) uint32 {

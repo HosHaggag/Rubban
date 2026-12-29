@@ -3,6 +3,7 @@ package livetest
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"testing"
 	"time"
 )
@@ -91,6 +92,20 @@ func TestDeploymentControllerRollsOutAndBack(t *testing.T) {
 		p := pods()
 		return sets()[first] == before[first]+2 && p[first] == replicas && p[second] == 0
 	})
+}
+
+func TestTemplateHashIsWrittenAsKubernetesWritesIt(t *testing.T) {
+	seen := map[string]bool{}
+	for i := range 200 {
+		hash := templateHash(Object{"spec": Object{"containers": []any{Object{"name": "app", "image": fmt.Sprintf("app:%d", i)}}}})
+		if !regexp.MustCompile(`^[4-9bcdf]{5,10}$`).MatchString(hash) {
+			t.Fatalf("template %d: %q", i, hash)
+		}
+		seen[hash] = true
+	}
+	if len(seen) != 200 {
+		t.Fatalf("%d different hashes for 200 templates", len(seen))
+	}
 }
 
 func TestJSONPatchOps(t *testing.T) {

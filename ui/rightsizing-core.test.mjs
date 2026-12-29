@@ -81,6 +81,19 @@ test('pods are matched to their controller by name', () => {
   assert.ok(!podMatchesWorkload('DaemonSet', 'edge.gw', 'edgeXgw-x7k2p'));
 });
 
+test('the pods of a Job, DaemonSet or CronJob named after a Deployment do not set its recommendation', () => {
+  for (const own of ['web-7d9f8c6b5-x2x4z', 'web-66b6c48dd5-k8s2p', 'web-596d7996bb-9xk2p']) assert.ok(podMatchesWorkload('Deployment', 'web', own), own);
+  for (const other of ['web-migrate-9xk2p', 'web-agent-k8s2p', 'web-db-x7k2p', 'web-29768399-abcde', 'web-worker-7d9f8c6b5-x2x4z']) assert.ok(!podMatchesWorkload('Deployment', 'web', other), other);
+  // A migration Job whose container has the application's name, once at 1.9 cores and 3 GiB.
+  const web = [container('app', { cpu: '100m', memory: '128Mi' })];
+  const rows = [{ namespace: 'shop', pod: 'web-7d9f8c6b5-x2x4z', container: 'app', cpu: 0.08, memory: 100 * Mi }, { namespace: 'shop', pod: 'web-migrate-9xk2p', container: 'app', cpu: 1.9, memory: 3 * Gi }];
+  const advice = usage => recommendationText(analyzeWorkload(deployment(web, { name: 'web', usage })));
+  assert.equal(advice(historyForWorkload(rows, 'shop', 'Deployment', 'web', 604800)), 'Keep as is');
+  const store = createSampleStore();
+  store.add('c', new Map(rows.map(row => [`shop/${row.pod}`, { timestamp: 't', containers: new Map([['app', { cpu: row.cpu, memory: row.memory }]]) }])), 1000);
+  assert.equal(advice(store.forWorkload('c', 'shop', 'Deployment', 'web')), 'Keep as is');
+});
+
 test('the session store keeps each scrape once and pools a workload\'s pods', () => {
   const store = createSampleStore();
   const snap = (stamp, a, b) => new Map([
@@ -147,9 +160,9 @@ test('a container keeps its newest samples, and a cluster no longer open is forg
 test('Prometheus rows fold into the busiest pod per container', () => {
   const rows = [
     { namespace: 'shop', pod: 'cart-5f6d7c8b9-aaaaa', container: 'app', cpu: 0.01, memory: 50 * Mi },
-    { namespace: 'shop', pod: 'cart-6a7b8c9d-ccccc', container: 'app', cpu: 0.03, memory: 40 * Mi },
-    { namespace: 'shop', pod: 'cart-6a7b8c9d-ccccc', container: 'proxy', cpu: 0.002, memory: null },
-    { namespace: 'other', pod: 'cart-6a7b8c9d-ddddd', container: 'app', cpu: 5, memory: 5 * Gi },
+    { namespace: 'shop', pod: 'cart-68b7c9d5f-ccccc', container: 'app', cpu: 0.03, memory: 40 * Mi },
+    { namespace: 'shop', pod: 'cart-68b7c9d5f-ccccc', container: 'proxy', cpu: 0.002, memory: null },
+    { namespace: 'other', pod: 'cart-68b7c9d5f-ddddd', container: 'app', cpu: 5, memory: 5 * Gi },
   ];
   const history = historyForWorkload(rows, 'shop', 'Deployment', 'cart', 604800);
   assert.deepEqual(history.get('app'), { cpu: 0.03, memory: 50 * Mi, pods: 2, source: 'prometheus', window: 604800 });
