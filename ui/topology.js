@@ -224,13 +224,15 @@ function createCanvas({ context, onOpen, signal, compact = false, label = 'Topol
       const tail = `${dots.length > max ? `+${dots.length - max} · ` : ''}${node.pods.ready}/${node.pods.total}`;
       group.append(svg('text', { class: 'topo-pods-text', x: w - 11, y: h - 8.5 }, tail));
     }
-    group._menu = () => (node.missing || !node.item ? null : hooks.objectMenu(resourceOf(node), { kind: node.kind, ...node.item }, { context }));
+    // A node is drawn again only when it looks different; what it opens is the object as it is now.
+    const now = () => nodesById.get(node.id) || node;
+    group._menu = () => { const { missing, item, kind } = now(); return missing || !item ? null : hooks.objectMenu(resourceOf(now()), { kind, ...item }, { context }); };
     group.addEventListener('pointerenter', () => { hoverId = node.id; paint(); });
     group.addEventListener('pointerleave', () => { if (hoverId === node.id) { hoverId = null; paint(); } });
     group.addEventListener('focus', () => { focusId = node.id; reveal(node.id); paint(); });
     group.addEventListener('blur', () => { if (focusId === node.id) { focusId = null; paint(); } });
-    group.addEventListener('click', () => { selectedId = node.id; paint(); onOpen(node); });
-    group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectedId = node.id; paint(); onOpen(node); } });
+    group.addEventListener('click', () => { selectedId = node.id; paint(); onOpen(now()); });
+    group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectedId = node.id; paint(); onOpen(now()); } });
     return group;
   }
   function update(nextLayout, nextGraph, { selected } = {}) {

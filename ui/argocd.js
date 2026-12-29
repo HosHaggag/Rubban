@@ -1,7 +1,7 @@
 // Argo CD application management: the Manage view (status cards, filters, bulk actions and an
 // errors list) and the Application details (problems, last operation, resources, history) with
 // refresh, hard refresh, sync, terminate, auto-sync, rollback and delete.
-import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, link, popupMenu, empty } from './kit.js';
+import { state, hooks, el, button, badge, info, loading, post, table, dl, section, age, dateText, task, toast, modal, confirmAction, page, actions, readStore, writeStore, liveKey, liveStamp, link, popupMenu, empty } from './kit.js';
 import { resourceForKind } from './kinds.js';
 import { simpleTable, refLink, kindRef, conditionsList, muted } from './detail-common.js';
 import { remoteItems } from './menus-core.js';
@@ -329,7 +329,7 @@ export function argoManagerPage({ liveList, liveBadge, consumeResync, refreshVie
     { id: 'source', title: 'Source', render: row => row.source, sort: row => row.source },
     { id: 'message', title: 'Message', class: 'wrap', locked: true, render: row => el('span', { class: 'argo-message', text: row.message }), sort: row => row.message },
     { id: 'when', title: 'When', render: row => (row.time ? `${age(row.time)} ago` : '—'), sort: row => -(new Date(row.time || 0).getTime()) },
-  ], row => hooks.showResource(row.app, APPS), { id: 'argo:errors', menu: row => hooks.objectMenu(APPS, row.app, { context: clusterOf(row.app) }), key: row => row.key, stamp: row => `${row.message}|${row.time}`, pending: true, placeholder: 'Filter errors…', empty: 'No Argo CD errors or warnings. Every application is reporting cleanly.', searchText: row => `${row.app.metadata.name} ${row.source} ${row.message}`.toLowerCase() });
+  ], row => hooks.showResource(row.app, APPS), { id: 'argo:errors', menu: row => hooks.objectMenu(APPS, row.app, { context: clusterOf(row.app) }), key: row => row.key, stamp: row => `${liveStamp(row.app)}|${row.message}|${row.time}`, pending: true, placeholder: 'Filter errors…', empty: 'No Argo CD errors or warnings. Every application is reporting cleanly.', searchText: row => `${row.app.metadata.name} ${row.source} ${row.message}`.toLowerCase() });
   root.append(el('div', { class: 'cards argo-cards' }, Object.values(cards).map(card => card.node)),
     el('div', { class: 'filter-bar' }, syncSelect, healthSelect, projectSelect, problemsToggle),
     view,

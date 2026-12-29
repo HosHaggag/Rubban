@@ -3,7 +3,8 @@
 // clusters: a menu belongs to the page it was opened on (when a key brings another tab, cluster or view
 // to the front it closes, instead of staying open over a list it does not belong to: Restart in a menu
 // opened on staging restarted staging's Deployment while the window showed production).
-import { drive } from '../drive.mjs';
+import { sleep } from '../cdp.mjs';
+import { drive, cluster } from '../drive.mjs';
 
 // What the open menu shows: its texts, its place, and which item is nearest to (x, y).
 const LOOK = `(() => {
@@ -166,8 +167,8 @@ async function place(page) {
 // Every kind of object that has a menu: what the menu says it is, some of its items, and what the items do.
 async function objects(page, { apiUrl }) {
   const failures = []; const done = [];
-  const { ui, rightClick, choose, gone, expect } = menus(page);
-  let shown = '';
+  const { ui, read, rightClick, choose, gone, expect } = menus(page);
+  const api = cluster(apiUrl); let shown = '';
   const open = async view => { if (view && view !== shown) { if (view.startsWith('#')) await page.click(view); else await ui.openView(view); shown = view; } };
   // object: { view, sel, text } to right-click, head what the menu calls it, has and hasNot its labels.
   async function check(label, { view, sel = '#main tbody tr[data-key] td.name', text, head, has = [], hasNot = [], then }) {
@@ -218,6 +219,18 @@ async function objects(page, { apiUrl }) {
   await check('a node of Capacity', { sel: '#main .cap-node-name', text: 'node-00', head: 'Node node-00', has: ['Cordon'] });
   await check('a Namespace: its Topology', { view: 'Namespaces', text: 'incidents', has: ['Show only this namespace', 'Snapshot'], then: async () => { await choose('Topology of this namespace'); await heading('Topology'); await namespace('incidents'); await page.waitFor('#main .topo-node'); shown = 'Topology'; } });
   await check('a node of Topology', { sel: '#main .topo-node[data-id^="Deployment/"] .topo-name', text: /./, has: ['Scale', 'Restart', 'Map', 'Delete'] });
+  // In a namespace where nothing else happens, so that no other change draws the map again.
+  await check('a node of Topology, its Deployment paused since it was drawn', { view: 'Namespaces', text: 'cert-manager', then: async () => {
+    await choose('Topology of this namespace'); shown = 'Topology'; await namespace('cert-manager');
+    const node = `[...document.querySelectorAll('#main .topo-node')].find(node => node.dataset.id === 'Deployment/cert-manager/cert-manager')`;
+    await page.waitForFunction(node); await sleep(1500);
+    // The Menu key on the focused node, which the map brings into view.
+    const menu = async () => { await page.eval(`${node}.focus()`); await page.press('ContextMenu'); return read(); };
+    const path = '/apis/apps/v1/namespaces/cert-manager/deployments/cert-manager';
+    expect(await menu(), ['Pause rollout']); await page.press('Escape'); await api.patch(path, { spec: { paused: true } }); await sleep(2500);
+    try { expect(await menu(), ['Resume rollout'], ['Pause rollout']); } finally { await api.patch(path, { spec: { paused: null } }); }
+    await page.press('Escape');
+  } });
   await all();
   await check('a namespace card', { view: 'Topology', sel: '#main .topo-ns-name span', text: 'incidents', head: 'Namespace incidents', has: ['Map it', 'Show only this namespace', 'Open namespace details'] });
   await check('an event', { view: 'Events', sel: '#main tbody tr[data-key] td', text: /./, has: ['Open the involved object', 'Copy message'], then: async () => { await choose("Show only this object's events"); await is(`/^\\w+ \\S+$/.test(document.querySelector('#main input.table-search').value)`, true, 'a filter of a kind and a name'); } });
@@ -228,6 +241,11 @@ async function objects(page, { apiUrl }) {
   await check('a workload in Rightsizing', { view: 'Rightsizing', sel: '#main .rs-row .rs-workload', text: /./, has: ['Apply…', 'Open workload', 'Copy name'] });
   await check('an Advisor finding', { view: 'Advisor', sel: '#main .advisor-row .problem-kind', text: /./, has: ['Suppress', 'Open object', 'Copy name'] });
   await check('an Argo CD application', { view: 'Argo CD · Manage', text: /./, has: ['Open details', 'Sync…', 'Copy name', 'Edit', 'Delete', 'Delete without cascade'] });
+  await check('an Argo CD error: Sync… opens with what the application declares now', { view: 'Argo CD · Manage', sel: '#main .table-panel:last-child td.name', text: 'billing', then: async () => {
+    await page.press('Escape'); await api.patch('/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/billing', { spec: { syncPolicy: { syncOptions: ['ServerSideApply=true'], retry: { limit: 7 } } } }); await sleep(2500);
+    await rightClick('#main .table-panel:last-child td.name', 'billing'); await choose('Sync…'); await page.waitFor('#action-dialog[open] [name=serverSideApply]');
+    await is(`(() => { const form = document.querySelector('#action-dialog form'); return [form.serverSideApply.checked, form.retry.checked, form.retryLimit.value].join(); })()`, 'true,true,7', 'what the dialog opens with'); await page.press('Escape');
+  } });
   await check('an application', { view: 'Applications', text: /./, has: ['Open details', 'Copy name', 'Show only this namespace'] });
 
   // The details of the pod: its header, a label, a container, a link.
