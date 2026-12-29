@@ -542,12 +542,21 @@ test('a command given as a list of words is masked like the line it makes', () =
   assert.deepEqual(probe.spec.containers[0].livenessProbe.exec.command, ['redis-cli', '-a', MASK, 'ping']);
 });
 
+test('a JSON Web Token is masked where it starts, also behind a dash in a longer word', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  assert.equal(redactText(`session-${jwt} ok`).text, `session-${MASK} ok`);
+  assert.equal(redactText(`a.b-c.${jwt}`).text, `a.b-c.${MASK}`);
+  assert.equal(redactText(`-eyJ-x ${jwt}, ${jwt}`).text, `-eyJ-x ${MASK}, ${MASK}`);
+  assert.equal(redactText(`a_${jwt}`).text, `a_${jwt}`, 'a word that only contains the letters is none');
+});
+
 // D-018 again, for the rules above: each of these repeats the start of a value, a name or a command. The
 // slowest takes about 0.2 s on an idle machine; the rules before took 30 s and more on some.
 test('a line that repeats the start of a secret costs one pass', () => {
   const inputs = { reference: 'pw=$(,'.repeat(80000), variable: 'pw=${,'.repeat(80000), name: `password${'1'.repeat(400000)}a=x`, escaped: 'pw=\\"'.repeat(80000), slashes: `pw=${'\\'.repeat(300000)}"x`,
     unicode: 'pw\\u0022:\\u0022'.repeat(30000), nested: Array.from({ length: 800 }, (_, i) => `pw=${'\\'.repeat(i + 1)}"`).join(''), flags: '--token '.repeat(60000), shell: `--token ${'$('.repeat(200000)}`, dots: `--token ${'.'.repeat(300000)}a`,
-    spaces: `--token${' '.repeat(300000)}`, redis: 'redis-cli '.repeat(45000), auth: 'redis-cli -a '.repeat(35000), short: ' -a'.repeat(150000), curl: 'curl '.repeat(90000), users: 'curl -u '.repeat(60000), pairs: `curl${' -u a:'.repeat(80000)}`, cluster: `curl -${'u'.repeat(300000)}` };
+    spaces: `--token${' '.repeat(300000)}`, redis: 'redis-cli '.repeat(45000), auth: 'redis-cli -a '.repeat(35000), short: ' -a'.repeat(150000), curl: 'curl '.repeat(90000), users: 'curl -u '.repeat(60000), pairs: `curl${' -u a:'.repeat(80000)}`, cluster: `curl -${'u'.repeat(300000)}`,
+    jwt: 'eyJ--eyJ'.repeat(60000), dotted: 'eyJaaaaaaaa-.'.repeat(40000) + '-eyJ'.repeat(60000) };
   for (const [name, text] of Object.entries(inputs)) {
     const started = performance.now();
     redactText(text);

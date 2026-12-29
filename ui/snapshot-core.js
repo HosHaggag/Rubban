@@ -113,8 +113,9 @@ const PATTERNS = [
   [/-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY( BLOCK)?-----[\s\S]*?(?:-----END \1PRIVATE KEY\2-----|$)/g, () => MASK],
   // ...or its beginning (maskCutKeys).
   [null, (text, masked) => maskCutKeys(text, masked)],
-  // JSON Web Tokens.
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g, () => MASK],
+  // JSON Web Tokens, also behind a dash in a longer word ("session-eyJ…"). Each run of characters a token is
+  // made of is read once, from its start, so a long run with many "-eyJ" costs one pass.
+  [/(?<![\w-])(?=((?:[\w-]*?-)??)eyJ[\w-]{8})(?=([\w-]+))\2\.[\w-]{8,}\.[\w-]{6,}/g, (all, before) => before + MASK],
   // Authorization headers and bearer tokens.
   [/\b(authorization(?:\\*["']|\\+u0022)?[ \t]*[:=][ \t]*(?:\\*["']|\\+u0022)?)(?:(bearer|basic|token|digest|negotiate)[ \t]+)?([^\s"',;\\]+)/gi, (all, head, scheme) => `${head}${scheme ? `${scheme} ` : ''}${MASK}`],
   [/\b(bearer)([ \t]+)([A-Za-z0-9._~+/=-]{8,})/gi, (all, scheme, space) => `${scheme}${space}${MASK}`],
