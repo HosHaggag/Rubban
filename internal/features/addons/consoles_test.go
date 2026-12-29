@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +132,39 @@ func TestOneConsoleForTheTwoServicesOfAPrometheus(t *testing.T) {
 	}
 	if r := f.Post("/api/addons/console/credentials", map[string]any{"context": "dev", "addon": "prometheus-operator", "console": "prometheus", "namespace": "monitoring", "service": "stack-prometheus"}); r.Status != 404 || r.Value["error"] != "This console has no saved login." {
 		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+}
+
+// With routePrefix: /prometheus every path of a Prometheus moves; the pod's health check says where to.
+func TestAPrometheusUnderAPathOfItsOwn(t *testing.T) {
+	api := cluster(t)
+	l := labels{"app.kubernetes.io/name": "prometheus"}
+	addService(api, svc("monitoring", "stack-prometheus", nil, l, "http-web:9090:9090"))
+	addPod(api, "monitoring", "prometheus-stack-0", l, "StatefulSet/prometheus-stack", true, kobj.Obj{"name": "prometheus", "image": "prometheus:v3.5.0", "ports": []any{kobj.Obj{"name": "http-web", "containerPort": 9090}},
+		"readinessProbe": kobj.Obj{"httpGet": kobj.Obj{"port": "http-web", "scheme": "HTTP", "path": "/prometheus/-/ready"}}})
+	f := servertest.NewLive(t, api, nil)
+	item := f.Get("/api/addons/consoles?context=dev&addon=prometheus-operator&console=prometheus").Value["items"].([]any)[0].(map[string]any)
+	if item["path"] != "/prometheus/" || item["scheme"] != "http" {
+		t.Fatalf("%v", item)
+	}
+	c := addonByID("prometheus-operator").console("prometheus")
+	paths := c.pathsUnder("/prometheus")
+	for _, want := range []string{"/prometheus$", "/prometheus/$", "/prometheus/query$", "/prometheus/assets/", "/prometheus/api/v1/series$"} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("%s is not in %v", want, paths)
+		}
+	}
+	if len(paths) != len(c.Paths)+1 || !reflect.DeepEqual(c.pathsUnder(""), c.Paths) || addonByID("grafana").Consoles[0].pathsUnder("/x") != nil {
+		t.Errorf("%v", paths)
+	}
+
+	for path, want := range map[string]string{
+		"/prometheus/-/ready": "/prometheus", "/team-a/prometheus.v3/-/healthy": "/team-a/prometheus.v3", "/-/ready": "", "/api/health": "", "": "",
+		"prometheus/-/ready": "", "//elsewhere.example/-/ready": "", "/../x/-/ready": "", "/a b/-/ready": "", "/a?b=/-/ready": "", "/a$/-/ready": "",
+	} {
+		if got := servedUnder(kobj.Obj{"livenessProbe": kobj.Obj{"httpGet": kobj.Obj{"path": path}}}); got != want {
+			t.Errorf("a health check on %q: %q, want %q", path, got, want)
+		}
 	}
 }
 

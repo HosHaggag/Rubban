@@ -43,6 +43,8 @@ type instance struct {
 	Path    string              `json:"path"`
 	Note    string              `json:"note"`
 	Login   *consolelogin.Where `json:"login"`
+
+	prefix string // the path the product was told to live under, "" for none
 }
 
 // instances lists the consoles of one kind in a namespace, or in all of them ("*").
@@ -83,8 +85,9 @@ func (c *Console) instance(e consolelogin.Endpoint, pods consolelogin.Pods) inst
 	out := instance{
 		Namespace: kobj.StrOf(meta["namespace"]), Service: kobj.StrOf(meta["name"]),
 		Port: e.Port, PortName: e.PortName, Scheme: e.Scheme, Headless: e.Headless(), Kind: controllerOf(pods.Pod),
-		Pod: kobj.StrOf(podMeta["name"]), Image: kobj.StrOf(container["image"]), Path: c.path(), Note: c.Note,
+		Pod: kobj.StrOf(podMeta["name"]), Image: kobj.StrOf(container["image"]), Note: c.Note, prefix: servedUnder(container),
 	}
+	out.Path = out.prefix + c.path()
 	out.ID = out.Namespace + "/" + out.Service
 	out.Pods.Ready, out.Pods.Total = pods.Ready, pods.Total
 	if c.Scheme == "" && out.Scheme == "http" && probedByHTTPS(container, targetPort) {
@@ -114,6 +117,21 @@ func controllerOf(pod kobj.Obj) string {
 		}
 	}
 	return "Pod"
+}
+
+// The operator puts spec.routePrefix in front of the pod's health checks: /prometheus/-/ready. What
+// stands there goes into an address, so nothing but plain path segments counts.
+var healthCheckRE = regexp.MustCompile(`^((?:/[A-Za-z0-9_][A-Za-z0-9._~-]*)+)/-/(?:ready|healthy)$`)
+
+// servedUnder is the path a Prometheus or an Alertmanager was told to live under, "" for none.
+func servedUnder(container kobj.Obj) string {
+	for _, probe := range []string{"readinessProbe", "livenessProbe"} {
+		get := kobj.ObjOf(kobj.ObjOf(container[probe])["httpGet"])
+		if m := healthCheckRE.FindStringSubmatch(kobj.StrOf(get["path"])); m != nil {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 // probedByHTTPS reports whether the container's own health checks use https on the console's port: the
@@ -147,6 +165,18 @@ func tagOf(image string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// pathsUnder is Paths for a product that lives under a path of its own.
+func (c *Console) pathsUnder(prefix string) []string {
+	if prefix == "" || len(c.Paths) == 0 {
+		return c.Paths
+	}
+	out := []string{prefix + "$"} // where the product leads to its start page
+	for _, p := range c.Paths {
+		out = append(out, prefix+p)
+	}
+	return out
 }
 
 // consoleTarget is one Service named by a request, checked against the catalog.
@@ -194,13 +224,13 @@ type opened struct {
 }
 
 // open starts the tunnel and the proxy in front of it, or finds the ones that run. The pods are read
-// for what the list reads them for: what the port speaks.
+// for what the list reads them for: what the port speaks, and the path the product lives under.
 func (t consoleTarget) open(ctx context.Context, b opener) (opened, error) {
 	c := t.console
 	i := c.instance(t.endpoint, consolelogin.PodsBehind(ctx, b, t.context, t.endpoint))
 	spec := forwards.ConsoleSpec{
 		Spec:   forwards.Spec{Context: t.context, Namespace: i.Namespace, Resource: "services", Name: i.Service, RemotePort: i.Port},
-		Scheme: i.Scheme, Path: i.Path, ReadOnly: c.ReadOnly, Paths: c.Paths,
+		Scheme: i.Scheme, Path: i.Path, ReadOnly: c.ReadOnly, Paths: c.pathsUnder(i.prefix),
 	}
 	if c.Login != nil {
 		spec.Login = &c.Login.Form
