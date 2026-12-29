@@ -52,7 +52,8 @@ dark theme:
   text in it one more line is drawn at once, its rows and a copied selection are the lines, and copied
   lines stay preformatted where they are pasted with their formatting; a pod with six containers shows
   all of them; a workload of 24 containers shows
-  lines of all 12 pods and says that 4 containers are not followed;
+  lines of all 12 pods and says that 4 containers are not followed; the wheel and the scroll bar stop
+  Follow without a click in the log;
 - the dock's terminals at the edges (`terminal-dock`): on a screen of 5,120 px the pod and the dock agree on
   the terminal's size, and a paste of 70 KB reaches the shell of a pod, which answers afterwards;
 - a pod terminal and a port forward (`--no-sessions` skips it, `--sessions-only` runs only it): a

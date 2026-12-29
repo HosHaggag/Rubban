@@ -347,7 +347,14 @@ export function openLogs(target) {
     el('div', { class: 'dock-row extras' }, legend, patterns.bar));
   const root = el('div', { class: 'dock-session logs' }, toolbar, output, patterns.root);
   let socket = null; let researchTimer = null;
-  output.addEventListener('scroll', () => { const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40; if (!atBottom && options.follow && document.activeElement === output) { options.follow = false; followToggle.querySelector('input').checked = false; } });
+  // Follow ends when the user scrolls up. The wheel says so at once, before the next line puts the log back
+  // at its end; any other scroll away from the end counts once the log has been pressed (its scroll bar
+  // takes no focus) or has the focus. A redraw or another width moves the text too, and must not count.
+  const stopFollowing = () => { options.follow = false; followToggle.querySelector('input').checked = false; };
+  let pressed = false;
+  output.addEventListener('wheel', event => { if (options.follow && event.deltaY < 0 && !event.ctrlKey && !event.shiftKey && output.scrollTop > 0) stopFollowing(); }, { passive: true });
+  root.addEventListener('pointerdown', event => { pressed = output.contains(event.target); });
+  output.addEventListener('scroll', () => { const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40; if (!atBottom && options.follow && (pressed || document.activeElement === output)) stopFollowing(); });
   // Control messages arrive as binary frames: the pods of the selector and the state of each reader.
   function control(message) {
     if (message.type === 'pods') {

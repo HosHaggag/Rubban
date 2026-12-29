@@ -90,6 +90,35 @@ async function run(page, { url, apiUrl }) {
     if (titles !== 4) fail(`${titles} chips name the container that is not followed, not 4`);
   });
 
+  // A stream of ten lines a second in a pod's log, with the focus elsewhere, as after a click in a row's menu.
+  const startStream = () => page.eval(`(() => { let n = 0; __feed(Array.from({ length: 300 }, () => 'INFO old line ' + n++ + '\\n').join('')); clearInterval(window.__stream); window.__stream = setInterval(() => __feed('INFO new line ' + n++ + '\\n'), 100); document.activeElement?.blur(); })()`);
+  const place = () => page.eval(`(() => { const o = ${OUTPUT}; const box = o.getBoundingClientRect(); return { above: Math.round(o.scrollHeight - o.clientHeight - o.scrollTop), follow: [...document.querySelectorAll('${DOCK} .dock-toggle')].find(l => l.textContent.trim() === 'Follow').querySelector('input').checked, x: box.left + box.width / 2, y: box.top + box.height / 2, bar: box.right - 5, thumb: box.bottom - 24 }; })()`);
+
+  await step('the wheel and the scroll bar stop Follow without a click in the log', async () => {
+    await openLogs(page, POD); await takeOver(page); await startStream(); await sleep(500);
+    let at = await place();
+    if (!at.follow || at.above > 40) throw new Error(`the log does not follow its newest line before the test (${JSON.stringify(at)})`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: 100, modifiers: 0 });
+    await sleep(300);
+    if (!(await place()).follow) fail('turning the wheel down at the end of the log stops Follow');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: -300 });
+    await sleep(1200);
+    at = await place();
+    if (at.follow || at.above < 200) fail(`after the wheel went up the log is back ${at.above} px from its end, Follow ${at.follow ? 'on' : 'off'}`);
+    await page.eval(`[...document.querySelectorAll('${DOCK} .dock-toggle')].find(l => l.textContent.trim() === 'Follow').querySelector('input').click(); document.activeElement?.blur()`);
+    await sleep(500);
+    if ((await place()).above > 40) fail('Follow, ticked again, does not go to the newest line');
+    const thumb = { x: at.bar, y: at.thumb, button: 'left', buttons: 1 };
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...thumb, clickCount: 1 });
+    for (let dy = 10; dy <= 60; dy += 10) { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...thumb, y: thumb.y - dy }); await sleep(40); }
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...thumb, y: thumb.y - 60, buttons: 0, clickCount: 1 });
+    await sleep(800);
+    at = await place();
+    if (at.follow || at.above < 200) fail(`after the scroll bar was dragged up the log is ${at.above} px from its end, Follow ${at.follow ? 'on' : 'off'}`);
+    await page.eval('clearInterval(window.__stream)');
+  });
+
   return { failures, done };
 }
 
