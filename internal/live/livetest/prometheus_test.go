@@ -137,6 +137,25 @@ func TestPrometheusRangeFollowsTheWaveAndStopsAtItsHistory(t *testing.T) {
 	}
 }
 
+// The Metrics tab of a Deployment asks for its pods by a pattern with a length in braces.
+func TestPrometheusReadsAPatternWithBraces(t *testing.T) {
+	s := promServer(t, 0)
+	sum := func(pattern string) float64 {
+		t.Helper()
+		result := promQuery(t, s, "query", url.Values{"query": {`sum(container_memory_working_set_bytes{namespace="ns-00",pod=~"` + pattern + `",container!=""})`}})
+		if len(result) == 0 {
+			return 0
+		}
+		return sampleOf(t, result[0])
+	}
+	if own, all := sum("app-0-[4-9bcdf]{5,10}-[a-z0-9]{5}"), sum("app-0-.*"); own == 0 || own != all {
+		t.Fatalf("by its pattern %v, by its name %v", own, all)
+	}
+	if none := sum("app-0-[0-3]{5,10}-[a-z0-9]{5}"); none != 0 {
+		t.Fatalf("a pattern that matches no pod gives %v", none)
+	}
+}
+
 func TestPrometheusGroupsBy(t *testing.T) {
 	s := promServer(t, 0)
 	result := promQuery(t, s, "query", url.Values{"query": {`sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=""}[5m]))`}})

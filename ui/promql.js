@@ -74,9 +74,13 @@ export function ingressQueries(namespace, name) {
 export const RANGES = [{ id: '1h', label: '1 hour', seconds: 3600 }, { id: '6h', label: '6 hours', seconds: 6 * 3600 }, { id: '24h', label: '24 hours', seconds: 86400 }, { id: '7d', label: '7 days', seconds: 7 * 86400 }];
 export const stepFor = seconds => Math.max(15, Math.round(seconds / 240));
 // Pod-name patterns for controller-owned pods (used when the pod list is not at hand).
+// Between a Deployment's name and the pod's own five characters is the hash of the pod template, a
+// 32-bit number that Kubernetes writes with 4-9, b, c, d and f only. That tells the Deployment's pods
+// from those of workloads named after it: shop-db-0, shop-migrate-x7k2p. (Two in a million hashes are
+// shorter than five.)
 export function podPattern(kind, name) {
   const base = regexEscape(name);
-  if (kind === 'Deployment') return { regex: `${base}-[a-z0-9]+-[a-z0-9]+` };
+  if (kind === 'Deployment') return { regex: `${base}-[4-9bcdf]{5,10}-[a-z0-9]{5}` };
   if (kind === 'StatefulSet') return { regex: `${base}-[0-9]+` };
   if (['DaemonSet', 'ReplicaSet', 'Job', 'ReplicationController'].includes(kind)) return { regex: `${base}-[a-z0-9]+` };
   if (kind === 'CronJob') return { regex: `${base}-[0-9]+-[a-z0-9]+` };

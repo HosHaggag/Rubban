@@ -34,7 +34,9 @@ var (
 	promPathRE    = regexp.MustCompile(`^/api/v1/namespaces/` + MonitoringNamespace + `/services/(?:https?:)?` + PrometheusService + `(?::(?:web|9090))?/proxy/api/v1/(query|query_range)$`)
 	promNameRE    = regexp.MustCompile(`[a-zA-Z_:][a-zA-Z0-9_:]*`)
 	promMatcherRE = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
-	promByRE      = regexp.MustCompile(`^\s*(sum|max|min|avg|count)\s+by\s*\(([^)]*)\)`)
+	// The matchers in braces: a } inside a quoted value (a pattern may hold {5,10}) does not end them.
+	promBracesRE = regexp.MustCompile(`^\{((?:[^"}]|"(?:[^"\\]|\\.)*")*)\}`)
+	promByRE     = regexp.MustCompile(`^\s*(sum|max|min|avg|count)\s+by\s*\(([^)]*)\)`)
 )
 
 // SeedPrometheus adds the monitoring namespace, a Prometheus pod and the Service Rubban detects,
@@ -108,11 +110,11 @@ func promSelector(q string) (name string, matchers []promMatcher, ok bool) {
 		}
 		rest := strings.TrimLeft(q[loc[1]:], " ")
 		if strings.HasPrefix(rest, "{") {
-			end := strings.Index(rest, "}")
-			if end < 0 {
+			braces := promBracesRE.FindStringSubmatch(rest)
+			if braces == nil {
 				return "", nil, false
 			}
-			for _, m := range promMatcherRE.FindAllStringSubmatch(rest[1:end], -1) {
+			for _, m := range promMatcherRE.FindAllStringSubmatch(braces[1], -1) {
 				value := strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(m[3])
 				pm := promMatcher{label: m[1], op: m[2], value: value}
 				if m[2] == "=~" || m[2] == "!~" {

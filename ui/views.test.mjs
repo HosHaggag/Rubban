@@ -25,9 +25,6 @@ test('PromQL builders quote label values and scope workload pods', () => {
   assert.match(pod.cpu, /^sum\(rate\(container_cpu_usage_seconds_total\{namespace="team-a",pod=~"web-1",container!="",container!="POD"\}\[5m\]\)\)$/);
   assert.match(podQueries('team-a', 'web-1', 'nginx').memory, /container="nginx"/);
   assert.match(podQueries('ns', ['a.b', 'c']).cpu, /pod=~"a\\\\.b\|c"/);
-  const pattern = podPattern('Deployment', 'web');
-  assert.equal(pattern.regex, 'web-[a-z0-9]+-[a-z0-9]+');
-  assert.match(new RegExp(`^${pattern.regex}$`).source, /web/);
   assert.ok(new RegExp(`^${podPattern('StatefulSet', 'db').regex}$`).test('db-0'));
   assert.ok(!new RegExp(`^${podPattern('StatefulSet', 'db').regex}$`).test('db-x'));
   assert.match(nodeQueries('node-a', '10.0.0.1').cpu, /node="node-a"/);
@@ -38,6 +35,14 @@ test('PromQL builders quote label values and scope workload pods', () => {
   assert.match(pvcQueries('ns', 'data').used, /persistentvolumeclaim="data"/);
   assert.equal(stepFor(3600), 15);
   assert.equal(stepFor(7 * 86400), 2520);
+});
+
+test('the Metrics of a Deployment count its own pods, not those of workloads named after it', () => {
+  const own = new RegExp(`^${podPattern('Deployment', 'shop').regex}$`);
+  for (const pod of ['shop-7c66c444db-x2k9p', 'shop-5d9f8b7c6-zz4wq', 'shop-b59c8-4x7wq']) assert.match(pod, own);
+  // A StatefulSet, a Job or DaemonSet, a CronJob of the same name, another Deployment.
+  for (const pod of ['shop-postgresql-0', 'shop-db-0', 'shop-migrate-x7k2p', 'shop-db-x7k2p', 'shop-agent-9xk2p', 'shop-29768399-abcde', 'shop-api-7c66c444db-x2k9p', 'shopper-7c66c444db-x2k9p']) assert.doesNotMatch(pod, own);
+  assert.match('my.shop-7c66c444db-x2k9p', new RegExp(`^${podPattern('Deployment', 'my.shop').regex}$`));
 });
 
 test('every create template is valid YAML for its kind and maps to its resource view', () => {
