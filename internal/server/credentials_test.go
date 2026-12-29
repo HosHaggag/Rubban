@@ -3,12 +3,19 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/HosHaggag/rubban/internal/apierr"
 	"github.com/HosHaggag/rubban/internal/kobj"
+	"github.com/HosHaggag/rubban/internal/live"
 )
 
 func TestClassifyAuthFailure(t *testing.T) {
@@ -165,5 +172,67 @@ func TestTagCredentialsKeepsExistingCodeAndIgnoresOtherErrors(t *testing.T) {
 	b.ClearAuth("prod")
 	if b.authOf("prod").Status != "ok" {
 		t.Fatal("clearAuth")
+	}
+}
+
+// The mark "credentials expired" follows the requests: a failing watch sets it, a list from what a watch
+// still holds (Refresh while signed out) leaves it, and the first request that works, whoever made it,
+// takes it away and tells the open pages.
+func TestTheExpiredMarkFollowsRequestsNotCachedLists(t *testing.T) {
+	// What kubectl proxy answers for every request while the exec credential plugin fails.
+	const pluginFailure = `Get "https://203.0.113.7/api/v1/configmaps": getting credentials: exec: executable gke-gcloud-auth-plugin failed with exit code 1`
+	var expired atomic.Bool
+	h := newLVHarness(t, func(o *lvOptions) {
+		o.config.MaxBackoff = 200 * time.Millisecond
+		o.starter = func(h *lvHarness) live.ProxyStarter {
+			return live.StarterFunc(func(context.Context, string) (live.Proxy, error) {
+				target, _ := url.Parse(h.api.BaseURL())
+				rp := httputil.NewSingleHostReverseProxy(target)
+				rp.FlushInterval = -1
+				front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if expired.Load() {
+						http.Error(w, pluginFailure, 500)
+						return
+					}
+					rp.ServeHTTP(w, r)
+				}))
+				t.Cleanup(func() { front.CloseClientConnections(); front.Close() })
+				return &lvProxy{url: front.URL, done: make(chan struct{})}, nil
+			})
+		}
+	})
+	h.api.Put("ADDED", lvConfigMap("settings"))
+	query := map[string]string{"resource": "configmaps", "namespace": "default"}
+	page := h.watch(query)
+	_, pos := page.next(0, lvState("live"))
+	lvWait(t, "watch open", func() bool { return h.api.Watchers() == 1 })
+	if got := h.b.CredentialStatus("fake"); got != "ok" {
+		t.Fatalf("after a list the credentials are %q", got)
+	}
+
+	expired.Store(true)
+	h.api.DropWatches()
+	told, pos := page.next(pos, lvType("auth"))
+	if told["status"] != "expired" || told["plugin"] != "gke-gcloud-auth-plugin" || h.b.CredentialStatus("fake") != "expired" {
+		t.Fatalf("a watch that lost its credentials: %v, %q", told, h.b.CredentialStatus("fake"))
+	}
+
+	query["resync"] = "1"
+	refreshed := h.watch(query)
+	if told, _ := refreshed.next(0, lvType("auth")); told["status"] != "expired" {
+		t.Fatalf("a page opened while signed out is told %v", told)
+	}
+	refreshed.next(0, lvType("synced")) // the list as the watch holds it
+	time.Sleep(100 * time.Millisecond)
+	if got := h.b.CredentialStatus("fake"); got != "expired" {
+		t.Fatalf("a list from memory made the credentials %q", got)
+	}
+
+	expired.Store(false) // signed in again, in a terminal of the user's own
+	if res := h.get("/api/resources?context=fake&resource=configmaps&namespace=default"); res.Status != 200 {
+		t.Fatalf("list %d %s", res.Status, res.Raw)
+	}
+	if told, _ := page.next(pos, lvType("auth")); told["status"] != "ok" || h.b.CredentialStatus("fake") != "ok" {
+		t.Fatalf("after a request that worked: %v, %q", told, h.b.CredentialStatus("fake"))
 	}
 }

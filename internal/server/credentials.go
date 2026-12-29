@@ -104,8 +104,44 @@ type authStatus struct {
 }
 
 type authBook struct {
-	mu    sync.Mutex
-	state map[string]authStatus
+	mu       sync.Mutex
+	state    map[string]authStatus
+	sessions map[*watchSession]string // the open /api/watch sockets and their contexts
+}
+
+// tell sends a context's credential state to its open pages: they mark an expired context from their
+// own failed requests too, but only the server sees a request work again. The caller holds mu.
+func (a *authBook) tell(kubeContext string) {
+	for s, name := range a.sessions {
+		if name == kubeContext {
+			s.send(a.message(kubeContext))
+		}
+	}
+}
+
+func (a *authBook) message(kubeContext string) kobj.Obj {
+	st := a.state[kubeContext]
+	return kobj.Obj{"type": "auth", "status": st.Status, "message": st.Message, "plugin": st.Plugin}
+}
+
+// followAuth tells a watch socket when its context's credentials expire or work again, beginning with
+// an expiry that is known already.
+func (b *Backend) followAuth(s *watchSession, kubeContext string) {
+	b.auth.mu.Lock()
+	defer b.auth.mu.Unlock()
+	if b.auth.sessions == nil {
+		b.auth.sessions = map[*watchSession]string{}
+	}
+	b.auth.sessions[s] = kubeContext
+	if b.auth.state[kubeContext].Status == "expired" {
+		s.send(b.auth.message(kubeContext))
+	}
+}
+
+func (b *Backend) unfollowAuth(s *watchSession) {
+	b.auth.mu.Lock()
+	defer b.auth.mu.Unlock()
+	delete(b.auth.sessions, s)
 }
 
 // noteAuthFailure records expired credentials for a context.
@@ -119,13 +155,17 @@ func (b *Backend) noteAuthFailure(kubeContext string, failure authFailure) {
 		b.auth.state = map[string]authStatus{}
 	}
 	since := time.Now()
-	if old, ok := b.auth.state[kubeContext]; ok && old.Status == "expired" {
+	old := b.auth.state[kubeContext]
+	if old.Status == "expired" {
 		since = old.Since
 	}
 	b.auth.state[kubeContext] = authStatus{Status: "expired", Message: failure.Message, Plugin: failure.Plugin, Since: since}
+	if old.Status != "expired" {
+		b.auth.tell(kubeContext)
+	}
 }
 
-// ClearAuth marks a context's credentials as working again.
+// ClearAuth marks a context's credentials as working: a request to its cluster was answered.
 func (b *Backend) ClearAuth(kubeContext string) {
 	if kubeContext == "" {
 		return
@@ -135,10 +175,14 @@ func (b *Backend) ClearAuth(kubeContext string) {
 	if b.auth.state == nil {
 		b.auth.state = map[string]authStatus{}
 	}
-	if old, ok := b.auth.state[kubeContext]; ok && old.Status == "ok" {
+	old := b.auth.state[kubeContext].Status
+	if old == "ok" {
 		return
 	}
 	b.auth.state[kubeContext] = authStatus{Status: "ok", Since: time.Now()}
+	if old == "expired" {
+		b.auth.tell(kubeContext)
+	}
 }
 
 func (b *Backend) authOf(kubeContext string) authStatus {

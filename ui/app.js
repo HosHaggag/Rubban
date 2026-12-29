@@ -757,11 +757,13 @@ function openFeed(key, { context, namespace, resource, fieldSelector, keep }) {
         const previous = feed.items; feed.items = staged.map || new Map(); staged.map = null; attempt = 0;
         if (feed.synced) { for (const [id, item] of feed.items) if (liveStamp(previous.get(id) || {}) !== liveStamp(item)) changed.add(id); for (const id of previous.keys()) if (!feed.items.has(id)) deleted.add(id); }
         feed.synced = true; emit();
-        if (credentials.clear(context)) authChanged();
       } else if (message.type === 'changes') {
         for (const item of message.upserts || []) { const id = liveKey(item); feed.items.set(id, item); changed.add(id); deleted.delete(id); }
         for (const id of message.deletes || []) { feed.items.delete(id); deleted.add(id); changed.delete(id); }
         schedule();
+      } else if (message.type === 'auth') {
+        // What the server knows of the sign-in: a list alone may be one it had, not a sign that it works.
+        if (message.status === 'expired') hooks.authProblem(context, message); else if (credentials.clear(context)) authChanged();
       } else if (message.type === 'moved') {
         // The context means another cluster now, and actions already go there: what the one before had
         // leaves the screen at once, and the new list arrives like a first one.

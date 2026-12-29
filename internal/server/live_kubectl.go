@@ -32,6 +32,7 @@ func (b *Backend) initLive() {
 		_, failed := classifyAuthFailure(message)
 		return failed
 	}
+	cfg.Answered = b.ClearAuth
 	b.live = live.New(cfg)
 }
 

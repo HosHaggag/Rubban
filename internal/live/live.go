@@ -33,6 +33,8 @@ type Config struct {
 	// SignedOut says whether an error message means that the context's credentials no longer work, so
 	// that its watches wait for a sign-in instead of all trying on (default: never).
 	SignedOut func(message string) bool
+	// Answered is called whenever a cluster answered a request as asked: its credentials work.
+	Answered func(kubeContext string)
 }
 
 // Live is the facade the backend uses.
@@ -44,6 +46,7 @@ type Live struct {
 	root      context.Context
 	cancel    context.CancelFunc
 	signedOut func(message string) bool
+	works     func(kubeContext string)
 	signIns   signIns
 
 	mu      sync.Mutex
@@ -64,9 +67,13 @@ func New(cfg Config) *Live {
 	if signedOut == nil {
 		signedOut = func(string) bool { return false }
 	}
+	works := cfg.Answered
+	if works == nil {
+		works = func(string) {}
+	}
 	return &Live{
-		signedOut: signedOut,
-		pool:      pool, tx: tx, root: root, cancel: cancel, watches: map[string]*ResourceWatch{},
+		signedOut: signedOut, works: works,
+		pool: pool, tx: tx, root: root, cancel: cancel, watches: map[string]*ResourceWatch{},
 		discovery: newDiscoveryCache(root, pool, tx, ttl),
 		tm:        timings{StreamIdle: cfg.StreamIdle, Linger: cfg.WatchLinger, Poll: cfg.PollInterval, Flush: cfg.FlushInterval, MaxBackoff: cfg.MaxBackoff}.withDefaults(),
 	}

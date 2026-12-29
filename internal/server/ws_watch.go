@@ -144,6 +144,13 @@ func (l watchListener) Status(st live.Status) {
 	if st.Attempt > 0 {
 		m["attempt"] = st.Attempt
 	}
+	// A watch that lost its credentials says so here and nowhere else. The message may be an old one, of
+	// a watch another view keeps open; the next request that works takes the mark away again.
+	if st.State == "reconnecting" {
+		if failure, ok := classifyAuthFailure(st.Message); ok {
+			l.b.noteAuthFailure(l.context, failure)
+		}
+	}
 	l.s.send(m)
 }
 
@@ -159,8 +166,8 @@ func chunked(items []live.Object) [][]live.Object {
 	return parts
 }
 
+// Reset may come from what the watch holds already, so it says nothing about the credentials.
 func (l watchListener) Reset(items []live.Object, resourceVersion string) {
-	l.b.ClearAuth(l.context)
 	l.s.send(kobj.Obj{"type": "reset"})
 	for _, part := range chunked(items) {
 		l.s.send(kobj.Obj{"type": "items", "items": part})
@@ -233,7 +240,7 @@ func (b *Backend) watchError(err error, fallbackStatus int, kubeContext string) 
 	return msg
 }
 
-// serveWatch streams a resource: {type:'status'|'reset'|'items'|'synced'|'changes'|'moved'|'error'|'unavailable'}.
+// serveWatch streams a resource: {type:'status'|'reset'|'items'|'synced'|'changes'|'moved'|'auth'|'error'|'unavailable'}.
 func (b *Backend) serveWatch(w http.ResponseWriter, r *http.Request) {
 	conn, err := b.AcceptWS(w, r)
 	if err != nil {
@@ -247,6 +254,7 @@ func (b *Backend) serveWatch(w http.ResponseWriter, r *http.Request) {
 	var unsubscribe func()
 	var unsubMu sync.Mutex
 	defer func() {
+		b.unfollowAuth(s)
 		s.markClosed()
 		unsubMu.Lock()
 		if unsubscribe != nil {
@@ -320,6 +328,7 @@ func (b *Backend) startWatch(ctx context.Context, s *watchSession, r *http.Reque
 			return err
 		}
 	}
+	b.followAuth(s, kubeContext)
 	go func() {
 		stop, err := b.live.Watch(ctx, kubeContext, resource, namespace, watchListener{s: s, b: b, context: kubeContext}, opts)
 		if err != nil {

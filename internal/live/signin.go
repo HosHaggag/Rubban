@@ -57,6 +57,7 @@ func (s *signIns) done(kubeContext string) bool {
 // answered is called for every request a cluster has answered as asked: the credentials work, so the
 // watches that wait for a sign-in go on.
 func (l *Live) answered(kubeContext string) {
+	l.works(kubeContext)
 	if l.signIns.done(kubeContext) {
 		l.wake(kubeContext)
 	}
