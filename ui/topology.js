@@ -105,21 +105,25 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
   };
   const size = () => ({ w: root.clientWidth || 800, h: root.clientHeight || 500 });
   const top = compact ? 0 : -34;
-  // Fit shows everything; the first view of a tall map keeps the text readable (at least
-  // READABLE) and starts at the top, as wide as the window allows.
+  // The part of the canvas a map is fitted into: the zoom bar sits over the top of it, the legend over the bottom.
+  const pad = compact ? 16 : 28; const chrome = compact ? 34 : 40;
+  const room = () => { const { w, h } = size(); return { width: w - pad * 2, height: h - pad * 2 - chrome - (root.querySelector('.topo-legend')?.offsetHeight || 0) }; };
+  // The zoom that shows the whole map, however small that is.
+  const wholeMap = () => Math.min(compact ? 1 : 1.15, room().width / Math.max(layout.width, 1), room().height / Math.max(layout.height - top, 1));
+  // Fit shows everything; the first view of a map too big for that keeps the text readable (at least
+  // READABLE) and starts at the top left, as wide as the window allows.
   const READABLE = 0.75;
   function fitView(readable = false) {
     if (!layout) return;
-    const { w, h } = size(); const pad = compact ? 16 : 28; const chrome = compact ? 34 : 40;
-    const width = Math.max(layout.width, 1); const height = Math.max(layout.height - top, 1);
-    const widthFit = (w - pad * 2) / width; const all = Math.min(compact ? 1 : 1.15, widthFit, (h - pad * 2 - chrome) / height);
-    const k = Math.max(0.15, readable && !compact && all < READABLE ? Math.min(widthFit, READABLE) : all);
-    // The zoom bar sits over the top of the map: the column headings start below it.
-    t = { k, x: (w - width * k) / 2, y: pad + chrome - top * k + Math.max(0, (h - pad * 2 - chrome - height * k) / 2) };
+    const { w } = size(); const { width, height } = room();
+    const all = wholeMap(); const first = readable && !compact && all < READABLE;
+    const k = first ? Math.min(width / layout.bandWidth, READABLE) : all;
+    // The column headings start below the zoom bar.
+    t = { k, x: first && layout.bands > 1 ? pad : (w - layout.width * k) / 2, y: pad + chrome - top * k + Math.max(0, (height - (layout.height - top) * k) / 2) };
     apply();
   }
   function zoomAt(k, cx, cy) {
-    const next = Math.max(0.15, Math.min(2.5, k));
+    const next = Math.max(Math.min(0.15, layout ? wholeMap() : 0.15), Math.min(2.5, k));
     t = { k: next, x: cx - ((cx - t.x) * next) / t.k, y: cy - ((cy - t.y) * next) / t.k };
     fitMode = ''; apply();
   }
@@ -239,7 +243,8 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
     const columns = new Map(); const loose = new Map();
     for (const node of nextLayout.nodes) { const into = node.kind === 'Pod' ? loose : columns; into.set(node.layer, (into.get(node.layer) || 0) + 1); }
     const columnCount = layer => [columns.get(layer) ? String(columns.get(layer)) : loose.get(layer) ? '0' : '', loose.get(layer) ? `${loose.get(layer)} POD${loose.get(layer) === 1 ? '' : 'S'}` : ''].filter(Boolean).join(' + ');
-    headers.replaceChildren(...(compact ? [] : LAYER_TITLES.map((title, layer) => svg('text', { class: 'topo-col', x: nextLayout.columnX(layer), y: -16 }, `${title.toUpperCase()}${columnCount(layer) ? `  ·  ${columnCount(layer)}` : ''}`))));
+    // Every band has the headings; the counts are of the whole map and stand over the first one.
+    headers.replaceChildren(...(compact ? [] : Array.from({ length: nextLayout.bands }, (_, band) => LAYER_TITLES.map((title, layer) => svg('text', { class: 'topo-col', x: nextLayout.columnX(layer) + band * nextLayout.bandStep, y: -16 }, `${title.toUpperCase()}${!band && columnCount(layer) ? `  ·  ${columnCount(layer)}` : ''}`))).flat()));
     edgeEls.clear(); nodeEls.clear();
     edgeLayer.replaceChildren(...nextLayout.edges.filter(edge => edge.points.length > 1).map(edge => {
       const d = edgePath(edge.points);
@@ -249,7 +254,7 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
       return group;
     }));
     // Tab order follows the columns, top to bottom.
-    const ordered = [...nextLayout.nodes].sort((a, b) => a.layer - b.layer || a.y - b.y);
+    const ordered = [...nextLayout.nodes].sort((a, b) => a.x - b.x || a.y - b.y);
     nodeLayer.replaceChildren(...ordered.map(node => { const group = drawNode(node); nodeEls.set(node.id, group); return group; }));
     if (hoverId && !nodesById.has(hoverId)) hoverId = null;
     if (focused && nodeEls.has(focused)) nodeEls.get(focused).focus({ preventScroll: true }); else if (focusId && !nodesById.has(focusId)) focusId = null;
@@ -259,6 +264,7 @@ function createCanvas({ onOpen, signal, compact = false, label = 'Topology map' 
   }
   root.update = update;
   root.fit = () => { fitMode = 'all'; fitView(); };
+  root.room = () => ({ ...room(), bands: layout?.bands });
   root.setFilter = value => { query = value; matches = matchNodes(graph, query); paint(); return matches.size; };
   root.focusNode = id => { const node = nodeEls.get(id); if (!node) return; reveal(id, true); node.focus({ preventScroll: true }); };
   root.firstMatch = () => [...nodeEls.keys()].find(id => matches.has(id));
@@ -358,7 +364,7 @@ export function topologyPage({ liveList, liveBadge, consumeResync, refreshView }
       return;
     }
     if (!canvas.isConnected) host.replaceChildren(canvas);
-    canvas.update(layoutGraph(graph), graph);
+    canvas.update(layoutGraph(graph, {}, canvas.room()), graph);
     filter();
     const { workloads, standalone, pods, services, failing, degraded } = graphCounts(graph);
     stats.replaceChildren(...[

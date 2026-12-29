@@ -439,7 +439,7 @@ export function summarizeNamespaces(data, namespaces = []) {
 }
 
 // ---- Layout -------------------------------------------------------------------------------------
-export const SIZES = { width: 216, layerGap: 92, nodeGap: 14, componentGap: 34, base: 58, podRow: 16, line: 14, dummy: 6, maxDots: 16 };
+export const SIZES = { width: 216, layerGap: 92, nodeGap: 14, componentGap: 34, bandGap: 96, base: 58, podRow: 16, line: 14, dummy: 6, maxDots: 16 };
 export function nodeHeight(node) {
   let height = SIZES.base;
   if (node.kind === 'Ingress') height += SIZES.line * (Math.min(node.lines.length, 3) - 1);
@@ -471,7 +471,10 @@ function placeColumn(items, gap) {
 // Layered layout: columns by kind, dummy nodes for edges that skip a column, barycenter sweeps
 // to reduce crossings, then vertical placement that pulls nodes level with their neighbours.
 // Connected groups are stacked; nodes without any edge are packed at the bottom.
-export function layoutGraph(graph, sizes = SIZES) {
+// room: { width, height } the map is looked at in, and the number of bands it has now. Groups that
+// would make a strip many times taller than that are set in bands side by side, each with all the
+// columns: as many as let the whole map be drawn largest. Without room there is one band.
+export function layoutGraph(graph, sizes = SIZES, room = null) {
   const S = { ...SIZES, ...sizes };
   const nodes = [...graph.nodes].sort(byId);
   const known = new Set(nodes.map(node => node.id));
@@ -484,29 +487,56 @@ export function layoutGraph(graph, sizes = SIZES) {
   const groups = new Map();
   for (const node of nodes) { const root = find(node.id); if (!groups.has(root)) groups.set(root, []); groups.get(root).push(node); }
   const components = [...groups.values()].filter(group => group.length > 1).sort((a, b) => b.length - a.length || byId(a[0], b[0]));
-  const singles = [...groups.values()].filter(group => group.length === 1).map(group => group[0]);
+  const singles = [...groups.values()].filter(group => group.length === 1).map(group => group[0])
+    .sort((a, b) => a.layer - b.layer || rankOf(a.kind) - rankOf(b.kind) || a.name.localeCompare(b.name) || byId(a, b));
+  const laid = components.map(component => { const ids = new Set(component.map(node => node.id)); return layoutComponent(component, edges.filter(edge => ids.has(edge.from)), S, columnX); });
+  const maxLayer = Math.max(0, ...nodes.map(node => node.layer));
+  const bandWidth = columnX(maxLayer) + S.width; const bandStep = bandWidth + S.bandGap;
+  const { spots, bands } = chooseBands(laid, singles, S, bandWidth, room);
   const placed = new Map(); const routes = new Map();
-  let top = 0;
-  for (const component of components) {
-    const ids = new Set(component.map(node => node.id));
-    const inner = edges.filter(edge => ids.has(edge.from));
-    const { boxes, paths, height } = layoutComponent(component, inner, S, columnX);
-    for (const box of boxes.values()) placed.set(box.id, { ...box, y: box.y + top });
-    for (const [id, points] of paths) routes.set(id, points.map(([x, y]) => [x, y + top]));
-    top += height + S.componentGap;
-  }
-  // Unconnected nodes, packed per column.
-  const columns = new Map();
-  for (const node of singles.sort((a, b) => a.layer - b.layer || rankOf(a.kind) - rankOf(b.kind) || a.name.localeCompare(b.name) || byId(a, b))) {
-    const y = columns.get(node.layer) ?? top;
-    placed.set(node.id, { id: node.id, x: columnX(node.layer), y, w: S.width, h: nodeHeight(node) });
-    columns.set(node.layer, y + nodeHeight(node) + S.nodeGap);
-  }
+  laid.forEach(({ boxes, paths }, i) => {
+    const left = spots.get(i).band * bandStep; const top = spots.get(i).y;
+    for (const box of boxes.values()) placed.set(box.id, { ...box, x: box.x + left, y: box.y + top });
+    for (const [id, points] of paths) routes.set(id, points.map(([x, y]) => [x + left, y + top]));
+  });
+  for (const node of singles) { const { band, y } = spots.get(node.id); placed.set(node.id, { id: node.id, x: columnX(node.layer) + band * bandStep, y, w: S.width, h: nodeHeight(node) }); }
   const outNodes = nodes.map(node => ({ ...node, ...placed.get(node.id) }));
   const outEdges = edges.map(edge => ({ ...edge, points: routes.get(edge.id) || [] }));
-  const maxLayer = Math.max(0, ...nodes.map(node => node.layer));
   const height = Math.max(0, ...outNodes.map(node => node.y + node.h));
-  return { nodes: outNodes, edges: outEdges, width: columnX(maxLayer) + S.width, height, layers: maxLayer + 1, columnX };
+  return { nodes: outNodes, edges: outEdges, width: bands * bandStep - S.bandGap, height, layers: maxLayer + 1, columnX, bands, bandWidth, bandStep };
+}
+// Where each group (by its index) and each unconnected node (by its id) goes: { spots: Map(-> { band, y }), bands }.
+function chooseBands(laid, singles, S, bandWidth, room) {
+  // Bands filled one after the other, none taller than the limit unless one group is.
+  const fill = limit => {
+    const spots = new Map(); const tops = [0]; let band = 0; let height = 0;
+    laid.forEach((group, i) => {
+      if (tops[band] > 0 && tops[band] + group.height > limit) tops[++band] = 0;
+      spots.set(i, { band, y: tops[band] }); height = Math.max(height, tops[band] + group.height); tops[band] += group.height + S.componentGap;
+    });
+    // Unconnected nodes, packed per column below the groups of the last band.
+    const columns = new Map(); let bands = band + 1;
+    for (const node of singles) {
+      const h = nodeHeight(node); let at = columns.get(node.layer) || { band, y: tops[band] };
+      if (at.y > 0 && at.y + h > limit) at = { band: at.band + 1, y: 0 };
+      spots.set(node.id, at); height = Math.max(height, at.y + h); bands = Math.max(bands, at.band + 1);
+      columns.set(node.layer, { band: at.band, y: at.y + h + S.nodeGap });
+    }
+    return { spots, bands, height };
+  };
+  let best = fill(Infinity);
+  if (!room) return best;
+  const whole = best.height; const acrossAt = bands => room.width / (bands * (bandWidth + S.bandGap) - S.bandGap);
+  const zoom = plan => Math.min(acrossAt(plan.bands), room.height / Math.max(plan.height, 1)); // that shows all of it
+  let now = room.bands === 1 ? best : null;
+  for (let bands = 2; acrossAt(bands) > zoom(best); bands++) {
+    let limit = whole / bands; let plan = fill(limit);
+    while (plan.bands > bands) plan = fill(limit *= 1.05);
+    if (zoom(plan) > zoom(best)) best = plan;
+    if (bands === room.bands) now = plan;
+  }
+  // The bands there are stay while they do almost as well: a map must not be dealt anew for one more pod.
+  return now && zoom(now) > zoom(best) * 0.8 ? now : best;
 }
 function layoutComponent(nodes, edges, S, columnX) {
   // Items: real nodes and dummies, per column.

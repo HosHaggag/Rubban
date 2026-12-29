@@ -241,6 +241,46 @@ test('layout is layered left to right with no overlapping nodes', () => {
   }
 });
 
+// `count` workloads, each with a Service of its own, and three claims nobody uses.
+const separate = count => ({ ingresses: [], configmaps: [], secrets: [], services: Array.from({ length: count }, (_, i) => service(`app-${i}`, { app: `app-${i}` })), deployments: Array.from({ length: count }, (_, i) => deployment(`app-${i}`, { app: `app-${i}` })), pods: [], persistentvolumeclaims: ['x', 'y', 'z'].map(name => ({ metadata: { name, namespace: NS }, status: { phase: 'Bound' } })) });
+const CANVAS = { width: 1116, height: 527 };
+const zoomToSeeAll = (layout, room = CANVAS) => Math.min(room.width / layout.width, room.height / layout.height);
+
+test('the groups of a large namespace are set side by side, so that the whole map can be seen at once', () => {
+  const graph = buildGraph(separate(39));
+  const strip = layoutGraph(graph); const map = layoutGraph(graph, {}, CANVAS);
+  assert.equal(strip.bands, 1);
+  assert.ok(zoomToSeeAll(strip) < 0.15 && zoomToSeeAll(map) > 0.3, `${zoomToSeeAll(strip)} -> ${zoomToSeeAll(map)}`);
+  assert.deepEqual(overlaps(map), []);
+  assert.equal(map.nodes.length, strip.nodes.length);
+  assert.equal(Math.max(...map.nodes.map(n => n.x + n.w)) <= map.width, true);
+  // A group stays together: a Service and its workload in the same band, joined by their edge.
+  const bandOf = n => Math.floor(n.x / map.bandStep);
+  for (const edge of map.edges) {
+    const from = map.nodes.find(n => n.id === edge.from); const to = map.nodes.find(n => n.id === edge.to);
+    assert.equal(bandOf(from), bandOf(to));
+    assert.deepEqual([edge.points[0][0], edge.points.at(-1)[0]], [from.x + from.w, to.x]);
+  }
+  for (const n of map.nodes) assert.equal(n.x, map.columnX(n.layer) + bandOf(n) * map.bandStep, 'every band has the same columns');
+  // Ten times as many still end in a map of about the canvas's shape, not in a strip.
+  const large = layoutGraph(buildGraph(separate(390)), {}, CANVAS);
+  assert.ok(large.width / large.height > 1 && large.width / large.height < 4, `${large.width} x ${large.height}`);
+});
+
+test('a map that can be read whole, and one without a canvas, stay one band', () => {
+  const graph = buildGraph(shop());
+  assert.deepEqual(layoutGraph(graph, {}, CANVAS).nodes.map(n => [n.id, n.x, n.y]), layoutGraph(graph).nodes.map(n => [n.id, n.x, n.y]));
+});
+
+test('a map is not dealt anew into other bands for a small change', () => {
+  const before = layoutGraph(buildGraph(separate(39)), {}, CANVAS);
+  const best = count => layoutGraph(buildGraph(separate(count)), {}, CANVAS).bands;
+  let more = 39; while (best(more) === before.bands) more++;
+  assert.equal(layoutGraph(buildGraph(separate(more)), {}, { ...CANVAS, bands: before.bands }).bands, before.bands, `${more} workloads, one more than fitted best`);
+  assert.ok(layoutGraph(buildGraph(separate(390)), {}, { ...CANVAS, bands: before.bands }).bands > before.bands, 'but for ten times as many it is');
+  assert.equal(layoutGraph(buildGraph(separate(2)), {}, { ...CANVAS, bands: before.bands }).bands, 1);
+});
+
 test('layout is deterministic whatever order the lists arrive in', () => {
   const data = bigNamespace(16);
   const first = JSON.stringify(layoutGraph(buildGraph(data)).nodes.map(n => [n.id, n.x, n.y]));
